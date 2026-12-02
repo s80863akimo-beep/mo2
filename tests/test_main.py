@@ -81,11 +81,24 @@ class CalendarSyncRulesTest(unittest.TestCase):
         self.assertEqual(result["orders"][0]["customerId"], "cust_a1b2c3")
         self.assertEqual(result["orders"][0]["customerName"], "小美")
 
+    def test_november_prices_and_cash_without_an_identity(self):
+        events = [self.make_event(event_id=str(i), order_id=f"N-{i}", service=s,
+                                  amount=a, customer_id="bad/id", payment=None)
+                  for i, (s, a) in enumerate([
+                      ("[精緻剪髮] 頭皮初淨調理＋剪髮「優惠活動」", None),
+                      ("[特殊色、漂髮、挑染、設計染] 特殊色、漂髮、挑染、設計染", None),
+                      ("特殊染", 3600)])]
+        events.append(self.make_event(summary="不約(undefined)-MOMO", order_id="BLOCK"))
+        result = self.sync(events)
+        self.assertEqual([o["amount"] for o in result["orders"]], [2200, 4000, 3600])
+        self.assertEqual(result["diagnostics"]["blocked_slots"], 1)
+
     def test_invalid_customer_id_and_blank_customer_name_are_quarantined(self):
         invalid_id = self.make_event(
             event_id="bad-customer-id",
             order_id="ORDER-CUSTOMER-1",
             customer_id="cust_1/2",
+            payment="儲值扣款",
         )
         missing_name = self.make_event(
             event_id="missing-customer-name",

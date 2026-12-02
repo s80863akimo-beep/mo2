@@ -82,6 +82,9 @@ class PostgresIntegrityIntegrationTests(unittest.TestCase):
 
         # A clean install and two migration passes prove the migration is rerunnable.
         cls.connection.execute(schema_sql)
+        identity = (ROOT / "supabase/migrations/20261202063708_cash_order_identity.sql").read_text(encoding="utf-8")
+        cls.connection.execute(identity)
+        cls.connection.execute(identity)
         cls.connection.execute(cash_migration_sql)
         cls.connection.execute(cash_migration_sql)
         cls.connection.execute(migration_sql)
@@ -167,6 +170,15 @@ class PostgresIntegrityIntegrationTests(unittest.TestCase):
                 source_event_id=f"event-{self.prefix}-2",
                 external_order_id=f"  {external_id.lower()}  ",
             )
+
+    def test_cash_and_transfer_can_have_display_name_only_but_prepaid_cannot(self):
+        sql = """insert into public.orders
+                 (id,owner_id,customer_name_snapshot,order_date,service_name,amount,payment_method)
+                 values (%s,%s,'同名','2026-07-01','剪髮',600,%s)"""
+        for method in ('現金','轉帳'):
+            self.connection.execute(sql, (self.order_id(method), self.owner_id, method))
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            self.connection.execute(sql, (self.order_id('debit'), self.owner_id, '儲值扣款'))
 
     def test_order_payment_shapes_reject_missing_split_and_topup_channel(self):
         customer_id = self.insert_customer("payment-shape", "付款測試")
