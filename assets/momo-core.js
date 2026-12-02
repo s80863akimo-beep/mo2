@@ -23,6 +23,10 @@
     return Math.round(Number(value) || 0);
   }
 
+  function isDirectPayment(method) {
+    return method === '現金' || method === '轉帳';
+  }
+
   function normalizeServiceName(value) {
     return String(value || '')
       .normalize('NFKC')
@@ -615,7 +619,7 @@
     orderRows.forEach(order => {
       const orderId = String(order.id);
       const customerId = resolveCustomerId(order.customerId);
-      if (!customerId) return;
+      if (!customerId && !isDirectPayment(order.paymentMethod)) return;
       const included = accountingOrderIds === null || accountingOrderIds.has(orderId);
       const target = included ? getOrderPrepaidTarget(order) : 0;
       const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(order.date || ''))
@@ -937,6 +941,7 @@
     const orderIds = new Set(orderRows.map(row => String(row?.id || '').trim()).filter(Boolean));
     orderRows.forEach((row, index) => {
       const customerId = String(row?.customerId || '').trim();
+      if (!customerId && isDirectPayment(row?.paymentMethod) && String(row?.customerName || '').trim()) return;
       if (schemaVersion >= 3 && (!customerId || !customerIds.has(customerId))) {
         errors.push(`momo_orders[${index}] 顧客關聯不存在`);
       } else if (customerId && !customerIds.has(customerId)) {
@@ -1550,6 +1555,7 @@
 
   return {
     PAYMENT,
+    isDirectPayment,
     EXPENSE_PAYMENT,
     toMoney,
     normalizeServiceName,

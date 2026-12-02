@@ -97,6 +97,9 @@ PRICE_TABLE: dict[str, int] = {
     "男生短髮":            1400,
     # 特殊色
     "特殊色":              5000,
+    "特殊染":              4000,
+    "特殊色、漂髮、挑染、設計染": 4000,
+    "頭皮初淨調理+剪髮「優惠活動」": 2200,
     # 髮絲保養
     "結構式護髮":          1800,
     "髮絲水潤修護":        1200,
@@ -149,6 +152,8 @@ def classify_service(service_text: str) -> str:
     for key, cat in CATEGORY_MAP.items():
         if key in service_text:
             return cat
+    if "特殊染" in service_text or "特殊色" in service_text:
+        return "染髮"
     return "洗護其他"
 
 app = FastAPI(
@@ -325,7 +330,7 @@ def calc_amount(service_text: str) -> int:
 
 
 def normalize_service_key(value: str) -> str:
-    cleaned = str(value or "")
+    cleaned = str(value or "").replace("＋", "+")
     cleaned = re.sub(r"\[.*?\]", " ", cleaned)
     cleaned = re.sub(r"（.*?）", " ", cleaned)
     cleaned = re.sub(r"\(.*?\)", " ", cleaned)
@@ -467,7 +472,7 @@ def is_blocked_calendar_slot(event: dict) -> bool:
     summary = str(event.get("summary") or "").strip()
     if not summary:
         return False
-    return bool(re.match(r"^(?:不約|卡)(?:$|[\s｜|：:\-—_/])", summary))
+    return bool(re.match(r"^(?:不約|卡)(?:$|[\s｜|：:\-—_/])", parse_customer_name(summary)))
 
 
 def get_event_completion_issue(event: dict, now: datetime) -> str | None:
@@ -767,7 +772,8 @@ def sync_calendar(
 
         customer_id_raw = parse_labeled_value(desc, ["Customer ID", "顧客 ID", "顧客ID"])
         customer_id = parse_customer_id(desc)
-        if customer_id_raw is not None and customer_id is None:
+        if (customer_id_raw is not None and customer_id is None
+                and parse_payment_method(desc, parse_service_text(desc)) not in {"現金", "轉帳"}):
             diagnostics["invalid_customer_id"] += 1
             quarantine(
                 event,

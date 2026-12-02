@@ -27,7 +27,8 @@ create table if not exists public.customers (
 create table if not exists public.orders (
   id text primary key,
   owner_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  customer_id text not null,
+  customer_id text,
+  customer_name_snapshot text,
   order_date date not null,
   service_name text not null,
   category text,
@@ -50,6 +51,8 @@ create table if not exists public.orders (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (owner_id, id),
+  constraint orders_identity_or_display_name check (customer_id is not null or
+    (payment_method in ('現金','轉帳') and nullif(btrim(customer_name_snapshot),'') is not null)),
   constraint orders_customer_owner_fk
     foreign key (owner_id, customer_id)
     references public.customers(owner_id, id) on delete restrict,

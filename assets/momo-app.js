@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.02-memory-guard-1';
+    const APP_VERSION = '2026.12.02-order-identity-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -56,6 +56,9 @@
       { name: '洗+剪', duration: 60, price: 800 },
       { name: '健康髮浴+剪', duration: 90, price: 1100 },
       { name: '頭皮初淨調理+剪髮', duration: 150, price: 2200 },
+      { name: '頭皮初淨調理+剪髮「優惠活動」', duration: 150, price: 2200 },
+      { name: '特殊染', duration: 600, price: 4000 },
+      { name: '特殊色、漂髮、挑染、設計染', duration: 600, price: 4000 },
       { name: '男生短髮', duration: 60, price: 1400 },
       { name: '[單色染髮]男生短髮', duration: 60, price: 1400 },
       { name: '短髮染髮', duration: 120, price: 2200 },
@@ -1190,7 +1193,7 @@
           if (!this.newOrder.date || !this.newOrder.customerName || !serviceName || amount <= 0) return [];
           const selected = this.customerMap[this.newOrder.customerId];
           const matches = selected ? [] : this.findCustomersByName(this.newOrder.customerName);
-          if (!selected && !this.newOrder.createNewCustomer && matches.length > 1) {
+          if (!MomoCore.isDirectPayment(this.newOrder.paymentMethod) && !selected && !this.newOrder.createNewCustomer && matches.length > 1) {
             return [`・找到 ${matches.length} 位同名顧客，請先從清單選擇正確顧客`];
           }
           const customer = selected || (this.newOrder.createNewCustomer ? null : matches[0] || null);
@@ -1906,7 +1909,7 @@
         topCustomers() {
           const map = {};
           this.periodOrders.forEach(o => {
-            if (o.paymentMethod === '儲值進帳') return;
+            if (!o.customerId || o.paymentMethod === '儲值進帳') return;
             const customerId = o.customerId ? this.resolveMergedCustomerId(o.customerId) : o.customerName;
             const name = this.customerMap[customerId]?.name || o.customerName;
             if (!map[customerId]) {
@@ -4718,7 +4721,7 @@
         },
         validateOrderDraft(order, draft, options = {}) {
           if (!options.allowLocked && (!this.assertDateUnlocked(order?.date) || !this.assertDateUnlocked(draft?.date))) return false;
-          if (!draft.customerId || !this.customerMap[draft.customerId]) {
+          if (!(MomoCore.isDirectPayment(draft.paymentMethod) && !draft.customerId && draft.customerName?.trim()) && !this.customerMap[draft.customerId]) {
             this.showToast('請選擇有效顧客', 'error');
             return false;
           }
@@ -5659,6 +5662,7 @@
 
           this.orders.forEach(order => {
             if (!order || !order.customerName || this.isBlockedSlot(order.customerName)) return;
+            if (!order.customerId && MomoCore.isDirectPayment(order.paymentMethod)) return;
             let customer = order.customerId ? this.customers.find(item => item.id === order.customerId) : null;
             if (!customer) {
               const matches = this.findCustomersByName(order.customerName);
@@ -5775,6 +5779,7 @@
           const today = new Date().toLocaleDateString('sv-SE');
           this.orders.forEach(order => {
             if (!order || !order.id || !order.customerName || this.isBlockedSlot(order.customerName)) return;
+            if (!order.customerId && MomoCore.isDirectPayment(order.paymentMethod)) return;
             let customer = order.customerId ? this.rawCustomerMap[order.customerId] : null;
             if (!customer) {
               const matches = this.findCustomersByName(order.customerName);
@@ -6273,8 +6278,10 @@
             const label = `${order.date || '未填日期'} ${order.customerName || '未知顧客'} ${order.serviceName || '未填服務'}`;
             const target = { tab: 'orders', orderId: order.id, customerId: order.customerId };
             const key = [order.date, order.customerId ? this.resolveMergedCustomerId(order.customerId) : this.normalizeCustomerName(order.customerName), order.serviceName, amount].join('|');
-            orderKeyCounts[key] = (orderKeyCounts[key] || 0) + 1;
-            if (!orderKeyFirst[key]) orderKeyFirst[key] = order;
+            if (!order.orderId || order.source !== 'google_calendar') {
+              orderKeyCounts[key] = (orderKeyCounts[key] || 0) + 1;
+              if (!orderKeyFirst[key]) orderKeyFirst[key] = order;
+            }
 
             if (!order.paymentMethod) push('error', 'order_missing_payment', `${label} 缺少付款方式`, target);
             if (!this.isCorrectionSlip(order) && amount <= 0) push('error', 'order_zero_amount', `${label} 金額為 0，會影響報表`, target);
@@ -7165,7 +7172,11 @@
 
         // Helper to match service price
         getServicePrice(name) {
-          return MomoCore.resolveServiceMetric(name, this.priceDictionary, { allowZero: true });
+          return MomoCore.resolveServiceMetric(name, this.priceDictionary, { allowZero: true })
+            ?? this.calendarPriceDefaults().find(s => MomoCore.normalizeServiceName(s.name) === MomoCore.normalizeServiceName(name))?.price ?? null;
+        },
+        calendarPriceDefaults() {
+          return defaultServicesConfig.filter(s => ['頭皮初淨調理+剪髮', '頭皮初淨調理+剪髮「優惠活動」', '特殊染', '特殊色、漂髮、挑染、設計染'].includes(s.name));
         },
 
         buildCalendarSyncPricingPayload() {
@@ -7176,6 +7187,8 @@
               duration: Number(service?.duration) || 0
             }))
             .filter(service => service.name && service.price > 0);
+          const configured = new Set(this.servicesConfig.map(s => MomoCore.normalizeServiceName(s.name)));
+          serviceConfigs.push(...this.calendarPriceDefaults().filter(s => !configured.has(MomoCore.normalizeServiceName(s.name))));
           return {
             serviceConfigs,
             serviceConfigUpdatedAt: localStorage.getItem('momo_servicesConfigUpdatedAt') || null
@@ -8483,7 +8496,7 @@
                 id: row.id,
                 date: row.order_date,
                 customerId: row.customer_id,
-                customerName: customer?.name || '未知顧客',
+                customerName: customer?.name || row.customer_name_snapshot || '未知顧客',
                 gender: customer?.gender || '女',
                 serviceName: row.service_name,
                 category: row.category || '',
@@ -8690,7 +8703,7 @@
               created_at: customer.createdAt || now,
               updated_at: customer.updatedAt || now
             })),
-            orders: this.orders.filter(order => order.id && customerIds.has(order.customerId)).map(order => {
+            orders: this.orders.filter(order => order.id && (customerIds.has(order.customerId) || (!order.customerId && MomoCore.isDirectPayment(order.paymentMethod) && order.customerName?.trim()))).map(order => {
               const correctionSlip = this.isCorrectionSlip(order);
               const amount = correctionSlip
                 ? Math.round(Number(order.amount) || 0)
@@ -8707,7 +8720,8 @@
               return {
                 id: order.id,
                 owner_id: ownerId,
-                customer_id: order.customerId,
+                customer_id: order.customerId || null,
+                customer_name_snapshot: order.customerId ? null : order.customerName.trim(),
                 order_date: order.date,
                 service_name: order.serviceName || '',
                 category: order.category || null,
@@ -8822,6 +8836,20 @@
         },
         async upsertCloudRows(table, rows, conflict, ignoreDuplicates = false) {
           if (!rows.length) return;
+          // Historical order-linked reversals can predate the reversal-reference
+          // constraint. BEFORE INSERT runs even for ON CONFLICT DO NOTHING.
+          // Never rewrite or invent a reference: skip only verified stored copies.
+          if (table === 'prepaid_ledger' && ignoreDuplicates && rows.some(row =>
+            row.kind === 'reversal' && row.source_order_id && !row.reversal_of_entry_id)) {
+            const stored = new Map((await this.fetchCloudRows(table)).map(row => [row.id, row]));
+            rows = rows.filter(row => {
+              if (row.kind !== 'reversal' || !row.source_order_id || row.reversal_of_entry_id) return true;
+              const original = stored.get(row.id);
+              if (!original || original.owner_id !== row.owner_id || this.cloudFingerprint(original) !== this.cloudFingerprint(row))
+                throw new Error('歷史儲值分錄與雲端不一致；未覆寫原分錄');
+              return false;
+            });
+          }
           const batchSize = 200;
           let batches = [];
           if (table === 'prepaid_ledger') {
@@ -9506,10 +9534,19 @@
             }
             // 先辨識既有來源，再判斷鎖帳。完全相同的舊事件應計為 unchanged，
             // 只有鎖帳日的新事件才需要逐筆警告。
-            let existing = byExternalOrderId.get(normalizedOrderId) || bySourceEventId.get(sourceEventId) || null;
+            const byOrder = byExternalOrderId.get(normalizedOrderId);
+            const byEvent = bySourceEventId.get(sourceEventId);
+            if (byEvent && ((byOrder && byOrder !== byEvent) ||
+                (byEvent.orderId && byEvent.orderId !== byEvent.id && String(byEvent.orderId).trim().toLowerCase() !== normalizedOrderId))) {
+              skippedCount++;
+              addIssue('calendar_identity_conflict', 'error', '預約編號與既有事件對不上，未改寫原單。', {date, orderId, sourceEventId});
+              return;
+            }
+            let existing = byOrder || byEvent || null;
             if (!existing && sourceEventId) {
               const legacyCandidates = this.orders.filter(order =>
                 !order.sourceEventId
+                && (!order.orderId || order.orderId === order.id)
                 && String(order.id || '').startsWith('sync_')
                 && order.date === date
                 && order.customerName === customerName
@@ -9546,7 +9583,8 @@
             }
             // Order ID 是會計唯一鍵；Event ID 只用來追蹤來源事件。
             let syncedCustomer = null;
-            if (calendarCustomerId) {
+            const directPayment = MomoCore.isDirectPayment(paymentMethod);
+            if (calendarCustomerId && (!directPayment || this.rawCustomerMap[calendarCustomerId])) {
               const referencedCustomer = this.rawCustomerMap[calendarCustomerId];
               if (!referencedCustomer) {
                 skippedCount++;
@@ -9583,7 +9621,7 @@
                 syncedCustomer = this.rawCustomerMap[this.resolveMergedCustomerId(existingIdentity.id)] || existingIdentity;
               }
             }
-            if (!syncedCustomer && !calendarCustomerId) {
+            if (!syncedCustomer && !directPayment && !calendarCustomerId) {
               const nameMatches = this.findCustomersByName(customerName);
               if (nameMatches.length > 1) {
                 skippedCount++;
@@ -9598,11 +9636,11 @@
                 });
                 return;
               }
-              syncedCustomer = nameMatches[0] || this.findOrCreateCustomer(customerName, gender);
+              syncedCustomer = nameMatches[0] || null;
             }
-            if (!syncedCustomer) {
+            if (!syncedCustomer && !directPayment) {
               skippedCount++;
-              addIssue('customer_create_failed', 'error', `顧客「${customerName}」建立失敗，該筆同步已跳過。`, {
+              addIssue('unknown_customer_id', 'error', `儲值找不到顧客「${customerName}」的帳戶，未入帳。`, {
                 date,
                 customerName,
                 serviceName,
@@ -9611,15 +9649,15 @@
               });
               return;
             }
-            const customerId = syncedCustomer.id;
+            const customerId = syncedCustomer?.id || null;
             seenIncomingOrderIds.add(normalizedOrderId);
 
             if (existing && this.isDateLocked(existing.date)) {
               const lockedIncoming = {
                 date,
                 customerId,
-                customerName: syncedCustomer.name,
-                gender: syncedCustomer.gender || gender,
+                customerName: syncedCustomer?.name || customerName,
+                gender: syncedCustomer?.gender || gender,
                 serviceName,
                 amount,
                 paymentMethod,
@@ -9650,8 +9688,8 @@
             const syncedFields = {
               date,
               customerId,
-              customerName: syncedCustomer.name,
-              gender: syncedCustomer.gender || gender,
+              customerName: syncedCustomer?.name || customerName,
+              gender: syncedCustomer?.gender || gender,
               serviceName,
               amount,
               paymentMethod,
@@ -10332,7 +10370,7 @@
           }
           const selectedCustomer = this.customerMap[this.newOrder.customerId];
           const sameNameCustomers = selectedCustomer ? [] : this.findCustomersByName(this.newOrder.customerName);
-          if (!selectedCustomer && !this.newOrder.createNewCustomer && sameNameCustomers.length > 1) {
+          if (!MomoCore.isDirectPayment(this.newOrder.paymentMethod) && !selectedCustomer && !this.newOrder.createNewCustomer && sameNameCustomers.length > 1) {
             this.showToast(`找到 ${sameNameCustomers.length} 位同名顧客，請從清單選擇正確顧客；儲值扣款不會猜測綁定`, 'error', 8000);
             return;
           }
@@ -10363,7 +10401,7 @@
               && String(order.serviceName || '').trim() === serviceName
               && Number(order.amount || 0) === totalAmount;
           });
-          if (duplicate) warnings.push(`・疑似重複：${date} ${customer?.name || this.newOrder.customerName}／${serviceName}／NT$ ${this.formatNumber(totalAmount)}`);
+          if (duplicate && !MomoCore.isDirectPayment(this.newOrder.paymentMethod)) warnings.push(`・疑似重複：${date} ${customer?.name || this.newOrder.customerName}／${serviceName}／NT$ ${this.formatNumber(totalAmount)}`);
           if (totalAmount >= 20000) warnings.push(`・金額偏高：NT$ ${this.formatNumber(totalAmount)}，請確認沒有多打一個 0`);
 
           const prepaidUse = this.newOrder.paymentMethod === '儲值扣款'
@@ -10389,13 +10427,13 @@
           const totalAmount = Number(this.newOrder.amount) || 0;
           const cashAmount = Number(this.newOrder.cashAmount) || 0;
           const selectedCustomer = this.customerMap[this.newOrder.customerId];
-          const customer = selectedCustomer || this.findOrCreateCustomer(
+          const customer = MomoCore.isDirectPayment(this.newOrder.paymentMethod) ? null : (selectedCustomer || this.findOrCreateCustomer(
             this.newOrder.customerName,
             this.newOrder.gender,
             null,
             this.newOrder.createNewCustomer
-          );
-          if (!customer) {
+          ));
+          if (!customer && !(MomoCore.isDirectPayment(this.newOrder.paymentMethod) && this.newOrder.customerName.trim())) {
             this.showToast('請輸入有效的顧客姓名', 'error');
             return;
           }
@@ -10403,9 +10441,9 @@
           const order = {
             id,
             date: this.newOrder.date,
-            customerId: customer.id,
-            customerName: customer.name,
-            gender: customer.gender || this.newOrder.gender,
+            customerId: customer?.id || null,
+            customerName: customer?.name || this.newOrder.customerName.trim(),
+            gender: customer?.gender || this.newOrder.gender,
             serviceName: this.newOrder.serviceName.trim(),
             amount: totalAmount,
             paymentMethod: this.newOrder.paymentMethod,
@@ -10923,7 +10961,7 @@
           });
           this.orders.forEach(order => {
             const target = { tab: 'orders', orderId: order.id, customerId: order.customerId };
-            if (!customerIds.has(order.customerId)) addIssue('error', 'order_orphan_customer', `業績 ${order.id || '未知'} 找不到對應顧客`, target);
+            if (!customerIds.has(order.customerId) && !(!order.customerId && MomoCore.isDirectPayment(order.paymentMethod) && order.customerName?.trim())) addIssue('error', 'order_orphan_customer', `業績 ${order.id || '未知'} 找不到對應顧客`, target);
             if (!validDate(order.date)) addIssue('error', 'order_invalid_date', `業績 ${order.id || '未知'} 日期格式錯誤`, target);
             if (!MomoCore.isFiniteNumericInput(order.amount)
               || (!this.isCorrectionSlip(order) && Number(order.amount) < 0)
