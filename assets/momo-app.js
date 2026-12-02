@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.07.17-customer-kpis-1';
+    const APP_VERSION = '2026.12.02-memory-guard-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -8002,15 +8002,22 @@
           const text = await response.text();
           return text ? JSON.parse(text) : null;
         },
-        async fetchCloudRows(table) {
+        async fetchCloudRows(table, query = 'select=*') {
           const rows = [];
           const pageSize = 1000;
+          const seenPages = new Set();
           for (let offset = 0; ; offset += pageSize) {
+            if (offset >= 100000) throw new Error(`雲端資料分頁超出安全上限：${table}`);
             const page = await this.cloudRequest(table, {
-              query: 'select=*',
+              query,
               range: `${offset}-${offset + pageSize - 1}`
             });
             const list = Array.isArray(page) ? page : [];
+            if (list.length) {
+              const fingerprint = JSON.stringify([list.length, list[0], list[list.length - 1]]);
+              if (seenPages.has(fingerprint)) throw new Error(`雲端資料分頁重複，已停止載入：${table}`);
+              seenPages.add(fingerprint);
+            }
             rows.push(...list);
             if (list.length < pageSize) break;
           }
@@ -8433,7 +8440,7 @@
             let changed = false;
             for (const [table, config] of Object.entries(configs)) {
               const fields = [...config.keys, 'version'].join(',');
-              const rows = await this.cloudRequest(table, { query: `select=${fields}` });
+              const rows = await this.fetchCloudRows(table, `select=${fields}`);
               const remote = Object.fromEntries((rows || []).map(row => [this.cloudRowKey(table, row), Number(row.version) || 1]));
               const local = this.cloudBaseline[table] || {};
               if (Object.keys(remote).length !== Object.keys(local).length

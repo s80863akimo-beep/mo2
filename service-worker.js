@@ -1,4 +1,4 @@
-const APP_VERSION = '2026.07.17-customer-kpis-1';
+const APP_VERSION = '2026.12.02-memory-guard-1';
 // Cache identity is derived from the release identity so a failed install can
 // never partially overwrite the currently active app shell.
 const CACHE_NAME = `momohair-shell-${APP_VERSION}`;
@@ -83,7 +83,7 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
 
-  if (request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname === '/health') {
+  if (url.origin !== self.location.origin || request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname === '/health') {
     return;
   }
 
@@ -120,13 +120,5 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  event.respondWith(
-    caches.match(request).then((cached) => cached || fetch(request).then(async (response) => {
-      if (response.ok) {
-        const cache = await caches.open(CACHE_NAME);
-        await cache.put(request, response.clone());
-      }
-      return response;
-    }))
-  );
+  // Other resources, especially dynamic data, must not be stored in the shell cache.
 });
