@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.02-closeout-menu-1';
+    const APP_VERSION = '2026.12.03-auth-renew-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -7623,23 +7623,69 @@
         },
         async refreshSupabaseSession() {
           if (!this.authSession?.refresh_token) return false;
+          if (this._renewingSession) return this._renewingSession;
+          const token = this.authSession.refresh_token;
+          const renew = () => this.renewStoredSession(token);
+          this._renewingSession = navigator.locks?.request
+            ? navigator.locks.request('momo-renew-session', renew) : renew();
+          try { return await this._renewingSession; }
+          finally { this._renewingSession = null; }
+        },
+        async renewStoredSession(token) {
+          const current = () => this.authSession?.refresh_token === token &&
+            safeParse(localStorage.getItem('momo_auth_session'), null)?.refresh_token === token;
+          if (!current()) {
+            const stored = safeParse(localStorage.getItem('momo_auth_session'), null);
+            const sid = jwt => {
+              try { return JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).session_id; }
+              catch (_) { return null; }
+            };
+            const same = sid(this.authSession?.access_token);
+            if (this.authSession?.refresh_token === token && stored?.refresh_token && same && same === sid(stored.access_token)) {
+              // A session ID is only a hint. Verify the rotated access token with Auth.
+              try {
+                const check = await this.fetchWithTimeout(`${this.authConfig.supabaseUrl}/auth/v1/user`,
+                  { headers: this.supabaseHeaders(stored.access_token) }, 8000);
+                if (check.ok) {
+                  const user = await check.json();
+                  if (user.id && (!this.authUser || user.id === this.authUser.id) &&
+                      this.authSession?.refresh_token === token &&
+                      safeParse(localStorage.getItem('momo_auth_session'), null)?.refresh_token === stored.refresh_token) {
+                    this.authSession = stored;
+                    this.authUser = user;
+                    return true;
+                  }
+                }
+              } catch (_) { /* Keep both sessions untouched on connectivity failure. */ }
+            }
+            this.authError = '其他分頁已更新登入狀態，請重新整理本頁';
+            return false;
+          }
           try {
             const response = await this.fetchWithTimeout(
               `${this.authConfig.supabaseUrl}/auth/v1/token?grant_type=refresh_token`,
               {
                 method: 'POST',
                 headers: this.supabaseHeaders(),
-                body: JSON.stringify({ refresh_token: this.authSession.refresh_token })
+                body: JSON.stringify({ refresh_token: token })
               },
               10000
             );
-            if (!response.ok) throw new Error('refresh_failed');
-            this.persistAuthSession(await response.json());
+            const session = await response.json();
+            if (!current()) return false;
+            if (!response.ok) {
+              if (['refresh_token_not_found', 'refresh_token_already_used', 'session_not_found', 'session_expired'].includes(session.error_code || session.code)) {
+                localStorage.removeItem('momo_auth_session');
+                this.authSession = null;
+                this.authUser = null;
+              }
+              return false;
+            }
+            if (!session.access_token || !session.refresh_token) return false;
+            this.persistAuthSession(session);
             return true;
           } catch (error) {
-            localStorage.removeItem('momo_auth_session');
-            this.authSession = null;
-            this.authUser = null;
+            this.authError = '登入服務暫時無法連線，原登入資料已保留';
             return false;
           }
         },
@@ -9069,15 +9115,20 @@
           }
         },
         async fetchCalendarSyncResponse(baseUrl, queryString, payload, timeoutMs = 45000) {
+          const expiring = this.authSession?.refresh_token && Number(this.authSession.expires_at) <= Date.now() / 1000 + 60;
+          if (expiring) await this.refreshSupabaseSession();
           const controller = new AbortController();
           const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
           try {
-            return await fetch(`${baseUrl}/api/sync${queryString}`, {
+            const send = () => fetch(`${baseUrl}/api/sync${queryString}`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', ...this.authHeaders() },
               body: JSON.stringify(payload),
               signal: controller.signal
             });
+            const response = await send();
+            if (response.status === 401 && !expiring && await this.refreshSupabaseSession()) return await send();
+            return response;
           } finally {
             clearTimeout(timeoutId);
           }
