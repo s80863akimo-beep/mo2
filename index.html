@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.02-order-identity-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.02-closeout-menu-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.02-order-identity-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.02-closeout-menu-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.02-order-identity-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.02-closeout-menu-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -602,7 +602,7 @@
                 <h2 class="text-base sm:text-xl font-black text-slate-800 flex items-center gap-2">
                   今日總覽
                 </h2>
-                <p class="text-[10px] sm:text-xs text-slate-400 font-bold mt-1">今天業績、金流、支出與打烊狀態集中看這裡</p>
+                <p class="text-[10px] sm:text-xs text-slate-400 font-bold mt-1">今天的業績、金流與支出</p>
               </div>
               <span class="text-[10px] font-black text-macaron-peach-500 bg-macaron-peach-50 border border-macaron-peach-100 px-2.5 py-1 rounded-full whitespace-nowrap">
                 {{ todayDateLabel }}
@@ -639,10 +639,6 @@
                         class="momo-subtle-action jelly-btn flex-1 min-h-[44px] rounded-2xl bg-white border border-slate-200 text-slate-700 text-xs font-black shadow-sm">
                   新增業績
                 </button>
-                <button @click="openCloseoutSheet()"
-                        class="momo-success-action jelly-btn flex-1 min-h-[44px] rounded-2xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-xs font-black shadow-sm">
-                  {{ todayCloseoutRecord ? '已打烊' : '去打烊' }}
-                </button>
               </div>
             </div>
           </section>
@@ -674,109 +670,6 @@
             </button>
           </section>
 
-          <!-- Daily Closeout Reconciliation -->
-          <section class="bg-white rounded-3xl sm:rounded-4xl border border-orange-50 macaron-shadow overflow-hidden hover-lift">
-            <div class="p-4 sm:p-6 border-b border-orange-100/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h2 class="text-base sm:text-xl font-black text-slate-800 flex items-center gap-2">
-                  每日打烊對帳
-                </h2>
-                <p class="text-[10px] sm:text-xs text-slate-400 font-bold mt-1">可選日期補打烊，應有現金會納入開店零用金、現金收入與抽屜支出</p>
-              </div>
-              <div class="text-left sm:text-right">
-                <div class="text-[10px] font-black text-slate-400">{{ selectedCloseoutDateLabel }} 工作室淨利</div>
-                <div class="text-lg font-black"
-                     :class="selectedCloseout.netProfit >= 0 ? 'text-emerald-600' : 'text-rose-500'">
-                  {{ selectedCloseout.netProfit >= 0 ? '+' : '' }}NT$ {{ formatNumber(selectedCloseout.netProfit) }}
-                </div>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5 p-4 sm:p-6">
-              <div class="rounded-2xl bg-amber-50/60 border border-amber-100 p-3">
-                <div class="text-[10px] font-black text-slate-400">開店零用金</div>
-                <div class="text-lg font-black text-amber-700 mt-1">NT$ {{ formatNumber(selectedCloseout.openingCash) }}</div>
-              </div>
-              <div class="rounded-2xl bg-orange-50/50 border border-orange-100/50 p-3">
-                <div class="text-[10px] font-black text-slate-400">現金收入</div>
-                <div class="text-lg font-black text-slate-800 mt-1">NT$ {{ formatNumber(selectedCloseout.cash) }}</div>
-              </div>
-              <div class="rounded-2xl bg-sky-50/60 border border-sky-100 p-3">
-                <div class="text-[10px] font-black text-slate-400">儲值扣款</div>
-                <div class="text-lg font-black text-slate-800 mt-1">NT$ {{ formatNumber(selectedCloseout.prepaidOut) }}</div>
-              </div>
-              <div class="rounded-2xl bg-indigo-50/60 border border-indigo-100 p-3">
-                <div class="text-[10px] font-black text-slate-400">轉帳收入</div>
-                <div class="text-lg font-black text-indigo-700 mt-1">NT$ {{ formatNumber(selectedCloseout.transfer) }}</div>
-              </div>
-              <div class="rounded-2xl bg-emerald-50/60 border border-emerald-100 p-3">
-                <div class="text-[10px] font-black text-slate-400">儲值進帳</div>
-                <div class="text-lg font-black text-emerald-700 mt-1">NT$ {{ formatNumber(selectedCloseout.prepaidIn) }}</div>
-                <div class="text-[9px] font-bold text-slate-400 mt-1">現金 {{ formatNumber(selectedCloseout.cashPrepaidIn) }}／轉帳 {{ formatNumber(selectedCloseout.transferPrepaidIn) }}</div>
-              </div>
-              <div class="rounded-2xl bg-slate-50 border border-slate-100 p-3">
-                <div class="text-[10px] font-black text-slate-400">選定日支出</div>
-                <div class="text-lg font-black text-slate-800 mt-1">NT$ {{ formatNumber(selectedCloseout.expenses) }}</div>
-                <div class="text-[9px] font-bold text-rose-500 mt-1">抽屜支付 {{ formatNumber(selectedCloseout.cashExpenses) }}</div>
-              </div>
-            </div>
-
-            <div class="px-4 sm:px-6 pb-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-end">
-              <label class="block">
-                <span class="block text-[10px] font-black text-slate-400 mb-1">打烊日期</span>
-                <input type="date" v-model="closeoutDate" @change="loadCloseoutFormForDate" class="jelly-input w-full min-h-[44px] rounded-2xl border border-orange-100 bg-white px-4 text-sm font-black text-slate-700">
-              </label>
-              <label class="block">
-                <span class="block text-[10px] font-black text-slate-400 mb-1">開店零用金</span>
-                <input type="number" inputmode="numeric" min="0" v-model.number="closeoutOpeningCash" placeholder="例如：2,000"
-                       class="jelly-input w-full min-h-[44px] rounded-2xl border border-amber-100 bg-amber-50/30 px-4 text-sm font-black text-slate-700">
-              </label>
-              <label class="block">
-                <span class="block text-[10px] font-black text-slate-400 mb-1">實際盤點現金</span>
-                <div class="grid grid-cols-[1fr_auto] gap-2">
-                  <input type="number" inputmode="numeric" v-model.number="closeoutCashCount" placeholder="輸入抽屜與現金總額"
-                         class="jelly-input w-full min-h-[44px] rounded-2xl border border-orange-100 bg-orange-50/30 px-4 text-sm font-black text-slate-700">
-                  <button type="button" @click="setCloseoutCashToExpected" class="min-h-[44px] px-3 rounded-2xl bg-slate-50 border border-slate-100 text-[10px] font-black text-slate-600">帶入</button>
-                </div>
-              </label>
-              <label class="block">
-                <span class="block text-[10px] font-black text-slate-400 mb-1">打烊備註</span>
-                <input type="text" v-model="closeoutNote" placeholder="例如：找零、臨時採買"
-                       class="jelly-input w-full min-h-[44px] rounded-2xl border border-orange-100 bg-white px-4 text-sm font-semibold text-slate-700">
-              </label>
-              <button @click="saveSelectedCloseout" class="jelly-btn min-h-[44px] px-5 rounded-2xl bg-slate-800 text-white text-xs font-black">
-                {{ selectedCloseoutRecord ? '更新打烊' : '完成打烊' }}
-              </button>
-              <button @click="copyCloseoutDraftSummary" class="jelly-btn min-h-[44px] px-5 rounded-2xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-xs font-black">
-                複製摘要
-              </button>
-              <div v-if="todayCloseoutDifference !== null" class="sm:col-span-3 rounded-2xl px-3 py-2 text-xs font-black flex justify-between"
-                   :class="todayCloseoutDifference === 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'">
-                <span>{{ todayCloseoutDifference === 0 ? '帳實相符' : '帳實差額' }}</span>
-                <span>{{ todayCloseoutDifference > 0 ? '+' : '' }}NT$ {{ formatNumber(todayCloseoutDifference) }}</span>
-              </div>
-            </div>
-
-            <div class="px-4 sm:px-6 pb-4 sm:pb-6">
-              <div class="rounded-3xl bg-slate-900 text-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <div class="text-[10px] font-black text-white/50 tracking-wider">{{ selectedCloseoutDateLabel }} 應有現金</div>
-                  <div class="text-2xl font-black mt-1">NT$ {{ formatNumber(selectedCloseout.expectedCash) }}</div>
-                  <p class="text-[10px] text-white/50 font-semibold mt-1">只含現金服務與現金儲值，不含轉帳及儲值扣款</p>
-                </div>
-                <div class="grid grid-cols-2 gap-2 text-right">
-                  <div>
-                    <div class="text-[10px] text-white/50 font-bold">服務營收</div>
-                    <div class="text-sm font-black">NT$ {{ formatNumber(selectedCloseout.serviceRevenue) }}</div>
-                  </div>
-                  <div>
-                    <div class="text-[10px] text-white/50 font-bold">選定日筆數</div>
-                    <div class="text-sm font-black">{{ selectedCloseout.ordersCount }} 筆</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
 
           <!-- SVG Trend Chart Card -->
           <div class="bg-white p-4 sm:p-6 rounded-3xl sm:rounded-4xl border border-orange-50 macaron-shadow hover-lift">
@@ -1071,12 +964,8 @@
             <div class="momo-section-header momo-page-overview-header momo-today-overview-header px-4 py-4 sm:px-6 sm:py-5 border-b border-slate-100 flex items-center justify-between gap-3">
               <div class="momo-page-overview-copy min-w-0">
                 <h2 class="momo-page-title text-lg sm:text-xl font-black text-slate-800">今日總覽</h2>
-                <p class="momo-page-subtitle text-[11px] font-bold text-slate-400 mt-0.5 truncate">{{ todayDateLabel }} · 只保留記帳、對帳、打烊</p>
+                <p class="momo-page-subtitle text-[11px] font-bold text-slate-400 mt-0.5 truncate">{{ todayDateLabel }} · 今日收支</p>
               </div>
-              <span class="today-status-pill momo-status-badge momo-status-tone text-[10px] font-black px-2.5 py-1 rounded-full whitespace-nowrap"
-                    :class="todayCloseoutRecord ? 'is-ok' : 'is-warn'">
-                {{ todayCloseoutRecord ? '已打烊' : '待打烊' }}
-              </span>
             </div>
 
             <div class="p-4 sm:p-6 space-y-4">
@@ -1107,7 +996,7 @@
                 <div class="momo-payment-panel daily-cash-panel rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
                   <div class="flex items-center justify-between gap-3 mb-2">
                     <div class="text-xs font-black text-slate-700">今日金流拆分</div>
-                    <div class="text-[10px] font-bold text-slate-400">打烊核對用</div>
+                    <div class="text-[10px] font-bold text-slate-400">依付款方式分類</div>
                   </div>
                   <div class="daily-payment-grid grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div class="today-payment-chip rounded-xl bg-white border border-slate-200 px-3 py-2"><div class="text-[9px] font-black text-slate-400">現金</div><div class="text-xs font-black text-slate-700">NT$ {{ formatNumber(todayCloseout.cash) }}</div></div>
@@ -1117,7 +1006,7 @@
                   </div>
                 </div>
 
-                <div class="momo-primary-actions daily-primary-actions grid grid-cols-3 gap-2">
+                <div class="momo-primary-actions daily-primary-actions grid grid-cols-2 gap-2">
                   <button @click="activeTab = 'orders'; showMobileAddOrderForm = true"
                           class="daily-action-button min-h-[58px] sm:min-h-[68px] rounded-2xl bg-white border border-slate-200 text-slate-700 text-xs font-black flex flex-col items-center justify-center gap-1">
                     <span class="momo-action-icon" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span><span>新增業績</span>
@@ -1126,24 +1015,11 @@
                           class="daily-action-button min-h-[58px] sm:min-h-[68px] rounded-2xl bg-white border border-slate-200 text-slate-700 text-xs font-black flex flex-col items-center justify-center gap-1">
                     <span class="momo-action-icon" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"></path></svg></span><span>新增支出</span>
                   </button>
-                  <button @click="openCloseoutSheet()"
-                          class="daily-action-button min-h-[58px] sm:min-h-[68px] rounded-2xl bg-white border border-slate-200 text-slate-700 text-xs font-black flex flex-col items-center justify-center gap-1">
-                    <span class="momo-action-icon" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4 10-10"></path></svg></span><span>{{ todayCloseoutRecord ? '查看打烊' : '完成打烊' }}</span>
-                  </button>
                 </div>
               </div>
             </div>
           </section>
 
-          <section v-if="todayCloseoutRecord" class="momo-home-alert momo-home-alert--ok border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <div class="text-xs font-black text-slate-800">今日打烊摘要</div>
-              <div class="text-[10px] text-slate-500 font-semibold truncate">
-                應有 NT$ {{ formatNumber(todayCloseoutRecord.expectedCash) }} · 實點 NT$ {{ formatNumber(todayCloseoutRecord.countedCash) }} · 差額 {{ todayCloseoutRecord.difference > 0 ? '+' : '' }}NT$ {{ formatNumber(todayCloseoutRecord.difference) }}
-              </div>
-            </div>
-            <button @click="copyCloseoutSummary(todayCloseoutRecord)" class="momo-home-soft-button min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-[11px] font-black text-slate-700 whitespace-nowrap">複製</button>
-          </section>
 
           <!-- Show only when action is needed -->
           <section v-if="homeAttentionSummary.total" class="momo-surface momo-home-card bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
@@ -1191,69 +1067,6 @@
             </div>
           </section>
 
-          <!-- Closeout bottom sheet -->
-          <transition name="fade">
-            <div v-if="showCloseoutSheet" class="momo-dialog-overlay closeout-sheet-overlay fixed inset-0 z-[70] bg-slate-900/40 flex items-end sm:items-center justify-center sm:p-4" @click="requestCloseCloseoutSheet">
-              <div class="momo-dialog momo-dialog--md momo-form-dialog daily-form-dialog closeout-sheet-panel ios-sheet w-full sm:max-w-lg bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden safe-pb" role="dialog" aria-modal="true" aria-labelledby="closeout-dialog-title" @click.stop>
-                <div class="ios-sheet-handle sm:hidden"></div>
-                <div class="momo-dialog-header momo-form-header daily-form-header px-4 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
-                  <div>
-                    <div class="flex flex-wrap items-center gap-2"><h3 id="closeout-dialog-title" class="text-base font-black text-slate-800">每日打烊對帳</h3><span v-if="closeoutDraftDirty" class="momo-dialog-state-badge is-dirty">未儲存</span></div>
-                    <p class="momo-dialog-subtitle">{{ selectedCloseoutDateLabel }} · 核對現金後鎖帳</p>
-                  </div>
-                  <button type="button" @click="requestCloseCloseoutSheet" class="momo-dialog-close w-10 h-10 rounded-full bg-slate-100 text-slate-500 font-black" aria-label="關閉每日打烊"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
-                </div>
-                <div class="momo-dialog-body momo-form-body daily-form-body closeout-sheet-body ios-sheet-body p-4 space-y-4 max-h-[75vh] overflow-y-auto">
-                  <label class="momo-form-field daily-form-field block"><span class="momo-form-label daily-form-label block text-[10px] font-black text-slate-400 mb-1">打烊日期</span><input type="date" v-model="closeoutDate" @change="loadCloseoutFormForDate" class="jelly-input w-full min-h-[46px] rounded-xl border border-slate-200 px-4 text-sm font-black"></label>
-                  <label class="momo-form-field daily-form-field block"><span class="momo-form-label daily-form-label block text-[10px] font-black text-slate-400 mb-1">開店零用金</span><input type="number" inputmode="numeric" min="0" v-model.number="closeoutOpeningCash" placeholder="例如：2,000" class="jelly-input w-full min-h-[46px] rounded-xl border border-amber-100 bg-amber-50/40 px-4 text-sm font-black"></label>
-                  <div class="daily-form-summary p-4 rounded-xl bg-slate-900 text-white">
-                    <div class="flex items-center justify-between gap-3">
-                      <div><div class="text-[10px] font-black text-white/50">應有現金</div><div class="text-3xl font-black">NT$ {{ formatNumber(selectedCloseout.expectedCash) }}</div></div>
-                      <div class="text-right"><div class="text-[10px] text-white/50 font-black">服務營收</div><div class="text-sm font-black">NT$ {{ formatNumber(selectedCloseout.serviceRevenue) }}</div></div>
-                    </div>
-                    <div class="mt-3 text-[10px] font-bold text-white/50">零用金＋現金收入＋現金儲值－抽屜支出，再與實際盤點比較。</div>
-                  </div>
-                  <div class="closeout-money-grid grid grid-cols-2 gap-2">
-                    <div class="rounded-xl bg-orange-50 border border-orange-100 px-3 py-2"><div class="text-[9px] font-black text-slate-400">現金</div><div class="text-sm font-black text-slate-800">NT$ {{ formatNumber(selectedCloseout.cash) }}</div></div>
-                    <div class="rounded-xl bg-indigo-50 border border-indigo-100 px-3 py-2"><div class="text-[9px] font-black text-slate-400">轉帳</div><div class="text-sm font-black text-indigo-700">NT$ {{ formatNumber(selectedCloseout.transfer) }}</div></div>
-                    <div class="rounded-xl bg-sky-50 border border-sky-100 px-3 py-2"><div class="text-[9px] font-black text-slate-400">儲值扣款</div><div class="text-sm font-black text-sky-700">NT$ {{ formatNumber(selectedCloseout.prepaidOut) }}</div></div>
-                    <div class="rounded-xl bg-emerald-50 border border-emerald-100 px-3 py-2"><div class="text-[9px] font-black text-slate-400">儲值進帳</div><div class="text-sm font-black text-emerald-700">NT$ {{ formatNumber(selectedCloseout.prepaidIn) }}</div></div>
-                  </div>
-                  <label class="momo-form-field daily-form-field block">
-                    <span class="momo-form-label daily-form-label block text-[10px] font-black text-slate-400 mb-1">實際盤點現金</span>
-                    <div class="grid grid-cols-[1fr_auto] gap-2">
-                      <input type="number" inputmode="numeric" v-model.number="closeoutCashCount" placeholder="輸入現金總額" class="jelly-input w-full min-h-[50px] rounded-xl border border-slate-200 px-4 text-lg font-black">
-                      <button type="button" @click="setCloseoutCashToExpected" class="min-h-[50px] px-3 rounded-xl bg-slate-100 text-slate-700 text-[11px] font-black">帶入</button>
-                    </div>
-                  </label>
-                  <div v-if="todayCloseoutDifference !== null" class="momo-feedback-state daily-form-status rounded-2xl px-4 py-3 text-sm font-black flex justify-between border" aria-live="polite"
-                       :class="todayCloseoutDifference === 0 ? 'is-success' : 'is-warning'">
-                    <span>{{ todayCloseoutDifference === 0 ? '帳實相符' : '帳實差額需確認' }}</span><span>{{ todayCloseoutDifference > 0 ? '+' : '' }}NT$ {{ formatNumber(todayCloseoutDifference) }}</span>
-                  </div>
-                  <label class="momo-form-field daily-form-field block"><span class="momo-form-label daily-form-label block text-[10px] font-black text-slate-400 mb-1">打烊備註</span><input type="text" v-model="closeoutNote" placeholder="差額原因、找零或臨時採買" class="jelly-input w-full min-h-[46px] rounded-xl border border-slate-200 px-4 text-sm font-semibold"></label>
-                  <details class="rounded-xl border border-slate-100 bg-white overflow-hidden">
-                    <summary class="min-h-[42px] px-3 cursor-pointer flex items-center justify-between text-xs font-black text-slate-600"><span>查看金流明細</span><span>展開</span></summary>
-                    <div class="p-3 grid grid-cols-2 gap-2 border-t border-slate-100">
-                      <div class="p-3 rounded-xl bg-orange-50"><div class="text-[10px] font-black text-slate-400">現金收入</div><div class="text-base font-black text-slate-800">NT$ {{ formatNumber(selectedCloseout.cash) }}</div></div>
-                      <div class="p-3 rounded-xl bg-sky-50"><div class="text-[10px] font-black text-slate-400">儲值扣款</div><div class="text-base font-black text-slate-800">NT$ {{ formatNumber(selectedCloseout.prepaidOut) }}</div></div>
-                      <div class="p-3 rounded-xl bg-indigo-50"><div class="text-[10px] font-black text-slate-400">轉帳收入</div><div class="text-base font-black text-indigo-700">NT$ {{ formatNumber(selectedCloseout.transfer) }}</div></div>
-                      <div class="p-3 rounded-xl bg-emerald-50"><div class="text-[10px] font-black text-slate-400">儲值進帳</div><div class="text-base font-black text-emerald-700">NT$ {{ formatNumber(selectedCloseout.prepaidIn) }}</div><div class="text-[9px] font-bold text-slate-400">現金 {{ formatNumber(selectedCloseout.cashPrepaidIn) }}／轉帳 {{ formatNumber(selectedCloseout.transferPrepaidIn) }}</div></div>
-                      <div class="p-3 rounded-xl bg-amber-50"><div class="text-[10px] font-black text-slate-400">開店零用金</div><div class="text-base font-black text-amber-700">NT$ {{ formatNumber(selectedCloseout.openingCash) }}</div></div>
-                      <div class="p-3 rounded-xl bg-rose-50"><div class="text-[10px] font-black text-slate-400">抽屜現金支出</div><div class="text-base font-black text-rose-600">NT$ {{ formatNumber(selectedCloseout.cashExpenses) }}</div></div>
-                      <div class="p-3 rounded-xl bg-slate-50 col-span-2"><div class="text-[10px] font-black text-slate-400">選定日全部支出</div><div class="text-base font-black text-slate-800">NT$ {{ formatNumber(selectedCloseout.expenses) }}</div></div>
-                    </div>
-                  </details>
-                  <div v-if="selectedCloseoutRecord" class="momo-feedback-state is-warning rounded-xl px-3 py-2 text-[11px] font-black">{{ selectedCloseoutDateLabel }} 已鎖帳；新增、修改、刪除該日業績與支出會被擋下。</div>
-                  <button v-if="selectedCloseoutRecord" type="button" @click="copyCloseoutSummary" class="momo-form-secondary closeout-secondary-action w-full min-h-[46px] rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm font-black">複製打烊摘要</button>
-                  <button v-if="selectedCloseoutRecord" type="button" @click="unlockCloseoutDate(closeoutDate)" class="momo-form-warning w-full min-h-[46px] rounded-xl bg-amber-50 border border-amber-100 text-amber-700 text-sm font-black">解除此日鎖帳</button>
-                </div>
-                <div class="momo-dialog-footer momo-form-footer momo-dialog-action-bar momo-form-actions daily-form-actions daily-form-actions--split ios-action-bar">
-                  <button type="button" @click="completeCloseoutFromSheet" :disabled="formActionBusy.closeout" :aria-busy="formActionBusy.closeout ? 'true' : 'false'" class="momo-state-button momo-form-primary daily-form-primary ios-primary-action w-full min-h-[52px] rounded-xl bg-slate-900 text-white text-sm font-black">{{ formActionBusy.closeout ? '儲存中…' : selectedCloseoutRecord ? '更新打烊紀錄' : '完成打烊並鎖帳' }}</button>
-                  <button type="button" @click="copyCloseoutDraftSummary" class="momo-form-secondary daily-form-secondary ios-secondary-action min-h-[46px] rounded-xl border text-sm font-black">複製摘要</button>
-                </div>
-              </div>
-            </div>
-          </transition>
         </div>
 
         <!-- Tab 2: Orders -->
@@ -3167,7 +2980,6 @@
               <div class="report-actions report-settlement-actions flex items-center gap-2">
                 <button @click="requestMonthlySettlementExport" class="report-primary-button min-h-[40px] px-3 rounded-xl bg-slate-900 text-white text-xs font-black">匯出正式月結</button>
                 <button @click="copyMonthlySettlementSummary" class="report-secondary-button min-h-[40px] px-3 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-xs font-black">複製月結</button>
-                <button v-if="monthlySettlementSummary.unclosedDates.length" @click="openCloseoutSheet(monthlySettlementSummary.unclosedDates[0])" class="report-warning-button min-h-[40px] px-3 rounded-xl bg-amber-50 border border-amber-100 text-amber-700 text-xs font-black">補打烊</button>
               </div>
             </div>
             <div class="report-month-strip px-4 pt-4 sm:px-6 grid grid-cols-6 gap-1.5">
@@ -3228,7 +3040,7 @@
             <div v-if="monthlySettlementSummary.unclosedDates.length" class="report-unclosed-strip px-4 py-3 sm:px-6 border-t border-amber-100 bg-amber-50/70">
               <div class="text-[10px] font-black text-amber-700 mb-2">未打烊日期</div>
               <div class="flex flex-wrap gap-1.5">
-                <button v-for="date in monthlySettlementSummary.unclosedDates.slice(0, 8)" :key="'settle-unclosed-' + date" @click="openCloseoutSheet(date)" class="min-h-[30px] px-2.5 rounded-lg bg-white border border-amber-100 text-[10px] font-black text-amber-700">{{ date }}</button>
+                <span v-for="date in monthlySettlementSummary.unclosedDates.slice(0, 8)" :key="'settle-unclosed-' + date" class="min-h-[30px] px-2.5 rounded-lg bg-white border border-amber-100 text-[10px] font-black text-amber-700">{{ date }}</span>
                 <span v-if="monthlySettlementSummary.unclosedDates.length > 8" class="min-h-[30px] inline-flex items-center px-2.5 rounded-lg text-[10px] font-black text-amber-700">+{{ monthlySettlementSummary.unclosedDates.length - 8 }}</span>
               </div>
             </div>
@@ -4030,6 +3842,70 @@
 
     </main>
 
+    <!-- Closeout bottom sheet -->
+    <transition name="fade">
+      <div v-if="showCloseoutSheet" class="momo-dialog-overlay closeout-sheet-overlay fixed inset-0 z-[70] bg-slate-900/40 flex items-end sm:items-center justify-center sm:p-4" @click="requestCloseCloseoutSheet">
+        <div class="momo-dialog momo-dialog--md momo-form-dialog daily-form-dialog closeout-sheet-panel ios-sheet w-full sm:max-w-lg bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden safe-pb" role="dialog" aria-modal="true" aria-labelledby="closeout-dialog-title" @click.stop>
+          <div class="ios-sheet-handle sm:hidden"></div>
+          <div class="momo-dialog-header momo-form-header daily-form-header px-4 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+            <div>
+              <div class="flex flex-wrap items-center gap-2"><h3 id="closeout-dialog-title" class="text-base font-black text-slate-800">每日打烊對帳</h3><span v-if="closeoutDraftDirty" class="momo-dialog-state-badge is-dirty">未儲存</span></div>
+              <p class="momo-dialog-subtitle">{{ selectedCloseoutDateLabel }} · 核對現金後鎖帳</p>
+            </div>
+            <button type="button" @click="requestCloseCloseoutSheet" class="momo-dialog-close w-10 h-10 rounded-full bg-slate-100 text-slate-500 font-black" aria-label="關閉每日打烊"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+          </div>
+          <div class="momo-dialog-body momo-form-body daily-form-body closeout-sheet-body ios-sheet-body p-4 space-y-4 max-h-[75vh] overflow-y-auto">
+            <label class="momo-form-field daily-form-field block"><span class="momo-form-label daily-form-label block text-[10px] font-black text-slate-400 mb-1">打烊日期</span><input type="date" v-model="closeoutDate" @change="loadCloseoutFormForDate" class="jelly-input w-full min-h-[46px] rounded-xl border border-slate-200 px-4 text-sm font-black"></label>
+            <label class="momo-form-field daily-form-field block"><span class="momo-form-label daily-form-label block text-[10px] font-black text-slate-400 mb-1">開店零用金</span><input type="number" inputmode="numeric" min="0" v-model.number="closeoutOpeningCash" placeholder="例如：2,000" class="jelly-input w-full min-h-[46px] rounded-xl border border-amber-100 bg-amber-50/40 px-4 text-sm font-black"></label>
+            <div class="daily-form-summary p-4 rounded-xl bg-slate-900 text-white">
+              <div class="flex items-center justify-between gap-3">
+                <div><div class="text-[10px] font-black text-white/50">應有現金</div><div class="text-3xl font-black">NT$ {{ formatNumber(selectedCloseout.expectedCash) }}</div></div>
+                <div class="text-right"><div class="text-[10px] text-white/50 font-black">服務營收</div><div class="text-sm font-black">NT$ {{ formatNumber(selectedCloseout.serviceRevenue) }}</div></div>
+              </div>
+              <div class="mt-3 text-[10px] font-bold text-white/50">零用金＋現金收入＋現金儲值－抽屜支出，再與實際盤點比較。</div>
+            </div>
+            <div class="closeout-money-grid grid grid-cols-2 gap-2">
+              <div class="rounded-xl bg-orange-50 border border-orange-100 px-3 py-2"><div class="text-[9px] font-black text-slate-400">現金</div><div class="text-sm font-black text-slate-800">NT$ {{ formatNumber(selectedCloseout.cash) }}</div></div>
+              <div class="rounded-xl bg-indigo-50 border border-indigo-100 px-3 py-2"><div class="text-[9px] font-black text-slate-400">轉帳</div><div class="text-sm font-black text-indigo-700">NT$ {{ formatNumber(selectedCloseout.transfer) }}</div></div>
+              <div class="rounded-xl bg-sky-50 border border-sky-100 px-3 py-2"><div class="text-[9px] font-black text-slate-400">儲值扣款</div><div class="text-sm font-black text-sky-700">NT$ {{ formatNumber(selectedCloseout.prepaidOut) }}</div></div>
+              <div class="rounded-xl bg-emerald-50 border border-emerald-100 px-3 py-2"><div class="text-[9px] font-black text-slate-400">儲值進帳</div><div class="text-sm font-black text-emerald-700">NT$ {{ formatNumber(selectedCloseout.prepaidIn) }}</div></div>
+            </div>
+            <label class="momo-form-field daily-form-field block">
+              <span class="momo-form-label daily-form-label block text-[10px] font-black text-slate-400 mb-1">實際盤點現金</span>
+              <div class="grid grid-cols-[1fr_auto] gap-2">
+                <input type="number" inputmode="numeric" v-model.number="closeoutCashCount" placeholder="輸入現金總額" class="jelly-input w-full min-h-[50px] rounded-xl border border-slate-200 px-4 text-lg font-black">
+                <button type="button" @click="setCloseoutCashToExpected" class="min-h-[50px] px-3 rounded-xl bg-slate-100 text-slate-700 text-[11px] font-black">帶入</button>
+              </div>
+            </label>
+            <div v-if="todayCloseoutDifference !== null" class="momo-feedback-state daily-form-status rounded-2xl px-4 py-3 text-sm font-black flex justify-between border" aria-live="polite"
+                 :class="todayCloseoutDifference === 0 ? 'is-success' : 'is-warning'">
+              <span>{{ todayCloseoutDifference === 0 ? '帳實相符' : '帳實差額需確認' }}</span><span>{{ todayCloseoutDifference > 0 ? '+' : '' }}NT$ {{ formatNumber(todayCloseoutDifference) }}</span>
+            </div>
+            <label class="momo-form-field daily-form-field block"><span class="momo-form-label daily-form-label block text-[10px] font-black text-slate-400 mb-1">打烊備註</span><input type="text" v-model="closeoutNote" placeholder="差額原因、找零或臨時採買" class="jelly-input w-full min-h-[46px] rounded-xl border border-slate-200 px-4 text-sm font-semibold"></label>
+            <details class="rounded-xl border border-slate-100 bg-white overflow-hidden">
+              <summary class="min-h-[42px] px-3 cursor-pointer flex items-center justify-between text-xs font-black text-slate-600"><span>查看金流明細</span><span>展開</span></summary>
+              <div class="p-3 grid grid-cols-2 gap-2 border-t border-slate-100">
+                <div class="p-3 rounded-xl bg-orange-50"><div class="text-[10px] font-black text-slate-400">現金收入</div><div class="text-base font-black text-slate-800">NT$ {{ formatNumber(selectedCloseout.cash) }}</div></div>
+                <div class="p-3 rounded-xl bg-sky-50"><div class="text-[10px] font-black text-slate-400">儲值扣款</div><div class="text-base font-black text-slate-800">NT$ {{ formatNumber(selectedCloseout.prepaidOut) }}</div></div>
+                <div class="p-3 rounded-xl bg-indigo-50"><div class="text-[10px] font-black text-slate-400">轉帳收入</div><div class="text-base font-black text-indigo-700">NT$ {{ formatNumber(selectedCloseout.transfer) }}</div></div>
+                <div class="p-3 rounded-xl bg-emerald-50"><div class="text-[10px] font-black text-slate-400">儲值進帳</div><div class="text-base font-black text-emerald-700">NT$ {{ formatNumber(selectedCloseout.prepaidIn) }}</div><div class="text-[9px] font-bold text-slate-400">現金 {{ formatNumber(selectedCloseout.cashPrepaidIn) }}／轉帳 {{ formatNumber(selectedCloseout.transferPrepaidIn) }}</div></div>
+                <div class="p-3 rounded-xl bg-amber-50"><div class="text-[10px] font-black text-slate-400">開店零用金</div><div class="text-base font-black text-amber-700">NT$ {{ formatNumber(selectedCloseout.openingCash) }}</div></div>
+                <div class="p-3 rounded-xl bg-rose-50"><div class="text-[10px] font-black text-slate-400">抽屜現金支出</div><div class="text-base font-black text-rose-600">NT$ {{ formatNumber(selectedCloseout.cashExpenses) }}</div></div>
+                <div class="p-3 rounded-xl bg-slate-50 col-span-2"><div class="text-[10px] font-black text-slate-400">選定日全部支出</div><div class="text-base font-black text-slate-800">NT$ {{ formatNumber(selectedCloseout.expenses) }}</div></div>
+              </div>
+            </details>
+            <div v-if="selectedCloseoutRecord" class="momo-feedback-state is-warning rounded-xl px-3 py-2 text-[11px] font-black">{{ selectedCloseoutDateLabel }} 已鎖帳；新增、修改、刪除該日業績與支出會被擋下。</div>
+            <button v-if="selectedCloseoutRecord" type="button" @click="copyCloseoutSummary" class="momo-form-secondary closeout-secondary-action w-full min-h-[46px] rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm font-black">複製打烊摘要</button>
+            <button v-if="selectedCloseoutRecord" type="button" @click="unlockCloseoutDate(closeoutDate)" class="momo-form-warning w-full min-h-[46px] rounded-xl bg-amber-50 border border-amber-100 text-amber-700 text-sm font-black">解除此日鎖帳</button>
+          </div>
+          <div class="momo-dialog-footer momo-form-footer momo-dialog-action-bar momo-form-actions daily-form-actions daily-form-actions--split ios-action-bar">
+            <button type="button" @click="completeCloseoutFromSheet" :disabled="formActionBusy.closeout" :aria-busy="formActionBusy.closeout ? 'true' : 'false'" class="momo-state-button momo-form-primary daily-form-primary ios-primary-action w-full min-h-[52px] rounded-xl bg-slate-900 text-white text-sm font-black">{{ formActionBusy.closeout ? '儲存中…' : selectedCloseoutRecord ? '更新打烊紀錄' : '完成打烊並鎖帳' }}</button>
+            <button type="button" @click="copyCloseoutDraftSummary" class="momo-form-secondary daily-form-secondary ios-secondary-action min-h-[46px] rounded-xl border text-sm font-black">複製摘要</button>
+          </div>
+        </div>
+      </div>
+    </transition>
+
     <!-- Mobile primary navigation -->
     <nav class="mobile-primary-nav glass-panel fixed floating-nav z-40 grid sm:hidden" aria-label="主要頁面">
       <button v-for="tab in mobilePrimaryTabs" :key="'mobile-nav-' + tab.id" @click="activeTab = tab.id"
@@ -4051,7 +3927,7 @@
 
     <!-- Mobile secondary page chooser -->
     <transition name="fade">
-      <div v-if="showMobileMorePages" class="momo-more-overlay fixed inset-0 z-[75] flex items-end bg-slate-900/40 sm:hidden" @click="showMobileMorePages = false">
+      <div v-if="showMobileMorePages" class="momo-more-overlay fixed inset-0 z-[75] flex items-end sm:items-center justify-center bg-slate-900/40" @click="showMobileMorePages = false">
         <section class="momo-more-sheet ios-sheet w-full bg-white safe-pb" role="dialog" aria-modal="true" aria-labelledby="mobile-more-title" @click.stop>
           <div class="ios-sheet-handle"></div>
           <div class="momo-more-header">
@@ -4063,6 +3939,10 @@
           </div>
           <div class="momo-more-body">
             <div class="momo-more-list">
+              <button type="button" @click="openCloseoutSheet()" class="momo-more-row">
+                <span class="momo-more-icon" aria-hidden="true"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m5 12 4 4 10-10"></path></svg></span>
+                <span class="momo-more-copy"><span class="momo-more-title">打烊對帳</span><span class="momo-more-description">選用：盤點現金，或依日期查看已鎖帳紀錄</span></span>
+              </button>
               <button v-for="tab in mobileMoreTabs" :key="'mobile-more-' + tab.id"
                       @click="activeTab = tab.id; showMobileMorePages = false"
                       class="momo-more-row" :class="{ 'is-current': activeTab === tab.id }">
@@ -4087,7 +3967,7 @@
     </transition>
 
     <!-- Desktop full navigation -->
-    <nav class="desktop-full-nav glass-panel fixed floating-nav z-40 hidden sm:grid gap-1 py-2 px-2" :style="{ gridTemplateColumns: `repeat(${navTabs.length}, minmax(0, 1fr))` }" aria-label="全部頁面">
+    <nav class="desktop-full-nav glass-panel fixed floating-nav z-40 hidden sm:grid gap-1 py-2 px-2" :style="{ gridTemplateColumns: `repeat(${navTabs.length + 1}, minmax(0, 1fr))` }" aria-label="全部頁面">
       <button v-for="tab in navTabs" :key="tab.id" @click="activeTab = tab.id"
               class="relative h-9 min-h-9 rounded-full px-0 text-[11px] font-black transition-all"
               :class="activeTab === tab.id ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'">
@@ -4103,6 +3983,7 @@
           {{ healthIssueSummary.total > 9 ? '9+' : healthIssueSummary.total }}
         </span>
       </button>
+      <button type="button" class="h-9 text-[11px] font-black text-slate-600" @click="showMobileMorePages = true; showMobileTools = false" aria-haspopup="dialog" :aria-expanded="showMobileMorePages">更多</button>
     </nav>
 
     <!-- 多裝置版本衝突處理 -->
@@ -4458,9 +4339,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.02-order-identity-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.02-closeout-menu-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.02-order-identity-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.02-closeout-menu-1"></script>
 </body>
 </html>

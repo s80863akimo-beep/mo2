@@ -7579,6 +7579,10 @@
     }
 
     @media (min-width: 640px) {
+      body.momo-polish .momo-more-sheet {
+        max-width: 32rem;
+        border-radius: 12px !important;
+      }
       body.momo-polish .mobile-primary-nav {
         display: none !important;
       }
