@@ -1,4 +1,4 @@
-const APP_VERSION = '2026.12.02-order-identity-1';
+const APP_VERSION = '2026.12.02-closeout-menu-1';
 // Cache identity is derived from the release identity so a failed install can
 // never partially overwrite the currently active app shell.
 const CACHE_NAME = `momohair-shell-${APP_VERSION}`;

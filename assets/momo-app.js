@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.02-order-identity-1';
+    const APP_VERSION = '2026.12.02-closeout-menu-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -1517,36 +1517,6 @@
         selectedCloseoutRecord() {
           return this.closeoutRecords[this.closeoutDate || new Date().toLocaleDateString('sv-SE')] || null;
         },
-        unclosedCloseoutDates() {
-          const today = new Date().toLocaleDateString('sv-SE');
-          const startDate = this.pendingActionStartDate || '2026-07-01';
-          const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
-          const dates = new Set();
-
-          this.accountingOrders.forEach(order => {
-            if (!order || !validDate(order.date) || order.date < startDate || order.date > today) return;
-            if (!this.isOrderActive(order) || this.isBlockedSlot(order.customerName)) return;
-            dates.add(order.date);
-          });
-
-          (this.expenses || []).forEach(expense => {
-            if (!expense || !validDate(expense.date) || expense.date < startDate || expense.date > today) return;
-            dates.add(expense.date);
-          });
-
-          return [...dates]
-            .filter(date => !this.closeoutRecords?.[date])
-            .sort((a, b) => b.localeCompare(a))
-            .map(date => {
-              const totals = this.calculateCloseoutForDate(date);
-              const [, month, day] = date.split('-');
-              return {
-                date,
-                label: `${Number(month)}/${Number(day)} ${this.getWeekday(date)}`,
-                ...totals
-              };
-            });
-        },
         operationalAnomalySummary() {
           const all = this.collectOperationalIssues();
           const items = all.slice(0, 6);
@@ -1555,25 +1525,7 @@
           return { items, total, blockers };
         },
         pendingActionSummary() {
-          const unclosedItems = this.unclosedCloseoutDates.map(item => ({
-            severity: 'warning',
-            code: `closeout_missing_${item.date}`,
-            message: `${item.date} 尚未打烊，應有現金 NT$ ${this.formatNumber(item.expectedCash)}`,
-            tab: 'closeout',
-            date: item.date
-          }));
-          const anomalyItems = this.collectOperationalIssues();
-          const items = [...unclosedItems, ...anomalyItems].slice(0, 8);
-          const total = unclosedItems.length + anomalyItems.length;
-          const blockers = [...unclosedItems, ...anomalyItems].filter(item => item.severity === 'error').length;
-          return {
-            items,
-            total,
-            blockers,
-            unclosedCount: unclosedItems.length,
-            anomalyCount: anomalyItems.length,
-            anomalyItems: anomalyItems.slice(0, 8)
-          };
+          return { anomalyItems: this.collectOperationalIssues().slice(0, 8) };
         },
         homeAttentionRows() {
           const rows = [];
@@ -1596,19 +1548,6 @@
               actionLabel: item.actionLabel || '處理'
             });
           };
-
-          this.unclosedCloseoutDates.forEach(item => {
-            add({
-              key: `closeout:${item.date}`,
-              severity: 'warning',
-              priority: 70,
-              title: `${item.label} 尚未打烊`,
-              message: `${item.ordersCount || 0} 筆業績 · 應有現金 NT$ ${this.formatNumber(item.expectedCash)} · 支出 NT$ ${this.formatNumber(item.expenses)}`,
-              action: 'closeout',
-              actionLabel: '打烊',
-              date: item.date
-            });
-          });
 
           if (this.syncError) {
             add({
@@ -1709,7 +1648,7 @@
             });
           }
 
-          this.pendingActionSummary.anomalyItems.forEach(item => {
+          this.pendingActionSummary.anomalyItems.filter(item => item.tab !== 'closeout').forEach(item => {
             add({
               ...item,
               key: `operation:${item.code || item.message}`,
@@ -6507,6 +6446,7 @@
           this.closeoutNote = record ? (record.note || '') : '';
         },
         openCloseoutSheet(date = new Date().toLocaleDateString('sv-SE')) {
+          this.showMobileMorePages = false;
           this.closeoutDate = date;
           this.loadCloseoutFormForDate();
           this.showCloseoutSheet = true;
@@ -6898,10 +6838,6 @@
           this.scrollToTopForNavigation();
         },
         async handleHomeAttentionItem(item = {}) {
-          if (item.action === 'closeout') {
-            this.openCloseoutSheet(item.date || new Date().toLocaleDateString('sv-SE'));
-            return;
-          }
           if (item.action === 'retry_sync') {
             await this.retryCalendarSync();
             return;
