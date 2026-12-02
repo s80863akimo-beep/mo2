@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.03-sync-wait-1';
+    const APP_VERSION = '2026.12.03-crm-name-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -325,7 +325,6 @@
             date: todayStr,
             customerId: '',
             customerName: '',
-            createNewCustomer: false,
             gender: '女',
             serviceName: '',
             amount: null,
@@ -1193,10 +1192,10 @@
           if (!this.newOrder.date || !this.newOrder.customerName || !serviceName || amount <= 0) return [];
           const selected = this.customerMap[this.newOrder.customerId];
           const matches = selected ? [] : this.findCustomersByName(this.newOrder.customerName);
-          if (!MomoCore.isDirectPayment(this.newOrder.paymentMethod) && !selected && !this.newOrder.createNewCustomer && matches.length > 1) {
+          if (!MomoCore.isDirectPayment(this.newOrder.paymentMethod) && !selected && matches.length > 1) {
             return [`・找到 ${matches.length} 位同名顧客，請先從清單選擇正確顧客`];
           }
-          const customer = selected || (this.newOrder.createNewCustomer ? null : matches[0] || null);
+          const customer = selected || matches[0] || null;
           return this.collectNewOrderWarnings(customer, amount, Number(this.newOrder.cashAmount) || 0, serviceName);
         },
         yearOptions() {
@@ -3190,7 +3189,6 @@
             || String(this.newOrder.serviceName || '').trim()
             || (this.newOrder.amount !== null && this.newOrder.amount !== '')
             || (this.newOrder.cashAmount !== null && this.newOrder.cashAmount !== '')
-            || this.newOrder.createNewCustomer
             || this.newOrder.paymentMethod !== '現金'
             || this.newOrder.topupChannel !== '現金'
           );
@@ -5532,7 +5530,6 @@
         selectNewOrderCustomer() {
           const customer = this.customerMap[this.newOrder.customerId];
           if (!customer) return;
-          this.newOrder.createNewCustomer = false;
           this.newOrder.customerName = customer.name;
           this.newOrder.gender = customer.gender || '女';
         },
@@ -9825,7 +9822,6 @@
           this.newOrder.date = new Date().toLocaleDateString('sv-SE');
           this.newOrder.customerId = cust.id;
           this.newOrder.customerName = cust.name;
-          this.newOrder.createNewCustomer = false;
           this.newOrder.gender = cust.gender || '女';
           this.newOrder.serviceName = cust.lastService || '';
           this.newOrder.amount = null;
@@ -9844,7 +9840,6 @@
           this.newOrder.date = new Date().toLocaleDateString('sv-SE');
           this.newOrder.customerId = cust.id;
           this.newOrder.customerName = cust.name;
-          this.newOrder.createNewCustomer = false;
           this.newOrder.gender = cust.gender || '女';
           this.newOrder.serviceName = '儲值進帳';
           this.newOrder.amount = null;
@@ -9879,7 +9874,6 @@
             date: new Date().toLocaleDateString('sv-SE'),
             customerId: '',
             customerName: '',
-            createNewCustomer: false,
             gender: '女',
             serviceName: '',
             amount: null,
@@ -10366,12 +10360,12 @@
           }
           const selectedCustomer = this.customerMap[this.newOrder.customerId];
           const sameNameCustomers = selectedCustomer ? [] : this.findCustomersByName(this.newOrder.customerName);
-          if (!MomoCore.isDirectPayment(this.newOrder.paymentMethod) && !selectedCustomer && !this.newOrder.createNewCustomer && sameNameCustomers.length > 1) {
+          if (!MomoCore.isDirectPayment(this.newOrder.paymentMethod) && !selectedCustomer && sameNameCustomers.length > 1) {
             this.showToast(`找到 ${sameNameCustomers.length} 位同名顧客，請從清單選擇正確顧客；儲值扣款不會猜測綁定`, 'error', 8000);
             return;
           }
           const existingCustomer = selectedCustomer
-            || (this.newOrder.createNewCustomer ? null : sameNameCustomers[0] || null);
+            || sameNameCustomers[0] || null;
           const warnings = this.collectNewOrderWarnings(existingCustomer, totalAmount, cashAmount, serviceName);
           if (warnings.length) {
             this.showConfirm(`新增前請確認：\n\n${warnings.join('\n')}\n\n仍要寫入這筆業績嗎？`, () => this.createOrderFromForm(), {
@@ -10425,9 +10419,7 @@
           const selectedCustomer = this.customerMap[this.newOrder.customerId];
           const customer = MomoCore.isDirectPayment(this.newOrder.paymentMethod) ? null : (selectedCustomer || this.findOrCreateCustomer(
             this.newOrder.customerName,
-            this.newOrder.gender,
-            null,
-            this.newOrder.createNewCustomer
+            this.newOrder.gender
           ));
           if (!customer && !(MomoCore.isDirectPayment(this.newOrder.paymentMethod) && this.newOrder.customerName.trim())) {
             this.showToast('請輸入有效的顧客姓名', 'error');
@@ -10455,7 +10447,6 @@
           // Reset inputs except date
           this.newOrder.customerId = '';
           this.newOrder.customerName = '';
-          this.newOrder.createNewCustomer = false;
           this.newOrder.serviceName = '';
           this.newOrder.amount = null;
           this.newOrder.paymentMethod = '現金';

@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.03-sync-wait-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.03-crm-name-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.03-sync-wait-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.03-crm-name-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.03-sync-wait-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.03-crm-name-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1187,11 +1187,8 @@
                     <select v-else-if="newOrder.customerName && customerOptions.length" v-model="newOrder.customerId" @change="selectNewOrderCustomer"
                             class="mt-2 w-full min-h-[38px] rounded-xl border border-orange-100 bg-white px-3 text-[11px] font-bold text-slate-600">
                       <option value="">新顧客／依上方姓名建立</option>
-                      <option v-for="c in customerOptions" :key="c.id" :value="c.id">{{ c.name }} · ID {{ shortCustomerId(c.id) }}</option>
+                      <option v-for="c in customerOptions" :key="c.id" :value="c.id">{{ c.name }}</option>
                     </select>
-                    <label v-if="!['現金','轉帳'].includes(newOrder.paymentMethod) && !newOrder.customerId && findCustomerByName(newOrder.customerName)" class="mt-2 flex items-center gap-2 text-[10px] font-bold text-amber-700">
-                      <input type="checkbox" v-model="newOrder.createNewCustomer" class="rounded border-amber-200"> 這是同名的新顧客，建立新的 Customer ID
-                    </label>
                   </div>
                   <div>
                     <label class="daily-form-label block text-[11px] font-black text-slate-400 mb-1">性別</label>
@@ -1451,7 +1448,7 @@
                               <div class="col-span-6 rounded-xl px-3 py-2 text-[11px] font-black" :class="orderDraftHasChanges(order) ? 'bg-amber-50 text-amber-700 border border-amber-100' : 'bg-slate-50 text-slate-400 border border-slate-100'">
                                 {{ orderDraftNotice(order) }}
                               </div>
-                              <label class="col-span-2 text-[10px] font-black text-slate-400">顧客（穩定 ID）<select v-model="orderEditDraft(order).customerId" @change="selectOrderDraftCustomer(order)" class="mt-1 w-full jelly-input bg-white border border-orange-100 rounded-xl px-3 py-2 text-sm font-bold text-slate-700"><option v-for="c in customerOptions" :key="c.id" :value="c.id">{{ c.name }} · {{ shortCustomerId(c.id) }}</option></select></label>
+                              <label class="col-span-2 text-[10px] font-black text-slate-400">顧客<select v-model="orderEditDraft(order).customerId" @change="selectOrderDraftCustomer(order)" class="mt-1 w-full jelly-input bg-white border border-orange-100 rounded-xl px-3 py-2 text-sm font-bold text-slate-700"><option v-for="c in customerOptions" :key="c.id" :value="c.id">{{ c.name }}</option></select></label>
                               <label class="text-[10px] font-black text-slate-400">性別<select v-model="orderEditDraft(order).gender" class="mt-1 w-full jelly-input bg-white border border-orange-100 rounded-xl px-3 py-2 text-sm font-bold"><option value="女">女</option><option value="男">男</option></select></label>
                               <label class="col-span-3 text-[10px] font-black text-slate-400">服務內容<input type="text" v-model="orderEditDraft(order).serviceName" list="common-services" class="mt-1 w-full jelly-input bg-white border border-orange-100 rounded-xl px-3 py-2 text-sm font-bold text-slate-700"></label>
                               <label class="col-span-2 text-[10px] font-black text-slate-400">金額<input type="number" v-model.number="orderEditDraft(order).amount" class="mt-1 w-full jelly-input bg-white border border-orange-100 rounded-xl px-3 py-2 text-sm font-black text-right"></label>
@@ -1525,7 +1522,7 @@
                         <div class="col-span-3 rounded-xl px-3 py-2 text-[11px] font-black" :class="orderDraftHasChanges(order) ? 'bg-amber-50 text-amber-700 border border-amber-100' : 'bg-slate-50 text-slate-400 border border-slate-100'">
                           {{ orderDraftNotice(order) }}
                         </div>
-                        <label class="col-span-2 text-[10px] font-black text-slate-400">顧客（穩定 ID）<select v-model="orderEditDraft(order).customerId" @change="selectOrderDraftCustomer(order)" class="mt-1 w-full jelly-input bg-white border border-orange-100 rounded-xl px-3 py-2.5 text-sm font-bold"><option v-for="c in customerOptions" :key="c.id" :value="c.id">{{ c.name }} · {{ shortCustomerId(c.id) }}</option></select></label>
+                        <label class="col-span-2 text-[10px] font-black text-slate-400">顧客<select v-model="orderEditDraft(order).customerId" @change="selectOrderDraftCustomer(order)" class="mt-1 w-full jelly-input bg-white border border-orange-100 rounded-xl px-3 py-2.5 text-sm font-bold"><option v-for="c in customerOptions" :key="c.id" :value="c.id">{{ c.name }}</option></select></label>
                         <label class="text-[10px] font-black text-slate-400">性別<select v-model="orderEditDraft(order).gender" class="mt-1 w-full jelly-input bg-white border border-orange-100 rounded-xl px-2 py-2.5 text-sm font-bold"><option value="女">女</option><option value="男">男</option></select></label>
                       </div>
                       <label class="block text-[10px] font-black text-slate-400">服務內容<input type="text" v-model="orderEditDraft(order).serviceName" list="common-services" class="mt-1 w-full jelly-input bg-white border border-orange-100 rounded-xl px-3 py-2.5 text-sm font-bold"></label>
@@ -2580,7 +2577,7 @@
                           <h3 class="text-base font-black text-slate-900 truncate">{{ cust.name }}</h3>
                           <span class="momo-status-badge momo-status-tone px-2 py-0.5 rounded-full text-[9px] font-black" :class="crmCustomerStatusTone(cust)">{{ cust.statusLabel }}</span>
                         </div>
-                        <div class="mt-1 text-[10px] font-bold text-slate-400 truncate">ID {{ shortCustomerId(cust.id) }} · {{ cust.count }} 次消費 · 餘額 NT$ {{ formatNumber(cust.prepaidBalance) }}</div>
+                        <div class="mt-1 text-[10px] font-bold text-slate-400 truncate">{{ cust.count }} 次消費 · 餘額 NT$ {{ formatNumber(cust.prepaidBalance) }}</div>
                       </div>
                       <div class="crm-profile-actions flex items-center gap-2 shrink-0">
                         <button v-if="crmDraftHasChanges(cust)" @click.stop="cancelCrmDraft(cust)" class="crm-profile-restore min-h-[36px] px-3 rounded-xl bg-white border border-slate-200 text-slate-500 text-[11px] font-black">還原</button>
@@ -2815,7 +2812,7 @@
                       <p class="text-[10px] font-bold text-slate-400">把目前這位顧客併到另一位顧客；業績、儲值、備註與配方會一起轉移。</p>
                       <select v-model="mergeTargetByCustomer[cust.id]" class="w-full min-h-[42px] rounded-xl border border-amber-100 bg-white px-3 text-xs font-bold">
                         <option value="">選擇保留的顧客</option>
-                        <option v-for="target in customerOptions.filter(c => c.id !== cust.id)" :key="target.id" :value="target.id">{{ target.name }} · {{ shortCustomerId(target.id) }}</option>
+                        <option v-for="target in customerOptions.filter(c => c.id !== cust.id)" :key="target.id" :value="target.id">{{ target.name }}</option>
                       </select>
                       <button @click="mergeCustomerInto(cust.id, mergeTargetByCustomer[cust.id])" class="w-full min-h-[40px] rounded-xl bg-amber-50 border border-amber-100 text-amber-700 text-xs font-black">確認合併</button>
                     </div>
@@ -4339,9 +4336,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.03-sync-wait-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.03-crm-name-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.03-sync-wait-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.03-crm-name-1"></script>
 </body>
 </html>
