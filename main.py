@@ -201,15 +201,18 @@ def parse_labeled_value(description: str, labels: list[str]) -> str | None:
 
 
 def parse_payment_method(description: str, service_text: str) -> str | None:
-    """解析明確標示的付款方式；缺失或無效時回傳 ``None``。
-
-    付款方式會直接影響現金與儲值帳，因此不能再把未填資料默認成現金。
-    ``service_text`` 參數保留給既有呼叫端相容，但不會拿服務名稱猜金流。
-    """
+    """未標示付款方式時預設現金；明確但無效的內容仍隔離。"""
     raw = parse_labeled_value(
         description,
         ["Payment Method", "Payment", "付款方式", "付款", "金流"],
     )
+    if raw is None:
+        if re.search(r"^\s*(?:Payment Method|Payment|付款方式|付款|金流)\s*[：:]", description, re.IGNORECASE | re.MULTILINE):
+            return None
+        # 未標示但出現非現金線索時，不可擅自把儲值或轉帳算成現金。
+        if re.search(r"儲值|轉帳|匯款|prepaid|top\s*up|transfer", f"{description}\n{service_text}", re.IGNORECASE):
+            return None
+        return "現金"
     candidate = re.sub(r"\s+", "", (raw or "").strip().lower()).replace("＋", "+")
     if not candidate:
         return None

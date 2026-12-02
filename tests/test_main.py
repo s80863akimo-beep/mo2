@@ -165,8 +165,10 @@ class CalendarSyncRulesTest(unittest.TestCase):
         self.assertEqual(result["diagnostics"]["future_or_incomplete"], 1)
         self.assertEqual(result["quarantinedEvents"][0]["type"], "event_not_finished")
 
-    def test_missing_or_unknown_payment_is_never_treated_as_cash(self):
-        self.assertIsNone(main.parse_payment_method("Order ID: A\nService: 剪髮", "剪髮"))
+    def test_missing_payment_defaults_to_cash_but_unknown_is_rejected(self):
+        self.assertEqual(main.parse_payment_method("Order ID: A\nService: 剪髮", "剪髮"), "現金")
+        self.assertIsNone(main.parse_payment_method("Service: 剪髮\n備註: 儲值扣款", "剪髮"))
+        self.assertIsNone(main.parse_payment_method("Service: 剪髮\nPayment Method:", "剪髮"))
         self.assertIsNone(
             main.parse_payment_method(
                 "Order ID: A\nService: 剪髮\nPayment Method: 待確認",
@@ -182,10 +184,8 @@ class CalendarSyncRulesTest(unittest.TestCase):
         )
 
         result = self.sync([self.make_event(payment=None)])
-        self.assertEqual(result["orders"], [])
-        self.assertEqual(result["monthly_revenue"], 0)
-        self.assertEqual(result["diagnostics"]["invalid_payment"], 1)
-        self.assertEqual(result["quarantinedEvents"][0]["type"], "invalid_payment")
+        self.assertEqual(result["orders"][0]["paymentMethod"], "現金")
+        self.assertEqual(result["diagnostics"]["invalid_payment"], 0)
 
     def test_ambiguous_or_negated_payment_words_are_rejected(self):
         for value in ("非現金", "現金或轉帳", "現金/轉帳", "待確認現金"):
