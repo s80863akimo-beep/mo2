@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.03-auth-renew-1';
+    const APP_VERSION = '2026.12.03-sync-wait-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -7518,7 +7518,10 @@
           const controller = new AbortController();
           const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
           try {
-            return await fetch(url, { ...options, signal: controller.signal });
+            const response = await fetch(url, { ...options, signal: controller.signal });
+            const body = await response.text();
+            return { ok: response.ok, status: response.status, headers: response.headers,
+              text: async () => body, json: async () => JSON.parse(body) };
           } finally {
             clearTimeout(timeoutId);
           }
@@ -7576,11 +7579,16 @@
           }
 
           if (this.authSession?.access_token) {
-            const valid = await this.restoreSupabaseSession();
-            if (valid) {
-              await this.initializeCloudData();
+            try {
+              if (await this.restoreSupabaseSession()) {
+                await this.initializeCloudData();
+                return;
+              }
+            } catch (error) {
+              this.authError = '登入驗證未完成，請關閉其他摸摸頭分頁後再試。';
+              this.recordRuntimeDiagnostic('startup', 'warning', '無法完成登入驗證');
+            } finally {
               this.authLoading = false;
-              return;
             }
           }
           this.authLoading = false;
@@ -7626,10 +7634,12 @@
           if (this._renewingSession) return this._renewingSession;
           const token = this.authSession.refresh_token;
           const renew = () => this.renewStoredSession(token);
+          const lockWait = new AbortController();
+          const timer = setTimeout(() => lockWait.abort(), 10000);
           this._renewingSession = navigator.locks?.request
-            ? navigator.locks.request('momo-renew-session', renew) : renew();
+            ? navigator.locks.request('momo-renew-session', { signal: lockWait.signal }, renew) : renew();
           try { return await this._renewingSession; }
-          finally { this._renewingSession = null; }
+          finally { clearTimeout(timer); this._renewingSession = null; }
         },
         async renewStoredSession(token) {
           const current = () => this.authSession?.refresh_token === token &&
@@ -9117,21 +9127,14 @@
         async fetchCalendarSyncResponse(baseUrl, queryString, payload, timeoutMs = 45000) {
           const expiring = this.authSession?.refresh_token && Number(this.authSession.expires_at) <= Date.now() / 1000 + 60;
           if (expiring) await this.refreshSupabaseSession();
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-          try {
-            const send = () => fetch(`${baseUrl}/api/sync${queryString}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', ...this.authHeaders() },
-              body: JSON.stringify(payload),
-              signal: controller.signal
-            });
-            const response = await send();
-            if (response.status === 401 && !expiring && await this.refreshSupabaseSession()) return await send();
-            return response;
-          } finally {
-            clearTimeout(timeoutId);
-          }
+          const send = () => this.fetchWithTimeout(`${baseUrl}/api/sync${queryString}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...this.authHeaders() },
+            body: JSON.stringify(payload)
+          }, timeoutMs);
+          const response = await send();
+          if (response.status === 401 && !expiring && await this.refreshSupabaseSession()) return await send();
+          return response;
         },
         syncFromApi(options = {}) {
           const syncOptions = this.normalizeCalendarSyncOptions(options);
@@ -9149,8 +9152,13 @@
             }
             return this._calendarSyncPromise;
           }
-          const trackedPromise = this._syncFromApiOnce(syncOptions).finally(() => {
-            if (this._calendarSyncPromise === trackedPromise) this._calendarSyncPromise = null;
+          const trackedPromise = this._syncFromApiOnce(syncOptions).catch(error =>
+            this.handleCalendarSyncFailure(error, syncOptions)
+          ).finally(() => {
+            if (this._calendarSyncPromise === trackedPromise) {
+              this._calendarSyncPromise = null;
+              this.syncing = false;
+            }
           });
           this._calendarSyncPromise = trackedPromise;
           return trackedPromise;
@@ -9184,7 +9192,6 @@
             this.calendarAutoSyncMessage = '同步中…';
             this.showToast('正在向伺服器同步資料…', 'loading', 8000);
           }
-          const slowResponseTimer = setTimeout(() => this.activateCalendarSyncFallback(syncOptions), 10000);
 
           // 根據當前選擇的年月份建立 Query 參數，讓同步能配合當前檢視區間
           const params = [];
@@ -9200,6 +9207,7 @@
           const productionApi = 'https://mo2-z7d1.onrender.com';
           const primaryApi = this.apiBaseUrl || (window.location.origin === productionApi ? window.location.origin : productionApi);
           const syncPayload = this.buildCalendarSyncPricingPayload();
+          const slowResponseTimer = setTimeout(() => this.activateCalendarSyncFallback(syncOptions), 10000);
           try {
             // 正式站直接使用同網域 API；本機開發時沿用偵測到的本機 API。
             response = await this.fetchCalendarSyncResponse(
@@ -9282,7 +9290,8 @@
               this.clearCalendarSyncError();
               this.markCalendarSyncSuccess(syncOptions);
               this.runIntegrityCheck(false);
-              await this.createAutomaticBackup({ force: true, silent: true });
+              this.createAutomaticBackup({ force: true, silent: true })
+                .catch(error => this.recordCloudSyncFailure('建立雲端備份', error));
               return true;
             } else {
               throw new Error('伺服器回傳之資料格式有誤');
