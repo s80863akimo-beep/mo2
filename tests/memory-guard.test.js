@@ -28,6 +28,19 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
     })[name];
   }
   const backupTime = appMethod('formatBackupTime');
+  const syncLine = appMethod('safetySyncLine');
+  assert.equal(syncLine.call({online:true, cloudSyncInFlight:true}), '正在同步到雲端');
+  assert.match(syncLine.call({cloudSyncInFlight:true, cloudConflict:true}), /衝突/);
+  const safetyReport = appMethod('buildDataSafetyReport');
+  const safety = {hasMeaningfulLocalData:()=>true, runIntegrityCheck:()=>({status:'ok'}),
+    backupReminder:{}, cloudBackupHealth:{issues:[]}, cloudReady:true, cloudPendingWrite:{}, cloudSyncInFlight:true,
+    hasLocalVersionedChanges:()=>true};
+  assert.equal(safetyReport.call(safety).warningCount,0);
+  safety.cloudSyncInFlight = false;
+  assert.equal(safetyReport.call(safety).issues[0].code,'cloud_upload_waiting');
+  safety.cloudStatus = 'conflict';
+  assert.equal(safetyReport.call(safety).errorCount,1);
+  assert.equal(safetyReport.call(safety).warningCount,0);
   assert.equal(backupTime('2026-12-02T17:44:24Z'), '2026-12-03 01:44:24');
   assert.equal(backupTime(null, '2026-12-02'), '2026-12-02（未記錄時間）');
   const duplicate = { type:'duplicate_order_id', severity:'warning', orderId:'sample' };

@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.03-review-marks-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.03-safety-overview-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.03-review-marks-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.03-safety-overview-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.03-review-marks-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.03-safety-overview-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3247,12 +3247,12 @@
             <div class="safety-overview-header momo-page-overview-header p-4 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="momo-page-overview-copy min-w-0">
                 <h2 class="momo-page-title text-lg sm:text-xl font-black text-slate-800">資料安全</h2>
-                <p class="momo-page-subtitle text-[11px] font-bold text-slate-400 mt-0.5">先處理問題，維護工具需要時再展開</p>
+                <p class="momo-page-subtitle text-[11px] font-bold text-slate-400 mt-0.5" role="status">{{ safetySyncLine || '先查看待確認項目，需要備份或還原時再展開資料維護。' }}</p>
               </div>
               <div class="safety-overview-actions flex items-center gap-2 shrink-0">
                 <span class="safety-overview-state">
-                  <span class="momo-status-dot" :class="statusToneClasses(healthIssueSummary.status === 'ok' ? 'ok' : healthIssueSummary.status === 'error' ? 'error' : 'warn', 'dot')"></span>
-                  <span>{{ healthIssueSummary.title }}</span>
+                  <span class="momo-status-dot" :class="statusToneClasses(safetyPageSummary.tone, 'dot')"></span>
+                  <span>{{ safetyPageSummary.text }}</span>
                 </span>
                 <button @click="runSystemStatusCheck(true)" :disabled="safetyChecking || pwaCheckingUpdate" :aria-busy="safetyChecking || pwaCheckingUpdate ? 'true' : 'false'" class="momo-state-button safety-check-button min-h-[38px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black disabled:opacity-50">
                   {{ safetyChecking || pwaCheckingUpdate ? '檢查中…' : '重新檢查' }}
@@ -3300,7 +3300,7 @@
               </button>
             </div>
 
-            <div class="data-correction-metrics grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-100">
+            <div v-if="dataCorrectionItems.length" class="data-correction-metrics grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-100">
               <div class="p-4 sm:px-6">
                 <div class="text-[10px] font-black text-slate-400">錯誤</div>
                 <div class="mt-1 text-xl font-black" :class="dataCorrectionSummary.errorCount ? 'text-rose-600' : 'text-slate-800'">{{ dataCorrectionSummary.errorCount }}</div>
@@ -3385,16 +3385,7 @@
               </span>
             </div>
 
-            <div v-if="!systemHealthIssueRows.length" class="safety-empty-state momo-empty-state momo-empty-state--compact is-success p-8 text-center">
-              <div class="momo-empty-content">
-                <span class="momo-empty-icon">
-                  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 2.5 2.5L16.5 9"></path></svg>
-                </span>
-                <div class="momo-empty-title">目前沒有系統提醒</div>
-                <p class="momo-empty-description">版本、雲端、備份與執行狀態正常。</p>
-              </div>
-            </div>
-            <div v-else class="safety-issue-list divide-y divide-slate-100">
+            <div v-if="systemHealthIssueRows.length" class="safety-issue-list divide-y divide-slate-100">
               <div v-for="issue in visibleSystemHealthIssueRows" :key="'health-' + issue.source + '-' + issue.code + '-' + issue.message"
                    class="safety-issue-row px-4 py-3 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                    :class="issue.severity === 'error' ? 'safety-issue-row--error' : 'safety-issue-row--warning'">
@@ -3485,7 +3476,6 @@
                 <div class="text-xs font-black text-rose-700">{{ syncError.title }}</div>
                 <div class="mt-0.5 text-[10px] font-bold text-rose-500 line-clamp-2">{{ syncError.message }}</div>
               </div>
-              <button @click="retryCalendarSync" :disabled="syncing" :aria-busy="syncing ? 'true' : 'false'" class="momo-state-button min-h-[36px] px-3 rounded-xl bg-white border border-rose-100 text-rose-700 text-[11px] font-black disabled:opacity-50">{{ syncing ? '同步中…' : '重試同步' }}</button>
             </div>
 
             <div v-if="syncIssueSummary.total" class="safety-sync-filters px-4 py-3 sm:px-6 border-t border-slate-100 flex flex-wrap gap-2">
@@ -3598,7 +3588,7 @@
                         :disabled="backupStatus === 'saving' || cloudBackupStatus === 'restoring'"
                         :aria-busy="backupStatus === 'saving' ? 'true' : 'false'"
                         class="momo-state-button min-h-[38px] rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-[11px] font-black disabled:opacity-40">
-                  {{ backupStatus === 'saving' ? '建立中…' : '建立雲端' }}
+                  {{ backupStatus === 'saving' ? '建立中…' : '建立雲端備份' }}
                 </button>
                 <button v-else-if="cloudRestorePending"
                         @click="reloadCloudData(true)"
@@ -4344,9 +4334,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.03-review-marks-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.03-safety-overview-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.03-review-marks-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.03-safety-overview-1"></script>
 </body>
 </html>
