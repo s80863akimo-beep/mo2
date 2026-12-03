@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-studio-home-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-expense-compact-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.04-studio-home-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.04-expense-compact-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-studio-home-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-expense-compact-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1579,7 +1579,7 @@
         </div>
 
         <!-- Tab 3: Expenses -->
-        <div v-else-if="activeTab === 'expenses'" key="expenses" class="momo-expenses-page momo-list-page space-y-6">
+        <div v-else-if="activeTab === 'expenses'" key="expenses" class="momo-expenses-page momo-list-page space-y-3">
           <svg class="absolute w-0 h-0 overflow-hidden" aria-hidden="true" focusable="false">
             <defs>
               <symbol id="expense-category-materials" viewBox="0 0 24 24">
@@ -1606,85 +1606,15 @@
             </defs>
           </svg>
 
-          <!-- 當期支出摘要 -->
-          <section class="momo-surface momo-page-overview expense-summary-panel bg-white rounded-3xl sm:rounded-4xl border border-orange-50 macaron-shadow overflow-hidden">
-            <div class="momo-section-header momo-page-overview-header expense-summary-header px-5 py-3 border-b border-orange-50 flex items-center justify-between gap-3">
-              <div class="momo-page-overview-copy min-w-0">
-                <h2 class="momo-page-title font-black text-slate-700 text-sm">支出</h2>
-                <p class="momo-page-subtitle mt-0.5 text-[10px] font-bold text-slate-400 truncate">{{ selectedYear }} 年 {{ selectedMonth === 'All' ? '全年度' : selectedMonth + ' 月' }} · {{ expenseHealthSummary.message }}</p>
-              </div>
-              <span class="expense-summary-status momo-status-badge momo-status-tone shrink-0 text-[10px] font-black px-2.5 py-1 rounded-full"
-                    :class="expenseHealthSummary.tone === 'empty' ? 'is-neutral' : expenseHealthSummary.tone === 'ok' ? 'is-ok' : 'is-warn'">
-                {{ expenseHealthSummary.tone === 'empty' ? '未記錄' : expenseHealthSummary.tone === 'ok' ? '正常' : '偏高' }}
-              </span>
-            </div>
-            <div class="expense-summary-grid momo-page-metrics grid divide-x divide-orange-50">
-              <div class="expense-summary-metric momo-page-metric expense-summary-metric--primary px-3 sm:px-5 py-4 min-w-0">
-                <div class="text-[10px] font-black text-slate-400">當期支出</div>
-                <div class="mt-1 text-base sm:text-xl font-black text-rose-500 whitespace-nowrap">NT$ {{ formatNumber(expensesSummary.total) }}</div>
-              </div>
-              <div class="expense-summary-metric momo-page-metric px-3 sm:px-5 py-4 min-w-0">
-                <div class="text-[10px] font-black text-slate-400">支出筆數</div>
-                <div class="mt-1 text-base sm:text-xl font-black text-slate-800">{{ expensesSummary.count }} <span class="text-xs text-slate-400">筆</span></div>
-              </div>
-              <div class="expense-summary-metric momo-page-metric px-3 sm:px-5 py-4 min-w-0">
-                <div class="text-[10px] font-black text-slate-400">支出率</div>
-                <div class="mt-1 text-base sm:text-xl font-black text-slate-800">{{ expenseHealthSummary.revenue ? expenseHealthSummary.ratio + '%' : '-' }}</div>
-              </div>
-              <div class="expense-summary-metric momo-page-metric px-3 sm:px-5 py-4 min-w-0">
-                <div class="text-[10px] font-black text-slate-400">平均單筆</div>
-                <div class="mt-1 text-base sm:text-xl font-black text-slate-800 whitespace-nowrap">NT$ {{ formatNumber(expenseHealthSummary.avg) }}</div>
-              </div>
-            </div>
-            <div class="expense-summary-footer grid grid-cols-2 divide-x divide-orange-50 border-t border-orange-50">
-              <div class="expense-summary-detail min-w-0 px-3 sm:px-5 py-2.5">
-                <div class="text-[9px] font-black text-slate-400">最高分類</div>
-                <div class="expense-summary-top-category mt-0.5 flex items-baseline gap-1.5 min-w-0">
-                  <span v-if="expensesSummary.topCategory && expensesSummary.topCategory !== '-'" class="expense-category-badge expense-category-tone" :class="'is-' + getExpenseCategoryInfo(expensesSummary.topCategory).key">
-                    <svg class="expense-category-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use :href="'#expense-category-' + getExpenseCategoryInfo(expensesSummary.topCategory).key"></use></svg>
-                    <span>{{ getExpenseCategoryInfo(expensesSummary.topCategory).label }}</span>
-                  </span>
-                  <span v-else class="text-[11px] font-black text-slate-500">-</span>
-                  <span class="shrink-0 text-[10px] font-bold text-slate-400">NT$ {{ formatNumber(expensesSummary.topCategoryAmount) }}</span>
-                </div>
-              </div>
-              <div class="expense-summary-detail min-w-0 px-3 sm:px-5 py-2.5">
-                <div class="text-[9px] font-black text-slate-400">固定支出</div>
-                <div class="mt-0.5 text-[11px] font-black text-slate-700 whitespace-nowrap">NT$ {{ formatNumber(expenseHealthSummary.fixed) }}</div>
-              </div>
-            </div>
-          </section>
-
-          <section class="momo-surface expense-templates-panel bg-white rounded-3xl border border-orange-50 macaron-shadow overflow-hidden">
-            <div class="momo-section-header expense-templates-header px-4 py-3 border-b border-orange-50 flex items-center justify-between gap-3">
+          <!-- 支出總額與記帳入口 -->
+          <section class="momo-surface momo-page-overview bg-white rounded-3xl border border-slate-200/80 macaron-shadow px-4 py-4 sm:px-6">
+            <div class="flex items-center justify-between gap-3">
               <div class="min-w-0">
-                <h3 class="text-sm font-black text-slate-800">常用支出模板</h3>
-                <p class="text-[10px] font-bold text-slate-400 mt-0.5">固定支出與常用項目</p>
+                <h2 class="text-xs font-black text-slate-500">{{ selectedYear }} 年 {{ selectedMonth === 'All' ? '全年' : Number(selectedMonth) + ' 月' }}</h2>
+                <div class="mt-2 text-[11px] font-bold text-slate-500">{{ selectedMonth === 'All' ? '全年總支出' : '本月總支出' }}</div>
+                <div class="text-2xl sm:text-3xl font-black tabular-nums text-slate-800">NT$ {{ formatNumber(expensesSummary.total) }}</div>
               </div>
-              <button @click="showExpenseForm = true" class="expense-manual-add-button momo-home-soft-button min-h-[38px] px-3 rounded-xl border border-slate-200 bg-white text-[11px] font-black text-slate-700 whitespace-nowrap">
-                ＋ 自訂支出
-              </button>
-            </div>
-            <div class="expense-template-grid p-3 sm:p-4 grid grid-cols-2 md:grid-cols-4 gap-2.5">
-              <button v-for="template in expenseTemplateCards" :key="'page-template-' + template.label"
-                      type="button"
-                      @click="applyExpensePreset(template)"
-                      class="expense-template-card expense-category-tone text-left rounded-2xl border border-slate-200 bg-white px-3 py-3 shadow-[0_1px_0_rgba(15,23,42,0.03)] transition-colors"
-                      :class="'is-' + getExpenseCategoryInfo(template.category).key">
-                <span class="expense-template-category-icon">
-                  <svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use :href="'#expense-category-' + getExpenseCategoryInfo(template.category).key"></use></svg>
-                </span>
-                <span class="expense-template-copy min-w-0">
-                  <span class="expense-template-title text-sm font-black text-slate-800 truncate">{{ template.label }}</span>
-                  <span class="expense-template-meta mt-0.5 text-[10px] font-bold text-slate-400 truncate">
-                    {{ template.category }}<template v-if="Number(template.suggestedAmount) > 0"> · 沿用上次金額</template><template v-else-if="template.hint && template.hint !== template.category"> · {{ template.hint }}</template>
-                  </span>
-                </span>
-                <span v-if="Number(template.suggestedAmount) > 0" class="expense-template-amount shrink-0 text-[10px] font-black text-slate-600">
-                  NT$ {{ formatNumber(template.suggestedAmount) }}
-                </span>
-                <span v-else class="expense-template-chevron shrink-0 text-slate-300" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
-              </button>
+              <button type="button" @click="showExpenseForm = true" class="momo-command-primary min-h-[44px] shrink-0 px-4 rounded-xl bg-slate-900 text-white text-xs font-black">＋記支出</button>
             </div>
           </section>
 
@@ -1708,30 +1638,6 @@
 
               <form @submit.prevent="addExpense" class="momo-dialog-body momo-dialog-scroll momo-form-body daily-form-body space-y-4">
 
-              <!-- 一鍵匯入薪水 -->
-              <div class="expense-salary-card bg-gradient-to-r from-macaron-peach-50 to-macaron-soft rounded-2xl p-4 border border-macaron-peach-200 space-y-2">
-                <div class="flex items-center justify-between">
-                  <div>
-                    <div class="text-xs font-black text-slate-700 flex items-center gap-1.5">
-                      MOMO 本月薪水
-                      <span class="text-[10px] font-bold text-macaron-peach-500 bg-white px-1.5 py-0.5 rounded-full border border-macaron-peach-200">
-                        營業額 × 45%
-                      </span>
-                    </div>
-                    <div class="text-lg font-black text-macaron-peach-500 mt-0.5">
-                      NT$ {{ formatNumber(kpis.momoSalary) }}
-                    </div>
-                    <div class="text-[10px] text-slate-400 font-semibold">
-                      {{ selectedYear }} 年 {{ selectedMonth === 'All' ? '（請先選擇月份）' : selectedMonth + ' 月' }}
-                    </div>
-                  </div>
-                  <button type="button" @click="importMomoSalary"
-                          :disabled="selectedMonth === 'All' || kpis.momoSalary === 0"
-                          class="expense-salary-import-button momo-danger-action jelly-btn bg-rose-50 border border-rose-100 text-rose-700 text-xs font-black px-4 py-2.5 rounded-2xl shadow-sm disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0">
-                    匯入薪資
-                  </button>
-                </div>
-              </div>
                 <div class="expense-form-templates rounded-2xl border border-slate-200 bg-slate-50/60 p-3">
                   <div class="flex items-center justify-between mb-2">
                     <label class="block text-xs font-black text-slate-500 uppercase">常用支出模板</label>
@@ -1797,49 +1703,68 @@
 
             <!-- Expenses Table -->
             <div class="expense-ledger bg-white/95 p-3.5 sm:p-6 rounded-3xl sm:rounded-4xl border border-orange-50/70 macaron-shadow space-y-3.5">
-              <div class="expense-ledger-toolbar momo-command-bar space-y-2.5 pb-3 border-b border-slate-100">
-                <div class="momo-command-heading flex items-start sm:items-center justify-between gap-3">
-                  <div class="momo-command-copy min-w-0">
-                    <h3 class="momo-command-title font-black text-slate-800 text-base sm:text-lg flex items-center gap-2">
-                      支出明細
-                    </h3>
-                    <p class="momo-command-subtitle mt-0.5 text-[10px] font-bold text-slate-400">{{ filteredExpenses.length }} 筆 · NT$ {{ formatNumber(filteredExpensesTotal) }}</p>
+              <div class="expense-ledger-toolbar pb-3 border-b border-slate-100">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                  <h3 class="font-black text-slate-800 text-base">支出明細</h3>
+                  <div class="flex gap-2">
+                    <button type="button" @click="expenseToolsPanel = expenseToolsPanel === 'filter' ? '' : 'filter'"
+                            :aria-expanded="expenseToolsPanel === 'filter'" aria-controls="expense-tools-filter"
+                            class="min-h-[38px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-black text-slate-600">搜尋／篩選</button>
+                    <button type="button" @click="expenseToolsPanel = expenseToolsPanel === 'more' ? '' : 'more'"
+                            :aria-expanded="expenseToolsPanel === 'more'" aria-controls="expense-tools-more"
+                            class="min-h-[38px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-black text-slate-600">更多</button>
                   </div>
-                  <button @click="showExpenseForm = true" class="expense-add-button momo-command-primary jelly-btn min-h-[34px] shrink-0 px-3.5 rounded-full bg-rose-50 border border-rose-100 text-rose-700 text-[11px] font-black shadow-sm">＋ 新增支出</button>
                 </div>
-                <div class="momo-command-search-row flex items-center gap-2">
-                    <div class="expense-search-shell momo-command-search relative flex-1 sm:w-56">
-                      <input type="text" v-model="expenseSearchQuery" placeholder="搜尋備註或分類..."
-                             class="compact-search-input momo-command-search-input w-full min-h-[36px] bg-slate-50/80 border border-slate-100 rounded-full pl-9 pr-9 py-1.5 text-[13px] font-semibold text-slate-700 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-macaron-peach-100 focus:border-orange-100">
-                      <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-300" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5"/></svg>
-                      <button v-if="expenseSearchQuery" @click="expenseSearchQuery = ''" class="absolute right-2.5 top-1/2 -translate-y-1/2 min-h-7 w-7 rounded-full text-xs text-slate-400 font-black">✕</button>
-                    </div>
-                </div>
-                <div class="expense-filter-row flex items-center gap-2">
-                  <select v-model="expenseFilterCategory" class="expense-filter-select momo-command-filter-control min-h-[38px] flex-1 sm:flex-none bg-slate-50/60 border border-slate-100 rounded-xl px-3 text-xs font-bold text-slate-600">
+                <div v-if="expenseToolsPanel === 'filter'" id="expense-tools-filter" class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input type="search" v-model="expenseSearchQuery" aria-label="搜尋支出" placeholder="搜尋備註或分類"
+                         class="momo-command-search-input min-h-[38px] w-full px-3 rounded-xl border border-slate-200 text-sm">
+                  <select v-model="expenseFilterCategory" aria-label="支出分類篩選" class="min-h-[38px] w-full px-3 rounded-xl border border-slate-200 bg-white text-sm">
                     <option value="All">全部分類</option>
                     <option v-for="cat in expenseCategories" :key="cat" :value="cat">{{ cat }}</option>
                   </select>
-                  <button v-if="expenseFilterActive" @click="expenseSearchQuery = ''; expenseFilterCategory = 'All'" class="momo-command-filter-clear min-h-[38px] px-3 rounded-xl bg-rose-50 border border-rose-100 text-rose-500 text-[10px] font-black">清除</button>
-                  <div class="ml-auto text-right text-[11px] font-bold">
-                    <span class="text-slate-400">{{ filteredExpenses.length }} 筆</span>
-                    <span v-if="expenseFilterActive" class="ml-1 text-rose-500 font-black">· 小計 NT$ {{ formatNumber(filteredExpensesTotal) }}</span>
+                </div>
+                <div v-else-if="expenseToolsPanel === 'more'" id="expense-tools-more" class="mt-3 space-y-3">
+                  <section class="rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
+                    <h4 class="text-xs font-black text-slate-700">分類小計</h4>
+                    <p v-if="!periodExpenses.length" class="py-2 text-xs text-slate-500">本期沒有支出</p>
+                    <div v-else class="divide-y divide-slate-100">
+                      <button v-for="(amount, cat) in expenseBreakdown" v-show="amount !== 0" :key="cat" type="button"
+                              @click="expenseFilterCategory = cat; expenseSearchQuery = ''; expenseToolsPanel = ''"
+                              class="w-full min-h-[38px] flex items-center justify-between gap-2 text-xs font-bold text-slate-700">
+                        <span>{{ getExpenseCategoryInfo(cat).label }}</span>
+                        <span class="tabular-nums">NT$ {{ formatNumber(amount) }} ›</span>
+                      </button>
+                    </div>
+                  </section>
+                  <!-- 沿用既有薪資匯入流程 -->
+              <div class="expense-salary-card bg-gradient-to-r from-macaron-peach-50 to-macaron-soft rounded-2xl p-4 border border-macaron-peach-200 space-y-2">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <div class="text-xs font-black text-slate-700 flex items-center gap-1.5">
+                      MOMO 本月薪水
+                      <span class="text-[10px] font-bold text-macaron-peach-500 bg-white px-1.5 py-0.5 rounded-full border border-macaron-peach-200">
+                        營業額 × 45%
+                      </span>
+                    </div>
+                    <div class="text-lg font-black text-macaron-peach-500 mt-0.5">
+                      NT$ {{ formatNumber(kpis.momoSalary) }}
+                    </div>
+                    <div class="text-[10px] text-slate-400 font-semibold">
+                      {{ selectedYear }} 年 {{ selectedMonth === 'All' ? '（請先選擇月份）' : selectedMonth + ' 月' }}
+                    </div>
                   </div>
+                  <button type="button" @click="importMomoSalary"
+                          :disabled="selectedMonth === 'All' || kpis.momoSalary === 0"
+                          class="expense-salary-import-button momo-danger-action jelly-btn bg-rose-50 border border-rose-100 text-rose-700 text-xs font-black px-4 py-2.5 rounded-2xl shadow-sm disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0">
+                    匯入薪資
+                  </button>
                 </div>
               </div>
-
-              <!-- Category Breakdown Cards -->
-              <div v-if="periodExpenses.length > 0" class="expense-category-strip flex gap-1.5 overflow-x-auto pb-1">
-                <button v-for="(amount, cat) in expenseBreakdown" v-show="amount > 0" :key="cat"
-                     @click="expenseFilterCategory = expenseFilterCategory === cat ? 'All' : cat"
-                     :class="['is-' + getExpenseCategoryInfo(cat).key, { 'is-active': expenseFilterCategory === cat }]"
-                     class="expense-category-chip expense-category-tone shrink-0 min-w-[92px] text-left px-2.5 py-2 rounded-xl border transition-all jelly-btn">
-                  <span class="expense-category-chip-label">
-                    <svg class="expense-category-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use :href="'#expense-category-' + getExpenseCategoryInfo(cat).key"></use></svg>
-                    <span>{{ getExpenseCategoryInfo(cat).label }}</span>
-                  </span>
-                  <span class="block text-xs font-black mt-1">NT$ {{ formatNumber(amount) }}</span>
-                </button>
+                </div>
+                <div v-if="expenseFilterActive" class="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-600">
+                  <span>{{ expenseFilterCategory === 'All' ? '全部分類' : expenseFilterCategory }}<template v-if="expenseSearchQuery"> · {{ expenseSearchQuery }}</template> · {{ filteredExpenses.length }} 筆 · 小計 NT$ {{ formatNumber(filteredExpensesTotal) }}</span>
+                  <button type="button" @click="expenseSearchQuery = ''; expenseFilterCategory = 'All'" class="min-h-[34px] px-2 rounded-xl border border-slate-200 bg-white">清除篩選</button>
+                </div>
               </div>
 
               <div v-if="filteredExpenses.length === 0" class="expense-empty-state momo-empty-state py-14 text-center rounded-3xl bg-orange-50/20">
@@ -1850,7 +1775,6 @@
                 <div class="momo-empty-title">{{ expenseFilterActive ? '找不到符合條件的支出' : '本期沒有支出明細' }}</div>
                 <p class="momo-empty-description">{{ expenseFilterActive ? '請清除搜尋或調整支出分類' : '新增支出後，這裡會依日期整理明細' }}</p>
                 <button v-if="expenseFilterActive" @click="expenseSearchQuery = ''; expenseFilterCategory = 'All'" class="momo-empty-action momo-empty-action--secondary">清除搜尋與篩選</button>
-                <button v-else @click="showExpenseForm = true" class="momo-empty-action momo-empty-action--primary">新增第一筆支出</button>
                 </div>
               </div>
 
@@ -4346,9 +4270,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.04-studio-home-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.04-expense-compact-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.04-studio-home-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.04-expense-compact-1"></script>
 </body>
 </html>

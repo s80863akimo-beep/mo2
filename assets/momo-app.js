@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-studio-home-1';
+    const APP_VERSION = '2026.12.04-expense-compact-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -279,6 +279,7 @@
           collapsedExpenseDates: {},
           expenseSearchQuery: '',
           expenseFilterCategory: 'All',
+          expenseToolsPanel: '',
           showInventoryForm: false,
           inventorySearchQuery: '',
           inventoryFilterMode: 'all',

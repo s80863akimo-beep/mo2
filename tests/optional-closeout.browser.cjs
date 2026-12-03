@@ -24,6 +24,7 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
       await ctx.addInitScript(({date, record}) => {
         localStorage.setItem('momo_closeoutRecords', JSON.stringify({[date]: record}));
         localStorage.setItem('momo_orders', JSON.stringify([{id:'fixture', date:'2026-07-02', customerName:'測試', serviceName:'剪髮', paymentMethod:'現金', amount:600}]));
+        localStorage.setItem('momo_expenses', JSON.stringify([{id:'expense-fixture', date:'2026-07-02', category:'進貨', notes:'測試材料', paymentMethod:'非現金', amount:250}]));
       }, {date, record});
       const page = await ctx.newPage();
       await page.goto('http://localhost/');
@@ -41,6 +42,28 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
       await home.getByRole('button', { name: /查看月報/ }).click();
       await page.locator('.momo-report-page').getByRole('heading', { name: /^本月營運/ }).waitFor();
       const nav = page.locator(width < 640 ? '.mobile-primary-nav' : '.desktop-full-nav');
+      await page.evaluate(() => {
+        Object.assign(window.__MOMO_QA_APP__, {activeTab:'expenses', selectedYear:'2026', selectedMonth:'07'});
+      });
+      const expenses = page.locator('.momo-expenses-page');
+      await expenses.getByText('本月總支出').waitFor();
+      await expenses.getByRole('heading', {name:'支出明細'}).waitFor();
+      await expenses.getByText('測試材料', {exact:true}).filter({visible:true}).first().waitFor();
+      const originalExpenses = await page.evaluate(() => localStorage.getItem('momo_expenses'));
+      assert.equal(await expenses.getByText('常用支出模板').count(), 0);
+      assert.equal(await expenses.getByRole('button', {name:'匯入薪資'}).count(), 0);
+      await expenses.getByRole('button', {name:'更多',exact:true}).click();
+      await expenses.getByRole('heading', {name:'分類小計'}).waitFor();
+      await expenses.getByRole('button', {name:'匯入薪資'}).waitFor();
+      await expenses.getByRole('button', {name:'搜尋／篩選'}).click();
+      await expenses.getByRole('searchbox', {name:'搜尋支出'}).fill('不存在');
+      await expenses.getByText('找不到符合條件的支出').waitFor();
+      await expenses.getByRole('button', {name:'清除篩選',exact:true}).click();
+      await expenses.getByRole('button', {name:'＋記支出'}).click();
+      await expenses.getByText('常用支出模板').waitFor();
+      assert.equal(await expenses.getByRole('button', {name:'匯入薪資'}).count(), 0);
+      await expenses.getByRole('button', {name:'關閉新增支出'}).click();
+      assert.equal(await page.evaluate(() => localStorage.getItem('momo_expenses')), originalExpenses);
       await nav.getByRole('button', { name: '業績', exact: false }).first().click();
       await nav.getByRole('button', { name: /更多/ }).click();
       await page.getByRole('button', { name: /打烊對帳/ }).click();
