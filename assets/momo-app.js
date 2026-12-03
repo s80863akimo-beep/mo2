@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.03-report-optional-1';
+    const APP_VERSION = '2026.12.03-visit-count-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -2678,6 +2678,36 @@
         settlementServiceOrders() {
           return this.settlementOrders.filter(order => order.paymentMethod !== '儲值進帳' && !this.isCorrectionSlip(order));
         },
+        settlementAttendance() {
+          const byName = new Map();
+          for (const customer of this.activeCustomers) {
+            const name = this.normalizeCustomerName(customer.name);
+            if (name) byName.set(name, byName.has(name) ? null : customer.id);
+          }
+          const people = new Set(), rowsByDate = new Map();
+          let unidentified = 0;
+          for (const order of this.settlementServiceOrders) {
+            rowsByDate.set(order.date, (rowsByDate.get(order.date) || 0) + 1);
+            if (order.customerId) {
+              people.add('id:' + this.resolveMergedCustomerId(order.customerId));
+              continue;
+            }
+            const name = this.normalizeCustomerName(order.customerName);
+            if (!name || ['未知顧客', '未命名顧客', '匿名', '散客'].includes(name) ||
+                (byName.has(name) && !byName.get(name))) {
+              unidentified++;
+              continue;
+            }
+            people.add(byName.has(name) ? 'id:' + byName.get(name) : 'name:' + name);
+          }
+          const snapshotMismatch = this.monthlySettlementDailyRows.some(day => day.source === 'snapshot'
+            && day.serviceOrdersCount !== (rowsByDate.get(day.date) || 0));
+          const notes = [];
+          if (unidentified) notes.push(`${unidentified} 筆無法辨識顧客`);
+          if (snapshotMismatch) notes.push('鎖帳筆數與明細不同，人數依現有明細');
+          const label = notes.length ? `明細可辨識 ${people.size} 位顧客` : `來自 ${people.size} 位顧客`;
+          return { count: people.size, label, note: notes.join('；') };
+        },
         settlementExpenses() {
           const prefix = this.reportSettlementPrefix;
           const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
@@ -2967,6 +2997,7 @@
                 key: 'orders',
                 label: '服務筆數',
                 value: `${s.ordersCount} 筆`,
+                attendance: this.settlementAttendance,
                 detail: compare(s.ordersCount, previousMonth?.count || 0),
                 tone: 'neutral'
               },
@@ -6644,6 +6675,7 @@
           const completeness = this.monthlyReportCompleteness;
           const lines = [
             `摸摸頭 momohair 月結摘要 ${s.label}`,
+            `服務 ${s.ordersCount} 筆，${this.settlementAttendance.label}${this.settlementAttendance.note ? '（' + this.settlementAttendance.note + '）' : ''}`,
             `營業額：NT$ ${this.formatNumber(s.serviceRevenue)}（${s.ordersCount} 筆，客單 NT$ ${this.formatNumber(s.avgTicket)}）`,
             `支出：NT$ ${this.formatNumber(s.expenses)}`,
             `淨利：NT$ ${this.formatNumber(s.netProfit)}（淨利率 ${completeness.expenseMissing ? '待確認，本月支出為 0' : `${s.profitMargin}%`}）`,
@@ -10156,6 +10188,8 @@
                 ['月結來源', s.settlementBasis],
                 ['營業額(NT$)', s.serviceRevenue],
                 ['服務筆數', s.ordersCount],
+                ['來店顧客數（當月不重複）', this.settlementAttendance.count],
+                ['人數說明', this.settlementAttendance.note || '同一位顧客當月只計一次，不含純儲值進帳及更正單'],
                 ['平均客單(NT$)', s.avgTicket],
                 ['現金入帳(NT$)', s.cashIn],
                 ['轉帳入帳(NT$)', s.transferIn],

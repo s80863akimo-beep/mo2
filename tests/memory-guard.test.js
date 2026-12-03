@@ -28,6 +28,26 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
     })[name];
   }
   const backupTime = appMethod('formatBackupTime');
+  const date = '2026-01-03';
+  const visit = (customerName, more = {}) => ({customerName, date, paymentMethod:'現金', ...more});
+  const ctxVisits = {reportSettlementPrefix:'2026-01', activeCustomers:[{name:'小美',id:'main'}],
+    accountingOrders:[visit('小美',{customerId:'old'}), visit('小美',{paymentMethod:'轉帳'}),
+      visit('小美',{customerId:'main',paymentMethod:'儲值扣款'}), visit('小王'), visit('小王'),
+      visit('取消',{syncStatus:'cancelled'}), visit('只儲值',{paymentMethod:'儲值進帳'}),
+      visit('上月',{date:'2025-12-31'}), visit('更正',{correctionSlip:true})],
+    isOrderActive:o=>o.syncStatus!=='cancelled', isBlockedSlot:()=>false, isCorrectionSlip:o=>o.correctionSlip,
+    normalizeCustomerName:s=>s.trim(), resolveMergedCustomerId:id=>id==='old'?'main':id,
+    monthlySettlementDailyRows:[]};
+  ctxVisits.settlementOrders = appMethod('settlementOrders').call(ctxVisits);
+  ctxVisits.settlementServiceOrders = appMethod('settlementServiceOrders').call(ctxVisits);
+  assert.equal(ctxVisits.settlementServiceOrders.length,5);
+  const attendance = appMethod('settlementAttendance');
+  assert.equal(attendance.call(ctxVisits).label,'來自 2 位顧客');
+  ctxVisits.monthlySettlementDailyRows = [{source:'snapshot',date,serviceOrdersCount:8}];
+  assert.match(attendance.call(ctxVisits).note,/人數依現有明細/);
+  ctxVisits.settlementServiceOrders.push(visit('未知顧客'));
+  assert.equal(attendance.call(ctxVisits).count,2);
+  assert.match(attendance.call(ctxVisits).note,/1 筆無法辨識/);
   const reportStatus = appMethod('monthlyReportCompleteness');
   const month = {monthlySettlementSummary:{businessDays:3, serviceRevenue:2200, expenses:400, snapshotDays:0},
     syncIssueSummary:{}, monthlyPrepaidReconciliation:{balanced:true, closingBalance:0}, formatNumber:String};
