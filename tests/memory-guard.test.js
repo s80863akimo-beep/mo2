@@ -28,6 +28,14 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
     })[name];
   }
   const backupTime = appMethod('formatBackupTime');
+  const reportStatus = appMethod('monthlyReportCompleteness');
+  const month = {monthlySettlementSummary:{businessDays:3, serviceRevenue:2200, expenses:400, snapshotDays:0},
+    syncIssueSummary:{}, monthlyPrepaidReconciliation:{balanced:true, closingBalance:0}, formatNumber:String};
+  assert.equal(reportStatus.call(month).ready,true);
+  month.monthlySettlementSummary.expenses = 0;
+  assert.equal(reportStatus.call(month).ready,false);
+  month.monthlySettlementSummary = {businessDays:0, serviceRevenue:0, expenses:0};
+  assert.equal(reportStatus.call(month).label,'尚無資料');
   const syncLine = appMethod('safetySyncLine');
   assert.equal(syncLine.call({online:true, cloudSyncInFlight:true}), '正在同步到雲端');
   assert.match(syncLine.call({cloudSyncInFlight:true, cloudConflict:true}), /衝突/);
