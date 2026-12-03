@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.03-visit-count-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-studio-home-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.03-visit-count-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.04-studio-home-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.03-visit-count-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-studio-home-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -963,11 +963,44 @@
           <section class="momo-surface momo-page-overview momo-today-overview momo-daily-home bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
             <div class="momo-section-header momo-page-overview-header momo-today-overview-header px-4 py-4 sm:px-6 sm:py-5 border-b border-slate-100 flex items-center justify-between gap-3">
               <div class="momo-page-overview-copy min-w-0">
-                <h2 class="momo-page-title text-lg sm:text-xl font-black text-slate-800">今日總覽</h2>
-                <p class="momo-page-subtitle text-[11px] font-bold text-slate-400 mt-0.5 truncate">{{ todayDateLabel }} · 今日收支</p>
+                <h2 class="momo-page-title text-lg sm:text-xl font-black text-slate-800">工作室近況</h2>
+                <p class="momo-page-subtitle text-[11px] font-bold text-slate-500 mt-0.5">{{ homeMonthSummary.year }} 年 {{ Number(homeMonthSummary.month) }} 月</p>
               </div>
+              <button type="button" @click="openHomeMonthReport" class="momo-home-soft-button min-h-[38px] px-3 rounded-xl text-xs font-black text-slate-700 border border-slate-200 bg-white shrink-0">查看月報 ›</button>
             </div>
 
+            <div class="px-4 py-5 sm:px-6">
+              <div class="text-xs font-bold text-slate-500">本月服務營業額</div>
+              <div class="momo-revenue-text text-3xl sm:text-4xl font-black tabular-nums mt-1">NT$ {{ formatNumber(homeMonthSummary.revenue) }}</div>
+              <div class="mt-2 text-sm font-bold text-slate-700">{{ homeMonthSummary.count }} 筆服務 · {{ homeMonthSummary.attendance.label }}</div>
+              <p v-if="homeMonthSummary.attendance.note" class="mt-1 text-[11px] font-bold text-slate-500">{{ homeMonthSummary.attendance.note }}</p>
+            </div>
+          </section>
+
+          <section class="momo-surface momo-home-card bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
+            <div class="momo-section-header momo-home-card-header px-4 py-4 sm:px-6 border-b border-slate-100">
+              <h2 class="text-base font-black text-slate-800">最近 3 筆入帳</h2>
+              <p class="mt-1 text-[11px] font-bold text-slate-500">{{ syncReport?.syncedAt ? '行事曆上次同步：' + formatDateTime(syncReport.syncedAt) : '行事曆尚無同步紀錄' }} · 依帳務日期</p>
+            </div>
+            <p v-if="!homeRecentEntries.length" class="px-4 py-4 sm:px-6 text-sm text-slate-500">目前沒有已入帳紀錄。</p>
+            <ul v-else class="divide-y divide-slate-100">
+              <li v-for="entry in homeRecentEntries" :key="entry.id" class="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
+                <div class="min-w-0">
+                  <div class="text-sm font-black text-slate-800">{{ entry.serviceName || '未標示服務' }}</div>
+                  <div class="mt-1 text-[11px] font-bold text-slate-500">{{ entry.date }} · {{ entry.paymentMethod }}<span v-if="entry.topupChannel">（{{ entry.topupChannel }}）</span></div>
+                </div>
+                <strong class="text-sm tabular-nums text-slate-800 shrink-0">NT$ {{ formatNumber(entry.amount) }}</strong>
+              </li>
+            </ul>
+          </section>
+
+          <div class="momo-primary-actions grid grid-cols-2 gap-2">
+            <button @click="activeTab = 'orders'; showMobileAddOrderForm = true" class="momo-home-soft-button min-h-[44px] rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-black">新增業績</button>
+            <button @click="openExpenseFormForToday" class="momo-home-soft-button min-h-[44px] rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-black">新增支出</button>
+          </div>
+
+          <details class="momo-surface momo-daily-home bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
+            <summary class="cursor-pointer px-4 py-4 sm:px-6 text-sm font-black text-slate-700">查看今日收支 · {{ todayDateLabel }}</summary>
             <div class="p-4 sm:p-6 space-y-4">
               <div class="momo-metric-grid momo-page-metrics grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div class="momo-metric-cell momo-page-metric today-metric-card rounded-2xl bg-white border border-slate-200 p-3">
@@ -992,7 +1025,7 @@
                 </div>
               </div>
 
-              <div class="momo-home-operations grid grid-cols-1 lg:grid-cols-2 gap-3">
+              <div>
                 <div class="momo-payment-panel daily-cash-panel rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
                   <div class="flex items-center justify-between gap-3 mb-2">
                     <div class="text-xs font-black text-slate-700">今日金流拆分</div>
@@ -1006,19 +1039,9 @@
                   </div>
                 </div>
 
-                <div class="momo-primary-actions daily-primary-actions grid grid-cols-2 gap-2">
-                  <button @click="activeTab = 'orders'; showMobileAddOrderForm = true"
-                          class="daily-action-button min-h-[58px] sm:min-h-[68px] rounded-2xl bg-white border border-slate-200 text-slate-700 text-xs font-black flex flex-col items-center justify-center gap-1">
-                    <span class="momo-action-icon" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></span><span>新增業績</span>
-                  </button>
-                  <button @click="openExpenseFormForToday"
-                          class="daily-action-button min-h-[58px] sm:min-h-[68px] rounded-2xl bg-white border border-slate-200 text-slate-700 text-xs font-black flex flex-col items-center justify-center gap-1">
-                    <span class="momo-action-icon" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"></path></svg></span><span>新增支出</span>
-                  </button>
-                </div>
               </div>
             </div>
-          </section>
+          </details>
 
 
           <!-- Show only when action is needed -->
@@ -4323,9 +4346,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.03-visit-count-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.04-studio-home-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.03-visit-count-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.04-studio-home-1"></script>
 </body>
 </html>
