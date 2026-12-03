@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.03-backup-clock-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.03-review-marks-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.03-backup-clock-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.03-review-marks-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.03-backup-clock-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.03-review-marks-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3333,7 +3333,7 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 2.5 2.5L16.5 9"></path></svg>
                 </span>
                 <div class="momo-empty-title">目前沒有待修正資料</div>
-                <p class="momo-empty-description">金額、付款、價目與顧客重複檢查均未發現問題。</p>
+                <p class="momo-empty-description">目前沒有尚待確認的項目。</p>
               </div>
             </div>
             <div v-else-if="!filteredDataCorrectionItems.length" class="momo-inline-empty m-4 sm:m-6">此分類目前沒有問題</div>
@@ -3354,6 +3354,7 @@
                   <div class="mt-0.5 text-[11px] font-bold text-slate-500 leading-relaxed">{{ item.message }}</div>
                   <div class="mt-1 text-[10px] font-bold text-slate-400">影響：{{ item.impact }}</div>
                 </div>
+                <button type="button" @click="setCorrectionReviewed(item, true)" class="data-correction-action min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-black shrink-0">已處理</button>
                 <button @click="handleDataCorrectionItem(item)" class="data-correction-action min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-black shrink-0">
                   {{ item.actionLabel }}
                 </button>
@@ -3366,6 +3367,13 @@
             </div>
           </section>
 
+          <details v-if="reviewedCorrectionItems.length" class="momo-surface bg-white px-4 py-3 rounded-xl">
+            <summary>已處理（{{ reviewedCorrectionItems.length }}）</summary>
+            <div v-for="item in reviewedCorrectionItems" :key="item.key" class="flex items-center justify-between gap-3 py-2 text-sm">
+              <span>{{ item.message || item.title }}</span>
+              <button type="button" @click="setCorrectionReviewed(item, false)" class="shrink-0 min-h-[38px] px-3">放回待確認</button>
+            </div>
+          </details>
           <section class="safety-attention-panel momo-surface bg-white border border-slate-200 rounded-3xl overflow-hidden macaron-shadow-sm">
             <div class="safety-panel-header px-4 py-4 sm:px-6 border-b border-slate-100 flex items-center justify-between gap-3">
               <div class="min-w-0">
@@ -4336,9 +4344,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.03-backup-clock-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.03-review-marks-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.03-backup-clock-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.03-review-marks-1"></script>
 </body>
 </html>
