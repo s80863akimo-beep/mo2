@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.03-review-marks-1';
+    const APP_VERSION = '2026.12.03-safety-overview-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -769,6 +769,23 @@
           if (this.systemStatusTone === 'warn') return '目前可使用，但建議先完成提醒項目。';
           return '版本、資料、備份與雲端狀態都正常。';
         },
+        safetySyncLine() {
+          if (this.storageRecoveryBlocked || this.cloudRestorePending) return '本機資料受保護，同步已暫停';
+          if (this.cloudConflict || this.cloudStatus === 'conflict') return '雲端版本衝突，請確認後再同步';
+          if (this.cloudStatus === 'error') return '雲端同步失敗，本機資料保留';
+          if (this.cloudMigrationNeeded) return '等待首次搬移';
+          if (!this.online && this.cloudPendingWrite) return '離線中，本機修改尚未上傳';
+          if (this.cloudSyncInFlight || this.cloudStatus === 'syncing') return '正在同步到雲端';
+          if (this.cloudSyncTimer || this.cloudSyncPending) return '本機修改等待同步';
+          if (this.cloudPendingWrite) return '本機有尚未上傳的修改';
+          return '';
+        },
+        safetyPageSummary() {
+          const errors = this.dataCorrectionSummary.errorCount + this.systemHealthIssueSummary.errorCount;
+          const warnings = this.dataCorrectionSummary.warningCount + this.systemHealthIssueSummary.warningCount;
+          return { tone: errors ? 'error' : warnings ? 'warn' : 'ok',
+            text: errors ? `${errors} 項錯誤待處理` : warnings ? `${warnings} 項待確認` : '目前沒有待辦' };
+        },
         systemStatusItems() {
           const cloudTone = this.cloudStatus === 'error' || this.cloudStatus === 'conflict'
             ? 'error'
@@ -1076,7 +1093,8 @@
           };
 
           (this.safetyReport?.issues || [])
-            .filter(issue => !['integrity_warning', 'integrity_error'].includes(issue.code))
+            .filter(issue => !['integrity_warning', 'integrity_error', 'cloud_pending_write', 'cloud_pending', 'local_version_changes'].includes(issue.code))
+            .filter(issue => issue.code !== 'cloud_upload_waiting' || !(this.cloudSyncTimer || this.cloudSyncInFlight || this.cloudSyncPending))
             .forEach(issue => add('safety', issue));
           (this.integrityReport?.issues || []).forEach(issue => add('integrity', issue));
           (this.pendingActionSummary?.anomalyItems || []).forEach(issue => add('operation', issue));
@@ -10803,13 +10821,12 @@
           if (this.cloudStatus === 'conflict' || this.cloudConflict) addIssue('error', 'cloud_conflict', '雲端有版本衝突，請先選擇保留雲端或保留本機。');
           if (this.cloudStatus === 'error') addIssue('error', 'cloud_error', this.cloudMessage || '雲端同步狀態異常。');
           if (this.cloudRestorePending) addIssue('warning', 'cloud_restore_pending', '本機還原版本正在受保護，雲端同步已暫停；請先下載 JSON 或明確載回雲端。');
-          if (this.cloudPendingWrite) addIssue('warning', 'cloud_pending_write', '本機有尚未完成的雲端同步；重開 App 時不會自動用雲端覆蓋。');
           if (this.cloudMigrationNeeded) addIssue('warning', 'cloud_migration', '本機資料尚未完成首次搬移到 Supabase。');
-          if (this.cloudSyncPending || this.cloudSyncInFlight) addIssue('warning', 'cloud_pending', '有本機修改正在等待雲端同步。');
-          try {
-            if (this.hasLocalVersionedChanges()) addIssue('warning', 'local_version_changes', '偵測到本機資料與雲端基準不同，建議同步完成後再關閉 App。');
-          } catch (error) {
-            // Baseline may not be ready yet; skip this optional check.
+          if (!this.cloudSyncInFlight && !this.cloudSyncTimer && !this.cloudSyncPending && !this.cloudApplying
+              && !this.storageRecoveryBlocked && !this.cloudConflict && !this.cloudMigrationNeeded && !this.cloudRestorePending
+              && !['syncing', 'loading', 'error', 'conflict'].includes(this.cloudStatus)
+              && (this.cloudPendingWrite || (this.cloudReady && this.hasLocalVersionedChanges()))) {
+            addIssue('warning', 'cloud_upload_waiting', '本機有尚未送出的修改。請確認網路與登入狀態，暫時不要清除瀏覽器資料。');
           }
           if (this.updateAvailable) addIssue('warning', 'pwa_update_available', '已有新版可套用，建議更新後再繼續使用。');
           if (storageBytes > 4 * 1024 * 1024) addIssue('warning', 'storage_large', '本機儲存空間已接近上限，建議先匯出 JSON 備份。');
