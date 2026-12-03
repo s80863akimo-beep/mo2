@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.03-backup-clock-1';
+    const APP_VERSION = '2026.12.03-review-marks-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -202,6 +202,7 @@
           safetyShowAllIssues: false,
           dataCorrectionFilter: 'all',
           dataCorrectionShowAll: false,
+          correctionReviews: safeParse(localStorage.getItem('momohair.review-marks.v1'), {}) || {},
           dataCorrectionScanning: false,
           safetyShowAllCloudBackups: false,
           safetyShowAllLocalSnapshots: false,
@@ -616,7 +617,7 @@
           });
           return MomoCore.findPotentialDuplicateCustomerGroups(this.customers || [], orderCounts);
         },
-        dataCorrectionItems() {
+        allDataCorrectionItems() {
           const syncTypes = new Set([
             'zero_amount', 'invalid_mixed_payment', 'invalid_payment', 'unmatched_service_config',
             'ambiguous_customer_name', 'invalid_customer_id', 'unknown_customer_id', 'customer_id_name_mismatch',
@@ -642,6 +643,12 @@
             })),
             duplicateCustomerGroups: this.duplicateCustomerGroups
           });
+        },
+        dataCorrectionItems() {
+          return this.allDataCorrectionItems.filter(item => !this.isCorrectionReviewed(item));
+        },
+        reviewedCorrectionItems() {
+          return this.allDataCorrectionItems.filter(item => this.isCorrectionReviewed(item));
         },
         dataCorrectionSummary() {
           const rows = this.dataCorrectionItems;
@@ -1094,7 +1101,7 @@
           return this.healthIssueRows.slice(0, this.safetyShowAllIssues ? 50 : 3);
         },
         systemHealthIssueRows() {
-          const correctionMessages = new Set(this.dataCorrectionItems.map(issue => String(issue.message || '').trim()));
+          const correctionMessages = new Set(this.allDataCorrectionItems.map(issue => String(issue.message || '').trim()));
           return this.healthIssueRows.filter(issue => !correctionMessages.has(String(issue.message || '').trim()));
         },
         visibleSystemHealthIssueRows() {
@@ -6332,6 +6339,30 @@
             duplicates: '重複紀錄',
             integrity: '完整性'
           }[category] || '資料';
+        },
+        correctionReviewKey(item) {
+          return JSON.stringify([this.authUser?.id || 'local', item.key]);
+        },
+        correctionReviewSignature(item) {
+          return JSON.stringify([item.severity, item.message, item.affectedCount, item.date, item.amount, item.sourceEventId]);
+        },
+        isCorrectionReviewed(item) {
+          return this.correctionReviews[this.correctionReviewKey(item)] === this.correctionReviewSignature(item);
+        },
+        setCorrectionReviewed(item, reviewed) {
+          if (!item?.key) return;
+          try {
+            const storageKey = 'momohair.review-marks.v1';
+            const marks = { ...safeParse(localStorage.getItem(storageKey), {}) };
+            const key = this.correctionReviewKey(item);
+            if (reviewed) marks[key] = this.correctionReviewSignature(item);
+            else delete marks[key];
+            localStorage.setItem(storageKey, JSON.stringify(marks));
+            this.correctionReviews = marks;
+            this.showToast(reviewed ? '已標為已處理，業績未變更' : '已放回待確認');
+          } catch (error) {
+            this.showToast('無法儲存處理狀態，清單未變更', 'error');
+          }
         },
         async refreshDataCorrectionCenter(showResult = true) {
           if (this.dataCorrectionScanning) return;

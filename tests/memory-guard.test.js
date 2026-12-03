@@ -33,8 +33,25 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   const duplicate = { type:'duplicate_order_id', severity:'warning', orderId:'sample' };
   const history = appMethod('syncIssueItems').call({syncReport:{issues:[duplicate],diagnostics:{duplicates:1}}, cloudBackupHealth:{issues:[]}});
   assert.equal(history.length, 1);
-  const correction = appMethod('dataCorrectionItems', {MomoCore: require('../assets/momo-core.js')});
+  const correction = appMethod('allDataCorrectionItems', {MomoCore: require('../assets/momo-core.js')});
   assert.equal(correction.call({syncIssueItems:history, collectOperationalIssues:()=>[], priceMatchWorkbenchRows:[]}).length, 0);
+  const cache = new Map();
+  const localStorage = { getItem:k => cache.get(k), setItem:(k,v) => cache.set(k,v) };
+  const review = appMethod('setCorrectionReviewed', {localStorage, safeParse:(v,f) => v ? JSON.parse(v) : f});
+  const item = {key:'duplicate|order:sample', severity:'warning', message:'duplicate', amount:500};
+  const ctx = {authUser:{id:'A'}, correctionReviews:{}, correctionReviewKey:appMethod('correctionReviewKey'),
+    correctionReviewSignature:appMethod('correctionReviewSignature'), isCorrectionReviewed:appMethod('isCorrectionReviewed'),
+    allDataCorrectionItems:[item], showToast() {}};
+  review.call(ctx,item,true);
+  ctx.correctionReviews = JSON.parse(cache.get('momohair.review-marks.v1'));
+  assert.equal(appMethod('dataCorrectionItems').call(ctx).length,0);
+  assert.equal(ctx.isCorrectionReviewed({...item, amount:600}),false);
+  ctx.authUser.id = 'B';
+  assert.equal(ctx.isCorrectionReviewed(item),false);
+  ctx.authUser.id = 'A';
+  review.call(ctx,item,false);
+  assert.equal(appMethod('dataCorrectionItems').call(ctx).length,1);
+  assert.deepEqual([...cache.keys()], ['momohair.review-marks.v1']);
   const stuck = signal => new Promise((_, reject) =>
     signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
   const fetchWithTimeout = appMethod('fetchWithTimeout', {
