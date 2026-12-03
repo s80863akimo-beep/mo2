@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.03-safety-overview-1';
+    const APP_VERSION = '2026.12.03-report-optional-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -2841,8 +2841,6 @@
         monthlySettlementSummary() {
           const month = this.reportSettlementMonth;
           const year = String(this.selectedYear);
-          const today = new Date().toLocaleDateString('sv-SE');
-          const startDate = this.pendingActionStartDate || '2026-07-01';
           const dailyRows = this.monthlySettlementDailyRows;
           const totals = {
             cash: 0,
@@ -2872,10 +2870,6 @@
             serviceOrdersCount += day.serviceOrdersCount;
             topupCount += day.topupCount;
           });
-          const unclosedDates = dailyRows
-            .filter(day => day.date >= startDate && day.date <= today && day.source !== 'snapshot')
-            .map(day => day.date)
-            .sort();
           const closedDays = dailyRows.filter(day => day.source === 'snapshot').length;
           const liveDays = dailyRows.length - closedDays;
           const profitMargin = totals.serviceRevenue > 0 ? Math.round(totals.netProfit / totals.serviceRevenue * 100) : 0;
@@ -2894,12 +2888,10 @@
             closedDays,
             snapshotDays: closedDays,
             liveDays,
-            unclosedDates,
             dailyRows,
             settlementBasis: closedDays
-              ? `已打烊 ${closedDays} 天使用固定快照${liveDays ? `，另有 ${liveDays} 天仍為明細暫算` : ''}`
-              : `尚無打烊快照，${liveDays} 天皆為明細暫算`,
-            ready: unclosedDates.length === 0
+              ? `鎖帳快照 ${closedDays} 天${liveDays ? `，帳務明細 ${liveDays} 天` : ''}`
+              : liveDays ? `依 ${liveDays} 天帳務明細計算` : '本月尚無帳務資料'
           };
         },
         monthlyReportCompleteness() {
@@ -2910,19 +2902,12 @@
           const pricingFromSync = Math.max(0, Number(this.syncIssueSummary.pricing) || 0);
           const issueCount = syncTotal + Math.max(0, pricing - pricingFromSync);
           const expenseMissing = s.serviceRevenue > 0 && s.expenses === 0;
-          const ready = s.ready && !expenseMissing && issueCount === 0 && p.balanced;
+          const ready = s.businessDays > 0 && !expenseMissing && issueCount === 0 && p.balanced;
           const items = [
-            {
-              key: 'closeout',
-              label: '打烊快照',
-              value: s.ready ? '已完成' : `未完成 ${s.unclosedDates.length} 天`,
-              detail: `快照 ${s.snapshotDays} 天 · 暫算 ${s.liveDays} 天`,
-              tone: s.ready ? 'good' : 'warn'
-            },
             {
               key: 'expenses',
               label: '支出紀錄',
-              value: !s.serviceRevenue ? '尚無營收' : expenseMissing ? '尚未記錄' : `NT$ ${this.formatNumber(s.expenses)}`,
+              value: expenseMissing ? '尚未記錄' : `NT$ ${this.formatNumber(s.expenses)}`,
               detail: expenseMissing ? '有營收但支出為 0，淨利率暫不判定' : '已納入本月損益',
               tone: expenseMissing ? 'risk' : s.serviceRevenue ? 'good' : 'neutral'
             },
@@ -2943,7 +2928,7 @@
           ];
           return {
             ready,
-            label: ready ? '可封存' : '需確認',
+            label: ready ? '資料完整' : !s.businessDays && !issueCount && p.balanced ? '尚無資料' : '需確認',
             className: ready ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700',
             expenseMissing,
             issueCount,
@@ -3561,7 +3546,7 @@
             return {
               date,
               source: 'live',
-              sourceLabel: '明細暫算',
+              sourceLabel: '帳務明細',
               ...live
             };
           }
@@ -6670,7 +6655,6 @@
             `儲值對帳：期初 NT$ ${this.formatNumber(p.openingBalance)} + 進帳 NT$ ${this.formatNumber(p.topupIn)} - 扣款 NT$ ${this.formatNumber(p.debitOut)} + 調整 NT$ ${this.formatNumber(p.adjustments)} = 期末 NT$ ${this.formatNumber(p.closingBalance)}`,
             `月結狀態：${completeness.label}`
           ];
-          if (s.unclosedDates.length) lines.push(`未打烊日期：${s.unclosedDates.join('、')}`);
           this.copyTextToClipboard(lines.join('\n'), '月結摘要已複製');
         },
         addDaysToDate(date, days) {
@@ -10131,17 +10115,14 @@
         },
         requestMonthlySettlementExport() {
           const summary = this.monthlySettlementSummary;
-          const unclosedCount = summary.unclosedDates?.length || 0;
-          const statusMessage = unclosedCount
-            ? `仍有 ${unclosedCount} 天尚未打烊；匯出內容會將這些日期標示為暫算。`
-            : '本月營業日期皆已完成打烊，正式月結會使用固定快照。';
+          const statusMessage = summary.settlementBasis;
           this.showConfirm(
             `${summary.label}\n\n服務營收：NT$ ${this.formatNumber(summary.serviceRevenue)}\n淨利：NT$ ${this.formatNumber(summary.netProfit)}\n\n${statusMessage}`,
             () => this.exportMonthlySettlementReport(),
             {
               title: '匯出正式月結',
-              subtitle: unclosedCount ? '月結仍包含暫算日期' : '打烊快照已完整',
-              tone: unclosedCount ? 'warning' : 'info',
+              subtitle: '依本月帳務資料匯出',
+              tone: 'info',
               confirmLabel: '確認匯出',
               loadingLabel: '準備報表中…'
             }
@@ -10171,9 +10152,8 @@
               headers: ['項目', '數值'],
               rows: [
                 ['月份', s.label],
-                ['報表口徑', '完整月結資料，不受畫面搜尋、分類、付款篩選影響；已打烊日期優先使用固定快照，未打烊日期暫用明細計算'],
+                ['報表口徑', '完整月結資料，不受畫面篩選影響；依帳務明細計算，已鎖帳日期沿用固定快照'],
                 ['月結來源', s.settlementBasis],
-                ['月結狀態', s.ready ? '已完整' : `未打烊 ${s.unclosedDates.length} 天`],
                 ['營業額(NT$)', s.serviceRevenue],
                 ['服務筆數', s.ordersCount],
                 ['平均客單(NT$)', s.avgTicket],
@@ -10189,10 +10169,8 @@
                 ['淨利(NT$)', s.netProfit],
                 ['淨利率', completeness.expenseMissing ? '待確認（本月支出為 0）' : `${s.profitMargin}%`],
                 ['有資料日期', s.businessDays],
-                ['已打烊日期', s.closedDays],
                 ['快照天數', s.snapshotDays],
-                ['暫算天數', s.liveDays],
-                ['未打烊日期', s.unclosedDates.join('、')]
+                ['帳務明細天數', s.liveDays]
               ]
             },
             {

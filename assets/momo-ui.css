@@ -3509,7 +3509,6 @@
         padding: 0.75rem !important;
       }
 
-      body.momo-polish .report-cashflow-grid > div:last-child,
       body.momo-polish .report-prepaid-grid > div:last-child {
         grid-column: 1 / -1;
       }
