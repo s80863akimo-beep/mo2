@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.03-quiet-empty-1';
+    const APP_VERSION = '2026.12.03-backup-clock-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -394,9 +394,9 @@
         backupSummaryText() {
           if (this.backupStatus === 'saving') return '雲端備份中';
           if (this.backupStatus === 'error') return '雲端備份失敗';
-          if (this.lastCloudBackupAt) return `最近雲端備份 ${this.formatDateTime(this.lastCloudBackupAt)}`;
+          if (this.lastCloudBackupAt) return `最近雲端備份 ${this.formatBackupTime(this.lastCloudBackupAt)}`;
           if (!this.lastBackupAt) return '尚無正式備份';
-          return `最近備份 ${this.formatDateTime(this.lastBackupAt)}`;
+          return `最近備份 ${this.formatBackupTime(this.lastBackupAt)}`;
         },
         backupReminder() {
           const now = new Date();
@@ -495,7 +495,9 @@
             });
           };
           addDiagnosticIssue('missing_order_id', 'missing_order_id', '行事曆描述缺少 Order ID，已用 Event ID 去重');
-          addDiagnosticIssue('duplicates', 'duplicate_event', '同步期間偵測到重複事件並略過');
+          if (!issues.some(issue => issue.type === 'duplicate_order_id')) {
+            addDiagnosticIssue('duplicates', 'duplicate_event', '同步期間偵測到重複事件並略過');
+          }
           if (this.backupStatus === 'error') {
             issues.push({
               id: `sync-backup-error-${this.lastBackupAt || this.lastCloudBackupAt || 'latest'}`,
@@ -621,7 +623,7 @@
             'missing_event_id', 'missing_order_id', 'duplicate_order_id', 'date_locked', 'cancelled_locked'
           ]);
           const syncIssues = (this.syncIssueItems || [])
-            .filter(issue => syncTypes.has(issue.type))
+            .filter(issue => syncTypes.has(issue.type) && !(issue.type === 'duplicate_order_id' && issue.severity === 'warning'))
             .map(issue => ({
               ...issue,
               code: issue.type,
@@ -849,7 +851,7 @@
             count: this.backupSnapshotRows.length,
             latest,
             title: latest ? `${this.backupSnapshotRows.length} 份本機快照` : '尚無本機快照',
-            detail: latest ? `最近 ${this.formatDateTime(latest.createdAt)} · ${latest.reasonLabel}` : '建立快照後，可從此頁下載或還原。'
+            detail: latest ? `最近 ${this.formatBackupTime(latest.createdAt)} · ${latest.reasonLabel}` : '建立快照後，可從此頁下載或還原。'
           };
         },
         cloudRestoreReadyToConfirm() {
@@ -900,7 +902,7 @@
             status: latest ? 'ok' : 'warn',
             title: latest ? `${this.cloudBackupRows.length} 份雲端備份` : '尚無雲端備份',
             detail: latest
-              ? `最近 ${latest.backupDate || this.formatDateTime(latest.createdAt)} · ${latest.totalRecords} 筆`
+              ? `最近 ${this.formatBackupTime(latest.createdAt, latest.backupDate)} · ${latest.totalRecords} 筆`
               : '建立雲端備份後，可從此頁下載或還原。'
           };
         },
@@ -1020,7 +1022,7 @@
             status,
             title: status === 'ok' ? '今日已備份' : errorCount ? '備份異常' : '備份需確認',
             detail: latest
-              ? `最近 ${latest.backupDate} · ${latest.totalRecords} 筆${retentionText}`
+              ? `最近 ${this.formatBackupTime(latest.createdAt, latest.backupDate)} · ${latest.totalRecords} 筆${retentionText}`
               : this.cloudBackupSummary.detail,
             issues,
             latest,
@@ -4143,12 +4145,12 @@
             this.showToast('找不到快照內容', 'error');
             return;
           }
-          this.showConfirm(`確定還原這份本機快照嗎？\n\n${this.formatDateTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}\n\n系統會先建立一份還原前保護快照，再覆蓋目前業績、CRM、儲值帳本、支出、庫存、打烊與價目表資料。`, () => {
+          this.showConfirm(`確定還原這份本機快照嗎？\n\n${this.formatBackupTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}\n\n系統會先建立一份還原前保護快照，再覆蓋目前業績、CRM、儲值帳本、支出、庫存、打烊與價目表資料。`, () => {
             try {
               const protection = this.createLocalBackupSnapshot('pre_restore', { silent: true, force: true });
               if (!protection) throw new Error('無法建立還原前保護快照');
               const servicesIncluded = this.applyBackupData(snapshot.payload, { source: 'local_snapshot_restore' });
-              this.recordOperation('backup_snapshot_restore', '還原本機快照', `${this.formatDateTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}`, { snapshotId: snapshot.id, servicesIncluded });
+              this.recordOperation('backup_snapshot_restore', '還原本機快照', `${this.formatBackupTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}`, { snapshotId: snapshot.id, servicesIncluded });
               this.activeTab = 'safety';
               const pendingMessage = this.cloudRestorePending
                 ? '本機快照已還原；為避免雲端舊資料回灌，同步已暫停'
@@ -4162,7 +4164,7 @@
         deleteBackupSnapshot(snapshotId) {
           if (!snapshotId) return;
           const snapshot = this.backupSnapshots.find(item => item.id === snapshotId);
-          this.showConfirm(`確定刪除這份本機快照嗎？\n\n${snapshot ? `${this.formatDateTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}` : snapshotId}`, () => {
+          this.showConfirm(`確定刪除這份本機快照嗎？\n\n${snapshot ? `${this.formatBackupTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}` : snapshotId}`, () => {
             this.persistBackupSnapshots(this.backupSnapshots.filter(item => item.id !== snapshotId));
             this.runDataSafetyCheck(false);
             this.showToast('本機快照已刪除');
@@ -7280,6 +7282,14 @@
           if (this._toastTimer) clearTimeout(this._toastTimer);
           this._toastTimer = null;
           this.toast.show = false;
+        },
+        formatBackupTime(value, fallbackDate = '') {
+          const raw = String(value || fallbackDate || '');
+          if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw + '（未記錄時間）';
+          const date = new Date(raw);
+          if (!Number.isFinite(date.getTime())) return fallbackDate ? fallbackDate + '（未記錄時間）' : '—';
+          return date.toLocaleString('sv-SE', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit',
+            day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
         },
         formatDateTime(value) {
           if (!value) return '—';

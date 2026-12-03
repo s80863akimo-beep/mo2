@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.03-quiet-empty-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.03-backup-clock-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.03-quiet-empty-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.03-backup-clock-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.03-quiet-empty-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.03-backup-clock-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3657,13 +3657,13 @@
               <div v-for="backup in visibleCloudBackupRows" :key="'cloud-backup-' + backup.id + '-' + backup.backupDate" class="safety-backup-row px-4 py-3 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-sm font-black text-slate-800">正式雲端備份 · {{ backup.backupDate }}</span>
+                    <span class="text-sm font-black text-slate-800">正式雲端備份 · {{ formatBackupTime(backup.createdAt, backup.backupDate) }}</span>
                     <span class="px-2 py-0.5 rounded-full text-[9px] font-black" :class="statusToneClasses(backup.tone)">
                       {{ backup.integrityStatus === 'ok' ? '檢查正常' : backup.errorCount ? `${backup.errorCount} 錯誤` : `${backup.warningCount || 0} 提醒` }}
                     </span>
                   </div>
                   <div class="mt-1 text-[10px] font-bold text-slate-400">
-                    {{ formatDateTime(backup.createdAt) }} · {{ backup.totalRecords }} 筆 · schema v{{ backup.schemaVersion }}
+                    {{ backup.totalRecords }} 筆 · schema v{{ backup.schemaVersion }}
                   </div>
                   <div class="mt-1 flex flex-wrap gap-1.5 text-[9px] font-black text-slate-400">
                     <span>顧客 {{ backup.counts.customers || 0 }}</span>
@@ -3730,7 +3730,7 @@
                     </span>
                   </div>
                   <div class="mt-1 text-[10px] font-bold text-slate-400">
-                    {{ formatDateTime(snapshot.createdAt) }} · {{ snapshot.totalRecords }} 筆 · {{ snapshot.sizeText }} · v{{ snapshot.appVersion }}
+                    {{ formatBackupTime(snapshot.createdAt) }} · {{ snapshot.totalRecords }} 筆 · {{ snapshot.sizeText }} · v{{ snapshot.appVersion }}
                   </div>
                   <div class="mt-1 flex flex-wrap gap-1.5 text-[9px] font-black text-slate-400">
                     <span>顧客 {{ snapshot.counts.customers || 0 }}</span>
@@ -4063,7 +4063,7 @@
                 </span>
               </div>
               <p class="momo-dialog-subtitle">
-                {{ cloudRestoreDraft?.backup?.backupDate || '讀取中' }} · schema v{{ cloudRestoreDraft?.backup?.schemaVersion || dataSchemaVersion }} · {{ cloudRestoreDraft?.backup?.totalRecords || 0 }} 筆
+                {{ formatBackupTime(cloudRestoreDraft?.backup?.createdAt, cloudRestoreDraft?.backup?.backupDate) }} · schema v{{ cloudRestoreDraft?.backup?.schemaVersion || dataSchemaVersion }} · {{ cloudRestoreDraft?.backup?.totalRecords || 0 }} 筆
               </p>
             </div>
             <button @click="closeCloudRestoreModal" :disabled="cloudBackupStatus === 'restoring'" class="momo-dialog-close w-9 h-9 rounded-full bg-slate-50 text-slate-500 font-black disabled:opacity-30" aria-label="關閉還原備份"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
@@ -4336,9 +4336,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.03-quiet-empty-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.03-backup-clock-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.03-quiet-empty-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.03-backup-clock-1"></script>
 </body>
 </html>

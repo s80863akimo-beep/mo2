@@ -27,6 +27,14 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
       AbortController, setTimeout, clearTimeout, ...env
     })[name];
   }
+  const backupTime = appMethod('formatBackupTime');
+  assert.equal(backupTime('2026-12-02T17:44:24Z'), '2026-12-03 01:44:24');
+  assert.equal(backupTime(null, '2026-12-02'), '2026-12-02（未記錄時間）');
+  const duplicate = { type:'duplicate_order_id', severity:'warning', orderId:'sample' };
+  const history = appMethod('syncIssueItems').call({syncReport:{issues:[duplicate],diagnostics:{duplicates:1}}, cloudBackupHealth:{issues:[]}});
+  assert.equal(history.length, 1);
+  const correction = appMethod('dataCorrectionItems', {MomoCore: require('../assets/momo-core.js')});
+  assert.equal(correction.call({syncIssueItems:history, collectOperationalIssues:()=>[], priceMatchWorkbenchRows:[]}).length, 0);
   const stuck = signal => new Promise((_, reject) =>
     signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
   const fetchWithTimeout = appMethod('fetchWithTimeout', {
