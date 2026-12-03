@@ -45,3 +45,14 @@ assert.equal(run([row]).updated, 1);
 assert.equal(state.orders.length, 3);
 assert.equal(state.orders[0].customerId, 'regular');
 console.log('order identity and repeat-sync tests passed');
+const previous = JSON.stringify(state.orders);
+for (let i = 0; i < 2; i++) {
+  const report = merge.call(state, [], [], {silent:true, missingDescriptionEvents:[
+    {sourceEventId:'never-booked'}, {sourceEventId:'event1'}, {sourceEventId:'event1'}
+  ]});
+  assert.equal(report.issues.length, 1);
+  assert.equal(report.issues[0].type, 'booked_description_cleared');
+  assert.equal(report.issues[0].severity, 'warning');
+  assert.equal(report.issues[0].orderId, state.orders[0].id);
+  assert.equal(JSON.stringify(state.orders), previous);
+}
