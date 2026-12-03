@@ -49,6 +49,14 @@ class CalendarSyncRulesTest(unittest.TestCase):
             "end": {"dateTime": (start + timedelta(minutes=60)).isoformat()},
         }
 
+    def test_blank_description_is_log_only(self):
+        result = self.sync([self.make_event(description="<div>&nbsp;<br></div>")])
+        self.assertEqual(result["orders"], [])
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["quarantinedEvents"], [])
+        self.assertEqual(result["diagnostics"]["missing_description"], 1)
+        self.assertEqual(result["missingDescriptionEvents"][0]["sourceEventId"], "event-1")
+
     def sync(self, events, selected=None):
         selected = selected or self.completed_start
         with (

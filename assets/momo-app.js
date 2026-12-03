@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.03-calendar-crm-1';
+    const APP_VERSION = '2026.12.03-quiet-empty-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -478,7 +478,8 @@
           return this.calendarSyncCaption || '同步行事曆';
         },
         syncIssueItems() {
-          const issues = Array.isArray(this.syncReport?.issues) ? [...this.syncReport.issues] : [];
+          const issues = Array.isArray(this.syncReport?.issues)
+            ? this.syncReport.issues.filter(issue => issue.type !== 'missing_description') : [];
           const diagnostics = this.syncReport?.diagnostics || {};
           const syncedAt = this.syncReport?.syncedAt || '';
           const addDiagnosticIssue = (key, type, message, severity = 'warning') => {
@@ -493,7 +494,6 @@
               at: syncedAt
             });
           };
-          addDiagnosticIssue('missing_description', 'missing_description', '行事曆事件缺少描述，未轉成業績');
           addDiagnosticIssue('missing_order_id', 'missing_order_id', '行事曆描述缺少 Order ID，已用 Event ID 去重');
           addDiagnosticIssue('duplicates', 'duplicate_event', '同步期間偵測到重複事件並略過');
           if (this.backupStatus === 'error') {
@@ -6775,6 +6775,7 @@
             customer_create_failed: '顧客建立失敗',
             blocked_slot: '封鎖時段',
             missing_description: '缺少描述',
+            booked_description_cleared: '已入帳預約的描述被清空',
             missing_order_id: '缺少 Order ID',
             duplicate_event: '重複事件',
             cloud_backup_error: '雲端備份異常',
@@ -9247,7 +9248,10 @@
             if (resData && Array.isArray(orders)) {
               const cancelledEventIds = resData.cancelledEventIds || (resData.data && resData.data.cancelledEventIds) || [];
               const backendIssues = resData.issues || (resData.data && resData.data.issues) || [];
-              const quarantinedEvents = resData.quarantinedEvents || (resData.data && resData.data.quarantinedEvents) || [];
+              const rawQuarantine = resData.quarantinedEvents || resData.data?.quarantinedEvents || [];
+              const quarantinedEvents = rawQuarantine.filter(event => event.type !== 'missing_description');
+              const missingDescriptionEvents = resData.missingDescriptionEvents || resData.data?.missingDescriptionEvents
+                || rawQuarantine.filter(event => event.type === 'missing_description');
               const acceptedOrderIds = new Set((Array.isArray(orders) ? orders : [])
                 .map(order => String(order?.orderId || order?.order_id || '').trim().toLocaleLowerCase('zh-TW'))
                 .filter(Boolean));
@@ -9259,10 +9263,11 @@
                 .filter(orderId => orderId && !acceptedOrderIds.has(orderId));
               const report = this.washAndMergeOrders(orders, cancelledEventIds, {
                 silent,
+                missingDescriptionEvents,
                 quarantinedEventIds,
                 quarantinedOrderIds
               });
-              const normalizedBackendIssues = (Array.isArray(backendIssues) ? backendIssues : []).map((issue, index) => ({
+              const normalizedBackendIssues = (Array.isArray(backendIssues) ? backendIssues : []).filter(issue => issue.type !== 'missing_description').map((issue, index) => ({
                 ...issue,
                 id: issue.id || `${new Date().toISOString()}-backend-${index + 1}`,
                 type: issue.type || issue.code || 'calendar_quarantine',
@@ -9273,6 +9278,7 @@
               report.issues = [...normalizedBackendIssues, ...(report.issues || [])];
               report.quarantined = Array.isArray(quarantinedEvents) ? quarantinedEvents.length : 0;
               report.quarantinedEvents = Array.isArray(quarantinedEvents) ? quarantinedEvents : [];
+              report.missingDescriptionEvents = missingDescriptionEvents;
               report.skipped += report.quarantined;
               report.warnings += normalizedBackendIssues.filter(issue => issue.severity === 'warning').length;
               this.lastSyncTime = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
@@ -9735,6 +9741,7 @@
           });
 
           const cancelledSet = new Set(cancelledEventIds.map(String));
+          const blankIds = new Set((options.missingDescriptionEvents || []).map(event => event.sourceEventId).filter(Boolean));
           const quarantinedSet = new Set((options.quarantinedEventIds || []).map(String));
           const quarantinedOrderSet = new Set((options.quarantinedOrderIds || [])
             .map(value => String(value || '').trim().toLocaleLowerCase('zh-TW'))
@@ -9745,6 +9752,13 @@
             const shouldDeactivate = cancelledSet.has(sourceEventId)
               || quarantinedSet.has(sourceEventId)
               || (externalOrderId && quarantinedOrderSet.has(externalOrderId));
+            if (!shouldDeactivate && order.source === 'google_calendar' && order.syncStatus !== 'cancelled' && blankIds.delete(sourceEventId)) {
+              warningCount++;
+              addIssue('booked_description_cleared', 'warning', '這筆已入帳的預約現在沒有描述，原帳保留。請確認行事曆是否誤刪了描述。', {
+                date: order.date, orderId: order.id, sourceEventId, customerName: order.customerName,
+                serviceName: order.serviceName, amount: order.amount
+              });
+            }
             if (order.source === 'google_calendar' && sourceEventId && shouldDeactivate) {
               if (this.isDateLocked(order.date)) {
                 skippedCount++;

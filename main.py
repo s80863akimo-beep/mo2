@@ -4,6 +4,7 @@
 # 前提：Google Calendar 行事曆必須設為「公開」才能用 API Key 讀取
 
 import re
+from html import unescape
 import os
 import logging
 from pathlib import Path
@@ -667,6 +668,7 @@ def sync_calendar(
     orders: list[dict] = []
     issues: list[dict] = []
     quarantined_events: list[dict] = []
+    missing_description_events: list[dict] = []
     cancelled_event_ids: list[str] = []
     selected_month_revenue = 0
     selected_month_cash_in = 0
@@ -749,9 +751,13 @@ def sync_calendar(
             continue
 
         desc = event.get("description", "") or ""
-        if not desc:
+        if not unescape(re.sub(r"</?(?:br|p|div|span)\b[^>]*>", "", desc, flags=re.I)).strip():
             diagnostics["missing_description"] += 1
-            quarantine(event, "missing_description", "行事曆事件缺少描述，未入帳。", severity="error")
+            missing_description_events.append({
+                "sourceEventId": event.get("id"),
+                "date": get_event_date(event),
+                "summary": str(event.get("summary") or "").strip(),
+            })
             continue
 
         order_id_raw = parse_labeled_value(desc, ["Order ID"])
@@ -1060,6 +1066,7 @@ def sync_calendar(
         "orders":          orders,
         "issues":          issues,
         "quarantinedEvents": quarantined_events,
+        "missingDescriptionEvents": missing_description_events,
         "cancelledEventIds": cancelled_event_ids,
         "daily_revenue":   daily_revenue,
         "range_daily_revenue": range_daily_revenue,
