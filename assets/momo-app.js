@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.03-visit-count-1';
+    const APP_VERSION = '2026.12.04-studio-home-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -1492,6 +1492,26 @@
           const d = new Date();
           return `${d.getMonth() + 1}/${d.getDate()} ${this.getWeekday(d.toLocaleDateString('sv-SE'))}`;
         },
+        homeMonthSummary() {
+          if (this.activeTab !== 'dashboard') return null;
+          const { year, month, prefix } = this.homeCurrentPeriod();
+          const orders = this.ordersForSettlementPeriod(prefix);
+          const days = this.settlementRowsForPeriod(prefix, orders, this.expensesForSettlementPeriod(prefix));
+          return {
+            year, month,
+            revenue: days.reduce((sum, day) => sum + day.serviceRevenue, 0),
+            count: days.reduce((sum, day) => sum + day.serviceOrdersCount, 0),
+            attendance: this.summarizeSettlementAttendance(
+              orders.filter(order => order.paymentMethod !== '儲值進帳' && !this.isCorrectionSlip(order)), days)
+          };
+        },
+        homeRecentEntries() {
+          const withinDay = order => Date.parse(order.calendarStart || order.createdAt || '') || 0;
+          return this.accountingOrders
+            .filter(order => order.customerName && !this.isBlockedSlot(order.customerName))
+            .sort((a, b) => b.date.localeCompare(a.date) || withinDay(b) - withinDay(a) || String(b.id).localeCompare(String(a.id)))
+            .slice(0, 3);
+        },
         todayOrders() {
           const todayStr = new Date().toLocaleDateString('sv-SE');
           return this.accountingOrders
@@ -2666,54 +2686,16 @@
           return `${String(this.selectedYear)}-${this.reportSettlementMonth}`;
         },
         settlementOrders() {
-          const prefix = this.reportSettlementPrefix;
-          const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
-          return this.accountingOrders
-            .filter(order => {
-              if (!order || !validDate(order.date) || !String(order.date).startsWith(prefix)) return false;
-              return this.isOrderActive(order) && order.customerName && !this.isBlockedSlot(order.customerName);
-            })
-            .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
+          return this.ordersForSettlementPeriod(this.reportSettlementPrefix);
         },
         settlementServiceOrders() {
           return this.settlementOrders.filter(order => order.paymentMethod !== '儲值進帳' && !this.isCorrectionSlip(order));
         },
         settlementAttendance() {
-          const byName = new Map();
-          for (const customer of this.activeCustomers) {
-            const name = this.normalizeCustomerName(customer.name);
-            if (name) byName.set(name, byName.has(name) ? null : customer.id);
-          }
-          const people = new Set(), rowsByDate = new Map();
-          let unidentified = 0;
-          for (const order of this.settlementServiceOrders) {
-            rowsByDate.set(order.date, (rowsByDate.get(order.date) || 0) + 1);
-            if (order.customerId) {
-              people.add('id:' + this.resolveMergedCustomerId(order.customerId));
-              continue;
-            }
-            const name = this.normalizeCustomerName(order.customerName);
-            if (!name || ['未知顧客', '未命名顧客', '匿名', '散客'].includes(name) ||
-                (byName.has(name) && !byName.get(name))) {
-              unidentified++;
-              continue;
-            }
-            people.add(byName.has(name) ? 'id:' + byName.get(name) : 'name:' + name);
-          }
-          const snapshotMismatch = this.monthlySettlementDailyRows.some(day => day.source === 'snapshot'
-            && day.serviceOrdersCount !== (rowsByDate.get(day.date) || 0));
-          const notes = [];
-          if (unidentified) notes.push(`${unidentified} 筆無法辨識顧客`);
-          if (snapshotMismatch) notes.push('鎖帳筆數與明細不同，人數依現有明細');
-          const label = notes.length ? `明細可辨識 ${people.size} 位顧客` : `來自 ${people.size} 位顧客`;
-          return { count: people.size, label, note: notes.join('；') };
+          return this.summarizeSettlementAttendance(this.settlementServiceOrders, this.monthlySettlementDailyRows);
         },
         settlementExpenses() {
-          const prefix = this.reportSettlementPrefix;
-          const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
-          return (this.expenses || [])
-            .filter(expense => validDate(expense?.date) && String(expense.date).startsWith(prefix))
-            .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
+          return this.expensesForSettlementPeriod(this.reportSettlementPrefix);
         },
         settlementServiceYieldRows() {
           return this.buildServiceYieldRows(this.settlementServiceOrders);
@@ -2722,24 +2704,7 @@
           return this.buildYieldSummary(this.settlementServiceYieldRows, this.settlementServiceOrders);
         },
         monthlySettlementDailyRows() {
-          const prefix = this.reportSettlementPrefix;
-          const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
-          const dates = new Set();
-
-          this.settlementOrders.forEach(order => {
-            if (validDate(order.date)) dates.add(order.date);
-          });
-          this.settlementExpenses.forEach(expense => {
-            if (validDate(expense.date)) dates.add(expense.date);
-          });
-          Object.entries(this.closeoutRecords || {}).forEach(([key, record]) => {
-            const date = record?.date || key;
-            if (validDate(date) && String(date).startsWith(prefix)) dates.add(date);
-          });
-
-          return [...dates]
-            .sort()
-            .map(date => this.getSettlementCloseoutForDate(date));
+          return this.settlementRowsForPeriod(this.reportSettlementPrefix, this.settlementOrders, this.settlementExpenses);
         },
         monthlyPrepaidReconciliation() {
           const [year, month] = this.reportSettlementPrefix.split('-');
@@ -3557,6 +3522,78 @@
         isInventoryLow(item = {}) {
           const stock = Number(item.stock) || 0;
           return stock > 0 && stock < this.inventorySafetyStock(item);
+        },
+        summarizeSettlementAttendance(orders, dailyRows) {
+          const byName = new Map();
+          for (const customer of this.activeCustomers) {
+            const name = this.normalizeCustomerName(customer.name);
+            if (name) byName.set(name, byName.has(name) ? null : customer.id);
+          }
+          const people = new Set(), rowsByDate = new Map();
+          let unidentified = 0;
+          for (const order of orders) {
+            rowsByDate.set(order.date, (rowsByDate.get(order.date) || 0) + 1);
+            if (order.customerId) {
+              people.add('id:' + this.resolveMergedCustomerId(order.customerId));
+              continue;
+            }
+            const name = this.normalizeCustomerName(order.customerName);
+            if (!name || ['未知顧客', '未命名顧客', '匿名', '散客'].includes(name) ||
+                (byName.has(name) && !byName.get(name))) {
+              unidentified++;
+              continue;
+            }
+            people.add(byName.has(name) ? 'id:' + byName.get(name) : 'name:' + name);
+          }
+          const snapshotMismatch = dailyRows.some(day => day.source === 'snapshot'
+            && day.serviceOrdersCount !== (rowsByDate.get(day.date) || 0));
+          const notes = [];
+          if (unidentified) notes.push(`${unidentified} 筆無法辨識顧客`);
+          if (snapshotMismatch) notes.push('鎖帳筆數與明細不同，人數依現有明細');
+          const label = notes.length ? `明細可辨識 ${people.size} 位顧客` : `來自 ${people.size} 位顧客`;
+          return { count: people.size, label, note: notes.join('；') };
+        },
+        expensesForSettlementPeriod(prefix) {
+          const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+          return (this.expenses || [])
+            .filter(expense => validDate(expense?.date) && String(expense.date).startsWith(prefix))
+            .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
+        },
+        settlementRowsForPeriod(prefix, orders, expenses) {
+          const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+          const dates = new Set();
+
+          orders.forEach(order => {
+            if (validDate(order.date)) dates.add(order.date);
+          });
+          expenses.forEach(expense => {
+            if (validDate(expense.date)) dates.add(expense.date);
+          });
+          Object.entries(this.closeoutRecords || {}).forEach(([key, record]) => {
+            const date = record?.date || key;
+            if (validDate(date) && String(date).startsWith(prefix)) dates.add(date);
+          });
+
+          return [...dates]
+            .sort()
+            .map(date => this.getSettlementCloseoutForDate(date));
+        },
+        ordersForSettlementPeriod(prefix) {
+          return this.accountingOrders.filter(order => /^\d{4}-\d{2}-\d{2}$/.test(order?.date || '')
+            && order.date.startsWith(prefix) && this.isOrderActive(order) && order.customerName && !this.isBlockedSlot(order.customerName))
+            .sort((a, b) => a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)));
+        },
+        homeCurrentPeriod() {
+          const [year, month] = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }).split('-');
+          return { year, month, prefix: `${year}-${month}` };
+        },
+        openHomeMonthReport() {
+          const { year, month } = this.homeCurrentPeriod();
+          this.selectedYear = year;
+          this.selectedMonth = month;
+          this.setReportViewMode('monthly');
+          this.activeTab = 'report';
+          this.scrollToTopForNavigation();
         },
         calculateCloseoutForDate(date, openingCash = null) {
           const closeoutOrders = this.accountingOrders

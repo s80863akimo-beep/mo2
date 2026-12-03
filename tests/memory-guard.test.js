@@ -37,7 +37,8 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
       visit('上月',{date:'2025-12-31'}), visit('更正',{correctionSlip:true})],
     isOrderActive:o=>o.syncStatus!=='cancelled', isBlockedSlot:()=>false, isCorrectionSlip:o=>o.correctionSlip,
     normalizeCustomerName:s=>s.trim(), resolveMergedCustomerId:id=>id==='old'?'main':id,
-    monthlySettlementDailyRows:[]};
+    monthlySettlementDailyRows:[], ordersForSettlementPeriod:appMethod('ordersForSettlementPeriod'),
+    summarizeSettlementAttendance:appMethod('summarizeSettlementAttendance')};
   ctxVisits.settlementOrders = appMethod('settlementOrders').call(ctxVisits);
   ctxVisits.settlementServiceOrders = appMethod('settlementServiceOrders').call(ctxVisits);
   assert.equal(ctxVisits.settlementServiceOrders.length,5);
@@ -48,6 +49,25 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   ctxVisits.settlementServiceOrders.push(visit('未知顧客'));
   assert.equal(attendance.call(ctxVisits).count,2);
   assert.match(attendance.call(ctxVisits).note,/1 筆無法辨識/);
+  const recent = appMethod('homeRecentEntries');
+  const makeEntry = (id, date, calendarStart) => ({id,date,calendarStart,customerName:'測試'});
+  const entries = [makeEntry('old','2026-01-01'), makeEntry('before','2026-01-03','2026-01-03T09:00:00+08:00'),
+    makeEntry('after','2026-01-03','2026-01-03T15:00:00+08:00'), makeEntry('last','2026-01-04')];
+  assert.equal(recent.call({accountingOrders:entries, isBlockedSlot:()=>false}).map(row=>row.id).join(','),'last,after,before');
+  assert.equal(entries[0].id,'old');
+  const home = appMethod('homeMonthSummary').call({
+    ...ctxVisits, activeTab:'dashboard', selectedYear:'2025', selectedMonth:'12',
+    homeCurrentPeriod:()=>({year:'2026',month:'01',prefix:'2026-01'}),
+    expensesForSettlementPeriod:()=>[],
+    settlementRowsForPeriod:(prefix, rows)=>{
+      assert.equal(prefix,'2026-01');
+      assert.equal(rows.some(row=>row.customerName==='上月'),false);
+      return [{source:'snapshot',date,serviceRevenue:3600,serviceOrdersCount:5}];
+    }
+  });
+  assert.equal(home.revenue,3600);
+  assert.equal(home.count,5);
+  assert.equal(home.attendance.count,2);
   const reportStatus = appMethod('monthlyReportCompleteness');
   const month = {monthlySettlementSummary:{businessDays:3, serviceRevenue:2200, expenses:400, snapshotDays:0},
     syncIssueSummary:{}, monthlyPrepaidReconciliation:{balanced:true, closingBalance:0}, formatNumber:String};
