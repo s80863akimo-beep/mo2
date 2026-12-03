@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.03-crm-name-1';
+    const APP_VERSION = '2026.12.03-calendar-crm-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -9577,7 +9577,8 @@
             // Order ID 是會計唯一鍵；Event ID 只用來追蹤來源事件。
             let syncedCustomer = null;
             const directPayment = MomoCore.isDirectPayment(paymentMethod);
-            if (calendarCustomerId && (!directPayment || this.rawCustomerMap[calendarCustomerId])) {
+            if (calendarCustomerId && (!directPayment ||
+                this.normalizeCustomerName(this.customerMap[calendarCustomerId]?.name) === this.normalizeCustomerName(customerName))) {
               const referencedCustomer = this.rawCustomerMap[calendarCustomerId];
               if (!referencedCustomer) {
                 skippedCount++;
@@ -9614,22 +9615,28 @@
                 syncedCustomer = this.rawCustomerMap[this.resolveMergedCustomerId(existingIdentity.id)] || existingIdentity;
               }
             }
-            if (!syncedCustomer && !directPayment && !calendarCustomerId) {
+            if (!syncedCustomer && (directPayment || !calendarCustomerId)) {
               const nameMatches = this.findCustomersByName(customerName);
               if (nameMatches.length > 1) {
-                skippedCount++;
-                addIssue('ambiguous_customer_name', 'error', `顧客「${customerName}」有 ${nameMatches.length} 位同名資料，請在 Calendar 描述加入 Customer ID 後再同步。`, {
-                  date,
-                  customerName,
-                  customerIds: nameMatches.map(customer => customer.id),
-                  serviceName,
-                  sourceEventId,
-                  orderId,
-                  amount
-                });
-                return;
+                if (directPayment) {
+                  warningCount++;
+                  addIssue('ambiguous_customer_name', 'warning', '有多份同名顧客資料，已依 Order ID 入帳，暫不歸戶。', {
+                    date, customerName, orderId, sourceEventId
+                  });
+                } else {
+                  skippedCount++;
+                  addIssue('ambiguous_customer_name', 'error', `顧客「${customerName}」有 ${nameMatches.length} 位同名資料，請在 Calendar 描述加入 Customer ID 後再同步。`, {
+                    date, customerName, customerIds: nameMatches.map(customer => customer.id),
+                    serviceName, sourceEventId, orderId, amount
+                  });
+                  return;
+                }
+              } else {
+                syncedCustomer = nameMatches[0] || null;
+                if (!syncedCustomer && directPayment && !(existing && this.isDateLocked(existing.date))) {
+                  syncedCustomer = this.findOrCreateCustomer(customerName, gender);
+                }
               }
-              syncedCustomer = nameMatches[0] || null;
             }
             if (!syncedCustomer && !directPayment) {
               skippedCount++;
