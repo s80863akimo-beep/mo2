@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-verified-backup-1';
+    const APP_VERSION = '2026.12.04-device-recovery-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -146,6 +146,8 @@
           showLocalOrdersDuringReview: false,
           cloudOrdersVisibleLimit: 40,
           cloudOrdersRefreshing: false,
+          deviceRecoveryBusy: false,
+          deviceRecoveryError: '',
           cloudStatus: 'idle',
           cloudMessage: '尚未連接雲端資料',
           cloudLastSync: localStorage.getItem('momo_cloud_last_sync') || null,
@@ -323,6 +325,7 @@
             confirmLabel: '確認',
             cancelLabel: '取消',
             loadingLabel: '處理中…',
+            error: '',
             busy: false,
             onConfirm: null
           },
@@ -3370,8 +3373,10 @@
           }
         }
       },
-      mounted() {
+      async mounted() {
         if (this.iosPerfMode) document.body.classList.add('momo-ios-perf');
+        const journal = safeParse(localStorage.getItem('momo_restore_in_progress'), null);
+        if (journal?.version === 2) await this.recoverInterruptedDeviceCommit(journal);
         this.loadFromLocalStorage();
         this.startRuntimeMonitoring();
         this.applyLocalRuntimeMonitorQaRoute();
@@ -4252,20 +4257,12 @@
             this.showToast('找不到快照內容', 'error');
             return;
           }
-          this.showConfirm(`確定還原這份本機快照嗎？\n\n${this.formatBackupTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}\n\n系統會先建立一份還原前保護快照，再覆蓋目前業績、CRM、儲值帳本、支出、庫存、打烊與價目表資料。`, () => {
-            try {
-              const protection = this.createLocalBackupSnapshot('pre_restore', { silent: true, force: true });
-              if (!protection) throw new Error('無法建立還原前保護快照');
-              const servicesIncluded = this.applyBackupData(snapshot.payload, { source: 'local_snapshot_restore' });
-              this.recordOperation('backup_snapshot_restore', '還原本機快照', `${this.formatBackupTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}`, { snapshotId: snapshot.id, servicesIncluded });
-              this.activeTab = 'safety';
-              const pendingMessage = this.cloudRestorePending
-                ? '本機快照已還原；為避免雲端舊資料回灌，同步已暫停'
-                : null;
-              this.showToast(pendingMessage || (servicesIncluded ? '本機快照已還原' : '本機快照已還原，但原快照不含價目表'), pendingMessage || !servicesIncluded ? 'warning' : 'success', 8000);
-            } catch (error) {
-              this.showToast(`快照還原失敗：${error.message}`, 'error', 8000);
-            }
+          this.deviceRecoveryError = '';
+          this.showConfirm(`確定還原這份本機快照嗎？\n\n${this.formatBackupTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}\n\n系統會先保存這台裝置的保護副本，再還原本機帳目，不會上傳雲端。`, async () => {
+            const servicesIncluded = await this.restoreBackupOnThisDevice(snapshot.payload, 'local_snapshot_restore');
+            this.activeTab = 'safety';
+            const priceNote = servicesIncluded ? '' : '；沿用這台裝置原有價目表';
+            this.showToast(`本機快照已還原；雲端同步已暫停${priceNote}`, 'success', 8000);
           }, { title: '還原本機快照', subtitle: '目前資料將由快照內容取代', tone: 'danger', confirmLabel: '確認還原', loadingLabel: '還原中…' });
         },
         deleteBackupSnapshot(snapshotId) {
@@ -4524,6 +4521,7 @@
           }
         },
         async confirmCloudBackupRestore() {
+          if (this.deviceRecoveryBusy) return;
           const full = this.cloudRestoreDraft?.backup;
           const preview = this.cloudRestoreDraft?.preview;
           if (!full?.payload) {
@@ -4539,14 +4537,12 @@
           this.cloudBackupError = '';
           try {
             const beforeCounts = this.backupComparableCounts();
-            const protection = this.createLocalBackupSnapshot('pre_restore', { silent: true, force: true });
-            if (!protection) throw new Error('無法建立還原前保護快照，已取消還原');
-            const servicesIncluded = this.applyBackupData(full.payload, { source: 'cloud_backup_restore' });
+            const servicesIncluded = await this.restoreBackupOnThisDevice(full.payload, 'cloud_backup_restore');
             const afterCounts = this.backupComparableCounts();
             const integrity = this.runIntegrityCheck(false);
             const safety = this.runDataSafetyCheck(false);
-            this.recordOperation(
-              'cloud_backup_restore',
+            try { this.recordOperation(
+              'device_cloud_backup_restored',
               '還原雲端備份',
               `${full.backupDate} · 還原後 ${this.restoreCountSummary(afterCounts)} · ${integrity.status === 'ok' ? '檢查正常' : `${integrity.errorCount} 錯誤、${integrity.warningCount} 提醒`}`,
               {
@@ -4561,7 +4557,9 @@
                 integrityStatus: integrity.status,
                 safetyStatus: safety.status
               }
-            );
+            ); } catch (error) {
+              console.warn('Backup restored; local activity log could not be saved:', error);
+            }
             this.activeTab = 'safety';
             this.showCloudRestoreModal = false;
             this.cloudRestoreDraft = null;
@@ -5923,6 +5921,7 @@
         },
 
         recoverInterruptedStorageWrite() {
+          if (this.storageRecoveryBlocked) return { recovered: false, blocked: true };
           const raw = localStorage.getItem('momo_restore_in_progress');
           if (!raw) return { recovered: false, blocked: false };
           const journal = safeParse(raw, null);
@@ -5985,7 +5984,9 @@
           if (this.storageRecoveryBlocked) {
             throw new Error('資料回復尚未完成，已阻止新的本機寫入');
           }
-          const normalized = entries.map(([key, value]) => [String(key), value === null ? null : String(value)]);
+          const normalized = entries.map(([key, value]) => [String(key), value === null ? null : String(value)])
+            .filter(([key, value]) => localStorage.getItem(key) !== value);
+          if (!normalized.length) return;
           const previous = new Map(normalized.map(([key]) => [key, localStorage.getItem(key)]));
           let rollbackError = null;
           try {
@@ -6020,6 +6021,144 @@
               throw new Error(`本機儲存失敗，且回復舊資料時發生錯誤：${rollbackError.message || rollbackError}`);
             }
             throw new Error(`本機儲存空間不足或無法寫入，已完整回復原資料：${error.message || error}`);
+          }
+        },
+        deviceRecoveryKeys(owner) {
+          return [...this.buildBusinessStorageEntries().map(([key]) => key),
+            'momo_cloud_restore_pending', 'momo_cloud_pending_write', 'momo_cloud_last_sync',
+            ...(owner ? [`momo_cloud_migrated_${owner}`] : [])];
+        },
+        async deviceRecoveryStore(mode, operation) {
+          const db = await new Promise((resolve, reject) => {
+            if (!window.indexedDB) return reject(new Error('此瀏覽器不允許保存獨立保護副本'));
+            const request = window.indexedDB.open('momohair-device-recovery', 1);
+            let expired = false;
+            const timeout = setTimeout(() => { expired = true; reject(new Error('開啟保護空間逾時')); }, 8000);
+            request.onupgradeneeded = () => request.result.createObjectStore('archives', { keyPath: 'id' });
+            request.onerror = () => { clearTimeout(timeout); reject(request.error); };
+            request.onsuccess = () => {
+              clearTimeout(timeout);
+              if (expired) request.result.close();
+              else resolve(request.result);
+            };
+          });
+          try {
+            return await new Promise((resolve, reject) => {
+              const tx = db.transaction('archives', mode);
+              const request = operation(tx.objectStore('archives'));
+              const timer = setTimeout(() => {
+                reject(new Error('保護副本儲存逾時'));
+                try { tx.abort(); } catch (_) {}
+              }, 10000);
+              tx.oncomplete = () => { clearTimeout(timer); resolve(request.result); };
+              tx.onabort = tx.onerror = () => { clearTimeout(timer); reject(tx.error || request.error || new Error('無法存取保護副本')); };
+            });
+          } finally {
+            db.close();
+          }
+        },
+        async archiveDeviceBeforeReplacement(reason) {
+          if (this.storageRecoveryBlocked || localStorage.getItem('momo_restore_in_progress')) {
+            throw new Error('有未完成的本機回復，已停止新的還原或覆蓋');
+          }
+          const owner = this.authUser?.id || null;
+          const time = new Date().toISOString();
+          const previous = this.deviceRecoveryKeys(owner).map(key => [key, localStorage.getItem(key)]);
+          const archived = { id: `${time}|${owner || 'local'}|${this.generateStableId('safe')}`, owner, reason, time,
+            previous, payload: this.buildBackupData() };
+          await this.deviceRecoveryStore('readwrite', store => store.add(archived));
+          const verified = await this.deviceRecoveryStore('readonly', store => store.get(archived.id));
+          if (!verified || JSON.stringify(verified.previous) !== JSON.stringify(previous))
+            throw new Error('保護副本存入後無法完整讀回');
+          return { id: archived.id, owner, time, previous };
+        },
+        async withDeviceRecovery(reason, validate, commit) {
+          if (this.deviceRecoveryBusy) throw new Error('這台裝置已在處理另一個還原');
+          this.deviceRecoveryBusy = true;
+          this.deviceRecoveryError = '';
+          let stage = '檢查要載入的資料';
+          try {
+            validate();
+            stage = '保存這台裝置的舊資料';
+            const archive = await this.archiveDeviceBeforeReplacement(reason);
+            stage = '寫入這台裝置';
+            if ((this.authUser?.id || null) !== archive.owner) throw new Error('登入帳號已變更，請重新預覽');
+            return commit(archive);
+          } catch (error) {
+            this.deviceRecoveryError = `${stage}：${error?.message || '操作未完成'}`;
+            throw new Error(this.deviceRecoveryError);
+          } finally {
+            this.deviceRecoveryBusy = false;
+          }
+        },
+        writeDeviceStorageEntries(entries) {
+          // Free space from smaller replacement values before writing growing keys.
+          const growth = ([key, value]) => (value?.length || 0) - (localStorage.getItem(key)?.length || 0);
+          [...entries].sort((a, b) => growth(a) - growth(b)).forEach(([key, value]) => {
+            if (localStorage.getItem(key) === value) return;
+            if (value === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, value);
+          });
+        },
+        commitDeviceReplacement(entries, archive) {
+          if (this.storageRecoveryBlocked || localStorage.getItem('momo_restore_in_progress'))
+            throw new Error('有未完成的本機回復，已停止覆蓋');
+          const previous = new Map(archive.previous);
+          if (entries.some(([key]) => !previous.has(key)) ||
+              archive.previous.some(([key, value]) => localStorage.getItem(key) !== value))
+            throw new Error('這台裝置的資料剛有變動，保護副本仍保留，請重新預覽');
+          // The full rollback is already in IndexedDB, not a second copy in LocalStorage.
+          try {
+            localStorage.setItem('momo_restore_in_progress', JSON.stringify({ version: 2, id: archive.id, startedAt: archive.time }));
+          } catch (_) {
+            throw new Error('這台裝置無法寫入回復標記，原資料和保護副本均保留，雲端未變更');
+          }
+          try {
+            this.writeDeviceStorageEntries(entries);
+            localStorage.removeItem('momo_restore_in_progress');
+          } catch (error) {
+            try {
+              this.writeDeviceStorageEntries(archive.previous);
+              localStorage.removeItem('momo_restore_in_progress');
+            } catch (_) {
+              this.storageRecoveryBlocked = { detectedAt: new Date().toISOString(), reason: 'device_commit_rollback', archiveId: archive.id };
+              throw new Error('本機寫入中斷，保護副本仍在。請關掉再重開，系統會嘗試回復；不要清除資料');
+            }
+            throw new Error('這台裝置剩餘儲存空間不足或無法寫入，原資料已回復，雲端未變更');
+          }
+        },
+        async recoverInterruptedDeviceCommit(journal) {
+          try {
+            const archive = await this.deviceRecoveryStore('readonly', store => store.get(journal.id));
+            const allowed = new Set(this.deviceRecoveryKeys(archive?.owner));
+            if (!archive || !Array.isArray(archive.previous) || archive.previous.length !== allowed.size
+              || new Set(archive.previous.map(row => row[0])).size !== allowed.size
+              || archive.previous.some(([key, value]) => !allowed.has(key) || (value !== null && typeof value !== 'string'))) {
+              throw new Error('找不到完整的保護副本');
+            }
+            if (safeParse(localStorage.getItem('momo_restore_in_progress'), null)?.id !== journal.id) return;
+            this.writeDeviceStorageEntries(archive.previous);
+            localStorage.removeItem('momo_restore_in_progress');
+            this.cloudLastSync = localStorage.getItem('momo_cloud_last_sync');
+            this.cloudPendingWrite = safeParse(localStorage.getItem('momo_cloud_pending_write'), null);
+            this.cloudRestorePending = safeParse(localStorage.getItem('momo_cloud_restore_pending'), null);
+            this.storageRecoveryNotice = { recoveredAt: new Date().toISOString(), reason: 'device_write_interrupted' };
+          } catch (_) {
+            this.storageRecoveryBlocked = { detectedAt: new Date().toISOString(), reason: 'device_commit_rollback', archiveId: journal.id };
+          }
+        },
+        async downloadLastDeviceRecovery() {
+          try {
+            const owner = this.authUser?.id || null;
+            const interrupted = this.storageRecoveryBlocked?.archiveId;
+            const keys = interrupted ? [] : await this.deviceRecoveryStore('readonly', store => store.getAllKeys());
+            const key = interrupted || keys.filter(key => String(key).split('|')[1] === (owner || 'local')).sort().pop();
+            if (!key) return this.showToast('本機還沒有覆蓋／還原前的保護副本', 'info');
+            const archive = await this.deviceRecoveryStore('readonly', store => store.get(key));
+            if (!archive || (!interrupted && archive.owner !== owner) || (this.authUser?.id || null) !== owner) return;
+            this.downloadBackupFile(archive.payload, `MOMO_裝置保護副本_${archive.time.replace(/[:.]/g, '-')}.json`);
+          } catch (_) {
+            this.showToast('讀不到裝置的保護副本，請保留瀏覽器資料', 'error');
           }
         },
         persistCurrentStateStrict(servicesUpdatedAt = localStorage.getItem('momo_servicesConfigUpdatedAt'), options = {}) {
@@ -7378,6 +7517,7 @@
           this.confirmModal.confirmLabel = options.confirmLabel || '確認';
           this.confirmModal.cancelLabel = options.cancelLabel || '取消';
           this.confirmModal.loadingLabel = options.loadingLabel || '處理中…';
+          this.confirmModal.error = '';
           this.confirmModal.busy = false;
           this.confirmModal.show = true;
         },
@@ -7397,6 +7537,7 @@
           } catch (error) {
             console.error('Confirmed action failed:', error);
             this.confirmModal.busy = false;
+            this.confirmModal.error = error?.message || '請稍後再試';
             this.showToast(`操作失敗：${error?.message || '請稍後再試'}`, 'error', 7000);
           }
         },
@@ -7562,7 +7703,7 @@
           const minSuccessInterval = 3 * 60 * 60 * 1000;
           const minRetryInterval = 30 * 60 * 1000;
 
-          if (this.storageRecoveryBlocked) return { run: false, reason: 'storage_recovery_blocked' };
+          if (this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return { run: false, reason: 'storage_recovery_blocked' };
           if (!this.online || !navigator.onLine) return { run: false, reason: 'offline' };
           if (document.hidden) return { run: false, reason: 'hidden' };
           if (this.syncing) return { run: false, reason: 'syncing' };
@@ -8613,7 +8754,7 @@
         },
         async checkRemoteVersions() {
           if (this.storageRecoveryBlocked || this.cloudRestorePending || this.cloudPendingWrite || this.cloudSyncTimer
-            || !this.online || !this.cloudReady || this.cloudApplying || this.cloudSyncInFlight || this.cloudConflict || this.cloudVersionChecking || document.hidden) return;
+            || !this.online || !this.cloudReady || this.cloudApplying || this.cloudSyncInFlight || this.cloudConflict || this.cloudVersionChecking || this.deviceRecoveryBusy || this.cloudStatus === 'loading' || document.hidden) return;
           this.cloudVersionChecking = true;
           try {
             const configs = this.versionedTableConfigs();
@@ -8635,7 +8776,7 @@
               return;
             }
             const snapshot = await this.fetchCloudSnapshot();
-            if (this.cloudPendingWrite || this.cloudSyncTimer || this.cloudSyncInFlight || this.cloudConflict || this.cloudRestorePending) return;
+            if (this.cloudPendingWrite || this.cloudSyncTimer || this.cloudSyncInFlight || this.cloudConflict || this.cloudRestorePending || this.deviceRecoveryBusy || this.cloudStatus === 'loading') return;
             if (this.findCloudReceiveConflict(snapshot, true)) {
               this.setCloudReceiveReview(snapshot);
               return;
@@ -8799,8 +8940,16 @@
                 }
               }
             }
-            this.writeLocalStorageAtomically(this.buildBusinessStorageEntries(servicesUpdatedAt));
-            if (!options.only) this.captureCloudBaseline(snapshot);
+            const entries = this.buildBusinessStorageEntries(servicesUpdatedAt);
+            const previousBaseline = this.cloudBaseline;
+            try {
+              if (!options.only) this.captureCloudBaseline(snapshot);
+              if (options.commit) options.commit(entries);
+              else this.writeLocalStorageAtomically(entries);
+            } catch (error) {
+              this.cloudBaseline = previousBaseline;
+              throw error;
+            }
             return true;
           } catch (error) {
             Object.assign(this, previous);
@@ -8810,7 +8959,7 @@
           }
         },
         async initializeCloudData(checkedSnapshot = null) {
-          if (!this.authUser || !this.authSession?.access_token) return;
+          if (!this.authUser || !this.authSession?.access_token || this.deviceRecoveryBusy) return;
           if (this.storageRecoveryBlocked) {
             this.cloudReady = false;
             this.cloudStatus = 'error';
@@ -9054,7 +9203,7 @@
         },
         async pushCloudSnapshot(initialMigration = false) {
           if (!this.authUser || !this.authSession?.access_token) return false;
-          if (this.storageRecoveryBlocked || this.cloudRestorePending) return false;
+          if (this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return false;
           if (!initialMigration && (!this.cloudReady || this.cloudApplying)) return false;
           if (!initialMigration && this.cloudConflict) return false;
           if (this.cloudSyncInFlight) {
@@ -9125,7 +9274,7 @@
           if (this.storageRecoveryBlocked || this.cloudRestorePending) return;
           this.markCloudPendingWrite('local_change');
           if (this.cloudApplying || !this.authUser) return;
-          if (this.cloudConflict || this.cloudReceiveReview || this.cloudStatus === 'loading') return;
+          if (this.cloudConflict || this.cloudReceiveReview || this.cloudStatus === 'loading' || this.deviceRecoveryBusy) return;
           if (!this.cloudReady) {
             if (this.hasMeaningfulLocalData()) {
               this.cloudMigrationNeeded = true;
@@ -9346,6 +9495,7 @@
           else if (!this.cloudReceiveReview && !this.cloudReady) this.cloudMigrationNeeded = true;
         },
         async reloadCloudData(force = false) {
+          if (this.deviceRecoveryBusy) return false;
           if (this.storageRecoveryBlocked) {
             this.showToast('資料回復尚未完成，已阻止載入雲端覆蓋本機', 'error', 8000);
             return false;
@@ -9425,10 +9575,14 @@
           return counts;
         },
         async requestCloudDeviceReplace() {
+          if (this.deviceRecoveryBusy) return;
           const owner = this.authUser?.id;
+          this.deviceRecoveryError = '';
           if (!owner || !this.authSession?.access_token || this.storageRecoveryBlocked
-              || this.cloudSyncInFlight || this.cloudVersionChecking || this.cloudStatus === 'loading') {
-            this.showToast('請先確認雲端已登入、沒有同步或資料回復正在進行', 'info');
+              || this.cloudSyncInFlight || this.cloudStatus === 'loading' || this.syncing) {
+            this.deviceRecoveryError = this.storageRecoveryBlocked ? '本機有尚未完成的回復。請關掉再重開，不要清除瀏覽器資料。' :
+              !owner || !this.authSession?.access_token ? '讀取雲端：請先登入雲端。' : '目前正在同步，請完成後再試。';
+            this.showToast(this.deviceRecoveryError, 'info');
             return;
           }
           const previousStatus = this.cloudStatus;
@@ -9439,42 +9593,50 @@
             const cloud = this.restoreCountSummary(this.cloudDeviceReplaceCounts(snapshot, owner));
             const local = this.restoreCountSummary(this.backupComparableCounts());
             this.showConfirm(
-              `這台裝置：${local}\n雲端版本：${cloud}\n\n確認後會先保留這台裝置的快照，再改用雲端帳目。未上傳的本機修改只留在快照，不會送到雲端。電腦和雲端原有資料都不會被覆蓋。`,
+              `這台裝置：${local}\n雲端版本：${cloud}\n\n確認後會先保存並驗證這台裝置的保護副本，再改用雲端帳目。未上傳的本機修改只留在副本，不會送到雲端。電腦和雲端原有資料都不會被覆蓋。`,
               () => this.replaceThisDeviceFromCloud(snapshot, owner),
               { title: '使用雲端覆蓋這台裝置', subtitle: '只取代這台裝置的本機帳目', tone: 'danger', confirmLabel: '備份後覆蓋這台' }
             );
           } catch (error) {
-            this.showToast(error.message || '雲端讀取失敗，未覆蓋本機', 'error', 8000);
+            this.deviceRecoveryError = `讀取雲端：${error.message || '無法取得完整資料，未覆蓋本機'}`;
+            this.showToast(this.deviceRecoveryError, 'error', 8000);
           } finally {
             if (this.authUser?.id === owner) this.cloudStatus = previousStatus;
           }
         },
-        replaceThisDeviceFromCloud(snapshot, owner) {
-          if (this.authUser?.id !== owner || !this.authSession?.access_token || this.storageRecoveryBlocked || this.cloudSyncInFlight || this.cloudVersionChecking || this.syncing) {
-            throw new Error('登入或同步狀態已改變，請重新預覽');
-          }
-          this.cloudDeviceReplaceCounts(snapshot, owner);
-          const protection = this.createLocalBackupSnapshot('pre_cloud_replace', { silent: true, force: true });
-          if (!protection || !this.backupSnapshots.some(row => row.id === protection.id))
-            throw new Error('無法保存本機保護快照，已停止覆蓋');
-          const verified = MomoCore.validateAndNormalizeBackupPayload(protection.payload, { currentSchemaVersion: this.dataSchemaVersion });
-          if (!verified.ok) throw new Error(`本機保護快照無法通過還原檢查，已停止覆蓋：${verified.errors.slice(0, 2).join('；')}`);
-          this.applyCloudSnapshot(snapshot, { force: true });
-          this.clearQueuedCloudSync();
-          this.clearCloudPendingWrite();
-          this.clearCloudRestorePending();
-          this.cloudReceiveReview = null;
-          this.cloudConflict = null;
-          this.cloudReady = true;
-          this.cloudMigrationNeeded = false;
-          this.cloudStatus = 'synced';
-          this.cloudLastSync = new Date().toISOString();
-          localStorage.setItem(this.cloudMigrationKey(), '1');
-          localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
-          this.cloudMessage = '這台裝置已改用雲端版本，舊資料可從本機快照查看';
+        async replaceThisDeviceFromCloud(snapshot, owner) {
+          const check = () => {
+            if (this.authUser?.id !== owner || !this.authSession?.access_token || this.cloudSyncInFlight || this.syncing || this.cloudStatus === 'loading') {
+              throw new Error('登入或同步狀態已改變，請重新預覽');
+            }
+          };
+          await this.withDeviceRecovery('pre_cloud_replace', () => {
+            check();
+            this.cloudDeviceReplaceCounts(snapshot, owner);
+          }, archive => {
+            check();
+            const syncedAt = new Date().toISOString();
+            this.applyCloudSnapshot(snapshot, {
+              force: true,
+              commit: entries => this.commitDeviceReplacement([...entries,
+                ['momo_cloud_pending_write', null], ['momo_cloud_restore_pending', null],
+                [this.cloudMigrationKey(), '1'], ['momo_cloud_last_sync', syncedAt]
+              ], archive)
+            });
+            this.clearQueuedCloudSync();
+            this.cloudPendingWrite = null;
+            this.cloudRestorePending = null;
+            this.cloudReceiveReview = null;
+            this.cloudConflict = null;
+            this.cloudReady = true;
+            this.cloudMigrationNeeded = false;
+            this.cloudStatus = 'synced';
+            this.cloudLastSync = syncedAt;
+            this.cloudMessage = '這台裝置已改用雲端版本；舊資料可在安全頁下載';
+          });
           this.startCloudVersionPolling();
           this.runDataSafetyCheck(false);
-          this.showToast('已改用雲端版本，並保留覆蓋前的本機快照', 'success', 6500);
+          this.showToast('已改用雲端版本，並保留這台裝置的舊資料', 'success', 6500);
         },
 
         // API Sync & Data washing
@@ -9521,6 +9683,11 @@
         },
         syncFromApi(options = {}) {
           const syncOptions = this.normalizeCalendarSyncOptions(options);
+          if (this.deviceRecoveryBusy) return Promise.resolve(false);
+          if (this.cloudRestorePending) {
+            if (!syncOptions.silent) this.showToast('本機還原受保護，請先決定是否改用雲端版本', 'info');
+            return Promise.resolve(false);
+          }
           if (this.cloudReceiveReview) {
             if (!syncOptions.silent) this.showToast('本機與雲端版本不同，請先在資料安全查看', 'info');
             return Promise.resolve(false);
@@ -11266,15 +11433,17 @@
         shouldPauseCloudAfterRestore() {
           return Boolean(this.cloudReady || this.cloudLastSync || localStorage.getItem('momo_cloud_last_sync'));
         },
-        markCloudRestorePending(source = 'backup_restore') {
-          if (!this.shouldPauseCloudAfterRestore()) return false;
-          const pending = {
+        markCloudRestorePending(source = 'backup_restore', persisted = null) {
+          if (!persisted && !this.shouldPauseCloudAfterRestore()) return false;
+          const pending = persisted || {
             at: new Date().toISOString(),
             source,
             ownerId: this.authUser?.id || null
           };
-          localStorage.setItem('momo_cloud_restore_pending', JSON.stringify(pending));
+          if (!persisted) localStorage.setItem('momo_cloud_restore_pending', JSON.stringify(pending));
           this.cloudRestorePending = pending;
+          this.cloudReceiveReview = null;
+          this.cloudConflict = null;
           this.cloudReady = false;
           this.cloudMigrationNeeded = false;
           this.cloudSyncPending = false;
@@ -11290,8 +11459,31 @@
           localStorage.removeItem('momo_cloud_restore_pending');
           this.cloudRestorePending = null;
         },
-        applyBackupData(data, options = {}) {
+        validateDeviceBackup(data) {
           const validation = MomoCore.validateAndNormalizeBackupPayload(data, {
+            currentSchemaVersion: this.dataSchemaVersion
+          });
+          if (!validation.ok) throw new Error(validation.errors.slice(0, 4).join('；'));
+          return validation;
+        },
+        async restoreBackupOnThisDevice(data, source) {
+          let validation;
+          const check = () => {
+            if (this.cloudSyncInFlight || this.cloudStatus === 'loading' || this.syncing)
+              throw new Error('目前正在同步，請等同步結束再還原');
+          };
+          const servicesIncluded = await this.withDeviceRecovery(source, () => {
+            check();
+            validation = this.validateDeviceBackup(data);
+          }, archive => {
+            check();
+            return this.applyBackupData(data, { source, archive, validation });
+          });
+          this.runDataSafetyCheck(false);
+          return servicesIncluded;
+        },
+        applyBackupData(data, options = {}) {
+          const validation = options.validation || MomoCore.validateAndNormalizeBackupPayload(data, {
             currentSchemaVersion: this.dataSchemaVersion
           });
           if (!validation.ok) throw new Error(validation.errors.join('；'));
@@ -11306,14 +11498,22 @@
             const servicesUpdatedAt = validation.servicesIncluded
               ? (validation.data.momo_servicesConfigUpdatedAt || validation.data.createdAt || new Date().toISOString())
               : localStorage.getItem('momo_servicesConfigUpdatedAt');
-            this.persistCurrentStateStrict(servicesUpdatedAt, { queueCloud: false });
-            this.markCloudRestorePending(options.source || 'backup_restore');
-            this.runDataSafetyCheck(false);
+            if (options.archive) {
+              const pending = { at: new Date().toISOString(), source: options.source, ownerId: options.archive.owner };
+              this.commitDeviceReplacement([...this.buildBusinessStorageEntries(servicesUpdatedAt),
+                ['momo_cloud_restore_pending', JSON.stringify(pending)]
+              ], options.archive);
+              this.markCloudRestorePending(options.source, pending);
+            } else {
+              this.persistCurrentStateStrict(servicesUpdatedAt, { queueCloud: false });
+              this.markCloudRestorePending(options.source || 'backup_restore');
+              this.runDataSafetyCheck(false);
+            }
             return validation.servicesIncluded;
           } catch (error) {
             try {
               this.replaceBusinessStateFromBackup(rollback, true);
-              this.persistCurrentStateStrict(rollback.momo_servicesConfigUpdatedAt || null, { queueCloud: false });
+              if (!options.archive) this.persistCurrentStateStrict(rollback.momo_servicesConfigUpdatedAt || null, { queueCloud: false });
             } catch (rollbackError) {
               console.error('Backup rollback failed:', rollbackError);
               throw new Error(`${error.message || error}；回復原資料也失敗：${rollbackError.message || rollbackError}`);
@@ -11610,45 +11810,50 @@
           this.downloadBackupFile(data, filename);
           const createdAt = new Date().toISOString();
           this.lastBackupAt = createdAt;
-          localStorage.setItem('momo_last_backup_at', createdAt);
           this.backupStatus = 'ready';
+          try {
+            localStorage.setItem('momo_last_backup_at', createdAt);
+            this.recordOperation('backup_export', '匯出正式備份', filename);
+          } catch (_) {
+            // A full local store must not prevent saving a file outside the app.
+          }
           this.runDataSafetyCheck(false);
-          this.recordOperation('backup_export', '匯出正式備份', filename);
           this.showToast('已開始下載備份 JSON');
           this.showDataTools = false;
         },
         importBackup(event) {
           const file = event.target.files[0];
           if (!file) return;
+          this.deviceRecoveryError = '';
 
           const reader = new FileReader();
           reader.onload = (e) => {
             try {
               const data = JSON.parse(String(e.target.result || '').replace(/^\uFEFF/, ''));
-              const validation = MomoCore.validateAndNormalizeBackupPayload(data, { currentSchemaVersion: this.dataSchemaVersion });
-              if (!validation.ok) throw new Error(validation.errors.slice(0, 4).join('；'));
+              const validation = this.validateDeviceBackup(data);
               const current = this.restoreCountSummary(this.backupComparableCounts());
               const restoring = this.restoreCountSummary(this.backupComparableCounts(validation.data));
               this.showConfirm(
-                `${file.name}\n備份時間：${this.formatBackupTime(data.createdAt)}\n\n目前：${current}\n備份：${restoring}${validation.warnings.length ? '\n\n' + validation.warnings.slice(0, 4).join('\n') : ''}\n\n只有確認後才會建立保護快照並還原本機資料。這不會用備份覆蓋雲端，也不是接收其他裝置的更新。`,
+                `${file.name}\n備份時間：${this.formatBackupTime(data.createdAt)}\n\n目前：${current}\n備份：${restoring}${validation.warnings.length ? '\n\n' + validation.warnings.slice(0, 4).join('\n') : ''}\n\n確認後才會保存本機的保護副本並還原。這不會用備份覆蓋雲端，也不是接收其他裝置的更新。`,
                 () => this.applySelectedBackupFile(data),
                 { title: '預覽備份檔', subtitle: '尚未還原，請確認檔案內容', tone: 'warning', confirmLabel: '確認還原到本機' }
               );
             } catch (err) {
-              this.showToast(`備份還原失敗：${err.message || '請上傳正確的 MOMO 備份 JSON 檔案'}`, 'error', 8000);
+              this.deviceRecoveryError = `檢查備份檔：${err instanceof SyntaxError ? '這不是可讀取的 JSON 備份檔，請選擇從摸摸頭下載的備份。' : err.message || '無法驗證備份檔'}`;
+              this.showToast(this.deviceRecoveryError, 'error', 8000);
             }
           };
-          reader.onerror = () => this.showToast('讀不到備份檔。請先下載到這台裝置，再重新選檔。', 'error', 8000);
+          reader.onerror = () => {
+            this.deviceRecoveryError = '讀取備份檔：請先下載到這台裝置，再重新選檔。';
+            this.showToast(this.deviceRecoveryError, 'error', 8000);
+          };
           reader.readAsText(file);
           this.showDataTools = false;
           // reset input
           event.target.value = '';
         },
-        applySelectedBackupFile(data) {
-          const protection = this.createLocalBackupSnapshot('pre_restore', { silent: true, force: true });
-          if (!protection) throw new Error('無法建立還原前保護快照，已取消還原');
-          const servicesIncluded = this.applyBackupData(data, { source: 'json_import_restore' });
-          this.recordOperation('backup_import', '匯入備份還原', `訂單 ${this.orders.length} 筆、顧客 ${this.customers.length} 位`);
+        async applySelectedBackupFile(data) {
+          const servicesIncluded = await this.restoreBackupOnThisDevice(data, 'json_import_restore');
           const pendingMessage = this.cloudRestorePending ? '備份已還原到本機；雲端同步已暫停' : null;
           this.showToast(
             pendingMessage || (servicesIncluded ? '備份還原成功' : '備份已還原；此備份不含價目表，已保留現有定價'),
