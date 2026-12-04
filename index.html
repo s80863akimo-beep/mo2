@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-login-retry-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-safe-cloud-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.04-login-retry-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.04-safe-cloud-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-login-retry-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-safe-cloud-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3218,6 +3218,28 @@
             </div>
           </section>
 
+          <section v-if="cloudReceiveReview" class="momo-surface bg-white border border-slate-200 rounded-3xl px-4 py-4 sm:px-6 space-y-3">
+            <h3 class="text-base font-black text-slate-800">本機與雲端資料不同</h3>
+            <p class="text-xs text-slate-600">本次比對沒有上傳或覆蓋資料。下方只讀取雲端明細，方便核對電腦是否已送出修改。</p>
+            <details class="text-sm text-slate-700">
+              <summary class="cursor-pointer font-black">查看雲端最新明細（唯讀）</summary>
+              <p class="mt-2 text-xs text-slate-500">檢查時間：{{ formatDateTime(cloudReceiveReview.checkedAt) }} · 各顯示最近 16 筆</p>
+              <div v-for="group in [{label:'業績', rows:cloudReceiveReview.orders}, {label:'支出', rows:cloudReceiveReview.expenses}]" :key="group.label" class="mt-3">
+                <h4 class="font-black">{{ group.label }}</h4>
+                <p v-if="!group.rows.length">雲端尚無紀錄</p>
+                <ul v-else class="divide-y divide-slate-100">
+                  <li v-for="row in group.rows" :key="row.id" class="flex items-center justify-between py-2 gap-3">
+                    <span>{{ row.date }} · {{ row.label }}</span>
+                    <strong class="shrink-0">NT$ {{ formatNumber(row.amount) }}</strong>
+                  </li>
+                </ul>
+              </div>
+            </details>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" @click="reloadCloudData(true)" :disabled="cloudStatus === 'loading'" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">{{ cloudStatus === 'loading' ? '讀取中…' : '重新讀取雲端' }}</button>
+              <button type="button" @click="exportBackup" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">下載本機備份檔</button>
+            </div>
+          </section>
           <section class="data-correction-panel momo-surface bg-white border border-slate-200 rounded-3xl overflow-hidden macaron-shadow-sm">
             <div class="data-correction-header px-4 py-4 sm:px-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="min-w-0">
@@ -3537,8 +3559,10 @@
                         :disabled="cloudStatus === 'syncing'"
                         :aria-busy="cloudStatus === 'syncing' ? 'true' : 'false'"
                         class="momo-state-button min-h-[38px] rounded-xl bg-violet-50 border border-violet-100 text-violet-700 text-[11px] font-black disabled:opacity-40">
-                  {{ cloudStatus === 'syncing' ? '搬移中…' : '首次搬移' }}
+                  {{ cloudStatus === 'syncing' ? '傳送中…' : '上傳到空白雲端' }}
                 </button>
+                <button v-else-if="cloudReceiveReview" type="button" @click="reloadCloudData(true)" :disabled="cloudStatus === 'loading'"
+                        class="min-h-[38px] rounded-xl border border-slate-200 text-slate-700 text-[11px] font-black">重新讀取雲端</button>
                 <button v-else
                         @click="showAuthSheet = true"
                         :disabled="!authConfig.configured"
@@ -3565,8 +3589,8 @@
               </div>
             </div>
             <div v-else-if="cloudMigrationNeeded" class="p-8 text-center">
-              <div class="text-sm font-black text-violet-700">需先完成首次搬移</div>
-              <p class="mt-1 text-xs font-bold text-slate-400">完成本機資料搬移後，才能建立正式雲端備份。</p>
+              <div class="text-sm font-black text-violet-700">上傳前會確認雲端是否已有資料</div>
+              <p class="mt-1 text-xs font-bold text-slate-400">如果雲端已有資料，會停止上傳，讓你先讀取核對。</p>
             </div>
             <div v-else-if="cloudBackupStatus === 'loading'" class="momo-feedback-state momo-feedback-state--panel is-loading" role="status" aria-live="polite">
               <span class="momo-feedback-icon" aria-hidden="true"><span class="momo-loading-spinner"></span></span>
@@ -4270,9 +4294,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.04-login-retry-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.04-safe-cloud-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.04-login-retry-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.04-safe-cloud-1"></script>
 </body>
 </html>

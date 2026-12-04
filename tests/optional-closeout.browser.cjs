@@ -74,6 +74,18 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
       await sheet.getByRole('button', {name:'關閉每日打烊'}).click();
       assert.equal(await page.evaluate(d => window.__MOMO_QA_APP__.isDateLocked(d), date), true);
       assert.deepEqual(await page.evaluate(d => JSON.parse(localStorage.getItem('momo_closeoutRecords'))[d], date), record);
+      await page.evaluate(() => {
+        const app = window.__MOMO_QA_APP__;
+        app.setCloudReceiveReview({
+          orders:[{id:'cloud-new', order_date:'2026-07-03', service_name:'雲端測試剪髮', amount:750}],
+          expenses:[]
+        });
+        app.activeTab = 'safety';
+      });
+      await page.getByRole('heading',{name:'本機與雲端資料不同'}).waitFor();
+      await page.getByText('查看雲端最新明細（唯讀）').click();
+      await page.getByText('2026-07-03 · 雲端測試剪髮').waitFor();
+      assert.equal(await page.evaluate(() => window.__MOMO_QA_APP__.orders.some(row => row.id === 'cloud-new')),false);
       await ctx.close();
       console.log('Optional closeout passed at width', width);
     }
