@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-cloud-orders-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-safety-hub-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.04-cloud-orders-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.04-safety-hub-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-cloud-orders-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-safety-hub-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3216,42 +3216,29 @@
             <div class="safety-overview-header momo-page-overview-header p-4 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="momo-page-overview-copy min-w-0">
                 <h2 class="momo-page-title text-lg sm:text-xl font-black text-slate-800">資料安全</h2>
-                <p class="momo-page-subtitle text-[11px] font-bold text-slate-400 mt-0.5" role="status">{{ safetySyncLine || '先查看待確認項目，需要備份或還原時再展開資料維護。' }}</p>
+                <p class="momo-page-subtitle text-[11px] font-bold text-slate-500 mt-0.5" role="status">{{ safetySyncLine || (cloudReady && cloudStatus === 'synced' ? '雲端已同步' : cloudReady ? '已連接雲端' : '目前顯示本機資料') }}</p>
               </div>
               <div class="safety-overview-actions flex items-center gap-2 shrink-0">
-                <span class="safety-overview-state">
-                  <span class="momo-status-dot" :class="statusToneClasses(safetyPageSummary.tone, 'dot')"></span>
-                  <span>{{ safetyPageSummary.text }}</span>
+                <span v-if="safetyPageSummary.tone === 'ok'" class="safety-overview-state">
+                  <span>{{ safetyPageSummary.tone === 'ok' ? '目前不需處理' : '' }}</span>
                 </span>
                 <button @click="runSystemStatusCheck(true)" :disabled="safetyChecking || pwaCheckingUpdate" :aria-busy="safetyChecking || pwaCheckingUpdate ? 'true' : 'false'" class="momo-state-button safety-check-button min-h-[38px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black disabled:opacity-50">
                   {{ safetyChecking || pwaCheckingUpdate ? '檢查中…' : '重新檢查' }}
                 </button>
               </div>
             </div>
-
-            <div class="safety-status-grid momo-page-metrics grid grid-cols-3 divide-x divide-slate-100">
-              <div v-for="card in dataSafetyCards.filter(item => ['snapshot', 'cloud_backup', 'storage'].includes(item.key))" :key="'safety-card-' + card.key" class="safety-status-card momo-page-metric p-4 sm:p-5">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="text-[10px] font-black text-slate-400">{{ card.label }}</div>
-                  <span class="w-2 h-2 rounded-full" :class="statusToneClasses(card.tone, 'dot')"></span>
-                </div>
-                <div class="mt-1 text-base sm:text-xl font-black text-slate-800 leading-tight">{{ card.value }}</div>
-                <div class="mt-1 text-[10px] font-bold text-slate-400 line-clamp-2">{{ card.detail }}</div>
-              </div>
-            </div>
-
-            <div class="safety-storage-meter px-4 sm:px-6 pb-5">
-              <div class="h-2 rounded-full bg-slate-100 overflow-hidden">
-                <div class="h-full rounded-full" :class="localStorageUsagePercent >= 80 ? 'bg-rose-500' : localStorageUsagePercent >= 60 ? 'bg-amber-500' : 'bg-emerald-500'" :style="{ width: localStorageUsagePercent + '%' }"></div>
-              </div>
-              <div class="mt-2 flex justify-between text-[10px] font-bold text-slate-400">
-                <span>本機儲存空間 {{ localStorageUsageText }}</span>
-                <span>{{ localStorageUsagePercent }}%</span>
-              </div>
+            <div class="px-4 py-3 sm:px-6">
+              <p class="text-sm font-bold text-slate-700">{{ lastCloudBackupAt ? '最近成功雲端備份：' + formatBackupTime(lastCloudBackupAt) : lastBackupAt ? '最近備份檔：' + formatBackupTime(lastBackupAt) : '尚無備份時間' }}</p>
+              <p class="mt-1 text-xs text-slate-500">讀取雲端更新不用還原備份。</p>
             </div>
           </section>
 
-          <section v-if="cloudReceiveReview" class="momo-surface bg-white border border-slate-200 rounded-3xl px-4 py-4 sm:px-6 space-y-3">
+          <section v-if="safetyActionRows.length || cloudReceiveReview || reviewedCorrectionItems.length" class="momo-surface bg-white border border-slate-200 rounded-3xl overflow-hidden">
+            <header v-if="safetyPageSummary.tone !== 'ok'" class="px-4 py-4 sm:px-6 border-b border-slate-100">
+              <h3 class="font-black text-base text-slate-800">需要處理</h3>
+              <p v-if="safetyPageSummary.tone !== 'ok'" class="text-xs font-bold text-slate-500 mt-1">{{ safetyPageSummary.text }}</p>
+            </header>
+          <section v-if="cloudReceiveReview" class="momo-surface bg-white border border-slate-200 rounded-none border-x-0 border-t-0 px-4 py-4 sm:px-6 space-y-3">
             <h3 class="text-base font-black text-slate-800">本機與雲端資料不同</h3>
             <p class="text-xs text-slate-600">本次比對沒有上傳或覆蓋資料。下方只讀取雲端明細，方便核對電腦是否已送出修改。</p>
             <details class="text-sm text-slate-700">
@@ -3271,252 +3258,33 @@
             <div class="flex flex-wrap gap-2">
               <button type="button" @click="showLocalOrdersDuringReview = false; activeTab = 'orders'; scrollToTopForNavigation()" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">打開雲端業績</button>
               <button type="button" @click="reloadCloudData(true)" :disabled="cloudStatus === 'loading'" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">{{ cloudStatus === 'loading' ? '讀取中…' : '重新讀取雲端' }}</button>
-              <button type="button" @click="exportBackup" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">下載本機備份檔</button>
+
             </div>
           </section>
-          <section class="data-correction-panel momo-surface bg-white border border-slate-200 rounded-3xl overflow-hidden macaron-shadow-sm">
-            <div class="data-correction-header px-4 py-4 sm:px-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <h3 class="text-base font-black text-slate-800">資料修正中心</h3>
-                  <span class="momo-status-badge momo-status-tone px-2 py-0.5 rounded-full text-[9px] font-black"
-                        :class="dataCorrectionSummary.errorCount ? 'is-danger' : dataCorrectionSummary.total ? 'is-warn' : 'is-success'">
-                    {{ dataCorrectionSummary.total ? `${dataCorrectionSummary.total} 項待確認` : '目前正常' }}
-                  </span>
-                </div>
-                <p class="text-[10px] font-bold text-slate-400 mt-1">集中檢查金額、付款、價目與重複顧客；不會自行猜金額、付款或合併資料</p>
-              </div>
-              <button @click="refreshDataCorrectionCenter(true)" :disabled="dataCorrectionScanning" :aria-busy="dataCorrectionScanning ? 'true' : 'false'"
-                      class="momo-state-button min-h-[38px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black disabled:opacity-50 shrink-0">
-                {{ dataCorrectionScanning ? '掃描中…' : '重新掃描' }}
-              </button>
-            </div>
-
-            <div v-if="dataCorrectionItems.length" class="data-correction-metrics grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-100">
-              <div class="p-4 sm:px-6">
-                <div class="text-[10px] font-black text-slate-400">錯誤</div>
-                <div class="mt-1 text-xl font-black" :class="dataCorrectionSummary.errorCount ? 'text-rose-600' : 'text-slate-800'">{{ dataCorrectionSummary.errorCount }}</div>
-                <div class="mt-0.5 text-[9px] font-bold text-slate-400">優先修正</div>
-              </div>
-              <div class="p-4 sm:px-6">
-                <div class="text-[10px] font-black text-slate-400">提醒</div>
-                <div class="mt-1 text-xl font-black" :class="dataCorrectionSummary.warningCount ? 'text-amber-600' : 'text-slate-800'">{{ dataCorrectionSummary.warningCount }}</div>
-                <div class="mt-0.5 text-[9px] font-bold text-slate-400">需要人工確認</div>
-              </div>
-              <div class="p-4 sm:px-6">
-                <div class="text-[10px] font-black text-slate-400">影響筆次</div>
-                <div class="mt-1 text-xl font-black text-slate-800">{{ dataCorrectionSummary.affectedRecords }}</div>
-                <div class="mt-0.5 text-[9px] font-bold text-slate-400">依來源彙整</div>
-              </div>
-            </div>
-
-            <div v-if="dataCorrectionItems.length" class="data-correction-filters px-4 py-3 sm:px-6 border-b border-slate-100 flex gap-2 overflow-x-auto">
-              <button v-for="filter in dataCorrectionFilters" :key="'correction-filter-' + filter.key"
-                      @click="dataCorrectionFilter = filter.key; dataCorrectionShowAll = false"
-                      class="min-h-[34px] px-3 rounded-xl border text-[10px] font-black whitespace-nowrap"
-                      :class="dataCorrectionFilter === filter.key ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-500'">
-                {{ filter.label }} {{ filter.count }}
-              </button>
-            </div>
-
-            <div v-if="!dataCorrectionItems.length" class="momo-empty-state momo-empty-state--compact is-success p-8 text-center">
-              <div class="momo-empty-content">
-                <span class="momo-empty-icon">
-                  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="m8 12 2.5 2.5L16.5 9"></path></svg>
-                </span>
-                <div class="momo-empty-title">目前沒有待修正資料</div>
-                <p class="momo-empty-description">目前沒有尚待確認的項目。</p>
-              </div>
-            </div>
-            <div v-else-if="!filteredDataCorrectionItems.length" class="momo-inline-empty m-4 sm:m-6">此分類目前沒有問題</div>
-            <div v-else class="data-correction-list divide-y divide-slate-100">
-              <div v-for="item in visibleDataCorrectionItems" :key="item.key"
-                   class="data-correction-row px-4 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                   :class="item.severity === 'error' ? 'bg-rose-50/25' : 'bg-amber-50/20'">
+            <ul v-if="safetyActionRows.length" class="divide-y divide-slate-100">
+              <li v-for="item in safetyActionRows.slice(0, safetyShowAllIssues ? 50 : 6)" :key="item.key" class="px-4 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-2">
                 <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span class="momo-status-badge momo-status-tone px-2 py-0.5 rounded-full text-[9px] font-black" :class="item.severity === 'error' ? 'is-danger' : 'is-warn'">
-                      {{ item.severity === 'error' ? '錯誤' : '提醒' }}
-                    </span>
-                    <span class="text-[10px] font-black text-slate-500">{{ dataCorrectionCategoryLabel(item.category) }}</span>
-                    <span class="text-[10px] font-bold text-slate-400">{{ item.sourceLabel }}</span>
-                    <span v-if="item.affectedCount > 1" class="text-[9px] font-black text-slate-400">{{ item.affectedCount }} 筆</span>
-                  </div>
-                  <div class="mt-1.5 text-sm font-black text-slate-800 leading-relaxed">{{ item.title }}</div>
-                  <div class="mt-0.5 text-[11px] font-bold text-slate-500 leading-relaxed">{{ item.message }}</div>
-                  <div class="mt-1 text-[10px] font-bold text-slate-400">影響：{{ item.impact }}</div>
+                  <p class="text-[11px] font-bold" :class="item.issue.severity === 'error' ? 'text-rose-700' : 'text-amber-700'">{{ item.issue.severity === 'error' ? '錯誤' : '待確認' }} · {{ item.issue.sourceLabel }}</p>
+                  <p class="text-sm font-black text-slate-800">{{ item.issue.title || item.issue.message }}</p>
+                  <p v-if="item.issue.title && item.issue.title !== item.issue.message" class="mt-1 text-xs text-slate-600">{{ item.issue.message }}</p>
                 </div>
-                <button type="button" @click="setCorrectionReviewed(item, true)" class="data-correction-action min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-black shrink-0">已處理</button>
-                <button @click="handleDataCorrectionItem(item)" class="data-correction-action min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-black shrink-0">
-                  {{ item.actionLabel }}
-                </button>
-              </div>
+                <div class="flex gap-2">
+                  <button type="button" @click="item.review ? handleDataCorrectionItem(item.issue) : handleHealthIssue(item.issue)" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">{{ item.issue.actionLabel }}</button>
+                  <button v-if="item.review" type="button" @click="setCorrectionReviewed(item.issue, true)" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">已處理</button>
+                </div>
+              </li>
+            </ul>
+            <div v-if="safetyActionRows.length > 6" class="px-4 py-2 border-t border-slate-100 text-center">
+              <button type="button" @click="safetyShowAllIssues = !safetyShowAllIssues" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">{{ safetyShowAllIssues ? '收合' : '顯示更多' }}</button>
             </div>
-            <div v-if="filteredDataCorrectionItems.length > 8" class="px-4 py-3 sm:px-6 border-t border-slate-100 text-center">
-              <button @click="dataCorrectionShowAll = !dataCorrectionShowAll" class="min-h-[36px] px-4 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">
-                {{ dataCorrectionShowAll ? '收合修正清單' : `查看全部 ${Math.min(filteredDataCorrectionItems.length, 50)} 項` }}
-              </button>
-            </div>
-          </section>
-
-          <details v-if="reviewedCorrectionItems.length" class="momo-surface bg-white px-4 py-3 rounded-xl">
+          <details v-if="reviewedCorrectionItems.length" class="border-t border-slate-100 px-4 py-3 sm:px-6">
             <summary>已處理（{{ reviewedCorrectionItems.length }}）</summary>
             <div v-for="item in reviewedCorrectionItems" :key="item.key" class="flex items-center justify-between gap-3 py-2 text-sm">
               <span>{{ item.message || item.title }}</span>
               <button type="button" @click="setCorrectionReviewed(item, false)" class="shrink-0 min-h-[38px] px-3">放回待確認</button>
             </div>
           </details>
-          <section class="safety-attention-panel momo-surface bg-white border border-slate-200 rounded-3xl overflow-hidden macaron-shadow-sm">
-            <div class="safety-panel-header px-4 py-4 sm:px-6 border-b border-slate-100 flex items-center justify-between gap-3">
-              <div class="min-w-0">
-                <h3 class="text-base font-black text-slate-800">系統與備份提醒</h3>
-                <p class="text-[10px] font-bold text-slate-400 mt-0.5">版本、雲端、備份與執行狀態</p>
-              </div>
-              <span class="safety-attention-count" :class="systemHealthIssueSummary.status === 'error' ? 'is-danger' : systemHealthIssueSummary.status === 'warning' ? 'is-warning' : ''">
-                {{ systemHealthIssueSummary.total ? `${systemHealthIssueSummary.errorCount} 錯誤 · ${systemHealthIssueSummary.warningCount} 提醒` : '正常' }}
-              </span>
-            </div>
-
-            <div v-if="systemHealthIssueRows.length" class="safety-issue-list divide-y divide-slate-100">
-              <div v-for="issue in visibleSystemHealthIssueRows" :key="'health-' + issue.source + '-' + issue.code + '-' + issue.message"
-                   class="safety-issue-row px-4 py-3 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                   :class="issue.severity === 'error' ? 'safety-issue-row--error' : 'safety-issue-row--warning'">
-                <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span class="momo-status-badge momo-status-tone px-2 py-0.5 rounded-full text-[9px] font-black" :class="issue.severity === 'error' ? 'is-danger' : 'is-warn'">
-                      {{ issue.severity === 'error' ? '錯誤' : '提醒' }}
-                    </span>
-                    <span class="text-[10px] font-black text-slate-400">{{ issue.sourceLabel }}</span>
-                  </div>
-                  <div class="mt-1 text-sm font-black text-slate-800 leading-relaxed">{{ issue.message }}</div>
-                  <div v-if="issue.serviceName" class="mt-0.5 text-[10px] font-bold text-slate-400">服務：{{ issue.serviceName }}</div>
-                </div>
-                <button @click="handleHealthIssue(issue)" class="safety-issue-action min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-black shrink-0">
-                  {{ issue.actionLabel }}
-                </button>
-              </div>
-            </div>
-            <div v-if="systemHealthIssueRows.length > 3" class="safety-issue-footer px-4 py-3 sm:px-6 border-t border-slate-100 text-center">
-              <button @click="safetyShowAllIssues = !safetyShowAllIssues" class="min-h-[36px] px-4 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">
-                {{ safetyShowAllIssues ? '收合問題清單' : `查看全部 ${Math.min(systemHealthIssueRows.length, 50)} 項` }}
-              </button>
-            </div>
           </section>
-
-          <div class="safety-section-heading">
-            <h3 class="text-base sm:text-lg font-black text-slate-800">同步來源</h3>
-            <p class="mt-0.5 text-[10px] font-bold text-slate-400">查看行事曆同步明細與價目來源</p>
-          </div>
-
-          <section class="safety-sync-panel safety-maintenance-panel momo-surface bg-white border border-slate-200 rounded-3xl overflow-hidden macaron-shadow-sm">
-            <button type="button" @click="toggleSafetyMaintenanceSection('sync')"
-                    class="safety-maintenance-summary w-full px-4 py-4 sm:px-6 flex items-center justify-between gap-3 text-left"
-                    :aria-expanded="safetyMaintenanceSection === 'sync'" aria-controls="safety-maintenance-sync">
-              <div class="min-w-0">
-                <div class="safety-maintenance-heading-row">
-                  <span class="block text-base font-black text-slate-800">同步與價目</span>
-                  <span class="safety-summary-state">
-                    <span class="momo-status-dot" :class="statusToneClasses(syncError || syncIssueSummary.errors ? 'error' : syncIssueSummary.total || priceMatchWorkbenchRows.length ? 'warn' : 'ok', 'dot')"></span>
-                    <span>{{ syncError ? '同步失敗' : syncIssueSummary.total || priceMatchWorkbenchRows.length ? '需確認' : '同步正常' }}</span>
-                  </span>
-                </div>
-                <span class="block text-[10px] font-bold text-slate-400 mt-0.5">
-                  {{ syncReport?.period || '尚未同步' }} · 異常 {{ syncIssueSummary.total }} 筆 · 價目未匹配 {{ priceMatchWorkbenchRows.length }} 項
-                  <span v-if="syncReport?.syncedAt"> · 最後同步 {{ formatDateTime(syncReport.syncedAt) }}</span>
-                </span>
-              </div>
-              <span class="safety-maintenance-chevron" :class="safetyMaintenanceSection === 'sync' ? 'is-open' : ''" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
-            </button>
-
-            <div v-if="safetyMaintenanceSection === 'sync'" id="safety-maintenance-sync" class="safety-maintenance-body border-t border-slate-100">
-              <div class="safety-maintenance-actions px-4 py-3 sm:px-6 grid grid-cols-2 gap-2 border-b border-slate-100">
-                <button @click="openSyncIssueModal(priceMatchWorkbenchRows.length ? 'pricing' : 'all')"
-                         class="min-h-[38px] rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-black">
-                  查看異常
-                </button>
-                <button @click="retryCalendarSync" :disabled="syncing" :aria-busy="syncing ? 'true' : 'false'"
-                        class="momo-state-button min-h-[38px] rounded-xl bg-slate-900 text-white text-[11px] font-black disabled:opacity-50">
-                  {{ syncing ? '同步中…' : '重新同步' }}
-                </button>
-              </div>
-
-            <div class="safety-sync-metrics grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
-              <div class="safety-sync-metric p-4">
-                <div class="text-[10px] font-black text-slate-400">同步結果</div>
-                <div class="mt-1 text-lg font-black text-slate-800">{{ syncReport ? (syncReport.received || 0) + ' 筆' : '未同步' }}</div>
-                <div class="mt-1 text-[10px] font-bold text-slate-400">新增 {{ syncReport?.merged || 0 }} · 更新 {{ syncReport?.updated || 0 }} · 取消 {{ syncReport?.cancelled || 0 }}</div>
-              </div>
-              <div class="safety-sync-metric p-4">
-                <div class="text-[10px] font-black text-slate-400">金額付款</div>
-                <div class="mt-1 text-lg font-black" :class="syncIssueSummary.money ? 'text-rose-600' : 'text-slate-800'">{{ syncIssueSummary.money }} 筆</div>
-                <div class="mt-1 text-[10px] font-bold text-slate-400">金額 0、付款格式、混合付款</div>
-              </div>
-              <div class="safety-sync-metric p-4">
-                <div class="text-[10px] font-black text-slate-400">鎖帳衝突</div>
-                <div class="mt-1 text-lg font-black" :class="syncIssueSummary.locked ? 'text-amber-600' : 'text-slate-800'">{{ syncIssueSummary.locked }} 筆</div>
-                <div class="mt-1 text-[10px] font-bold text-slate-400">月結鎖帳後的取消或改動</div>
-              </div>
-              <div class="safety-sync-metric p-4">
-                <div class="text-[10px] font-black text-slate-400">價目未匹配</div>
-                <div class="mt-1 text-lg font-black" :class="priceMatchWorkbenchRows.length ? 'text-orange-600' : 'text-slate-800'">{{ priceMatchWorkbenchRows.length }} 項</div>
-                <div class="mt-1 text-[10px] font-bold text-slate-400">行事曆服務名稱未進價目表</div>
-              </div>
-            </div>
-
-            <div v-if="syncError" class="momo-feedback-state is-error safety-sync-error px-4 py-3 sm:px-6 border-t border-rose-100 bg-rose-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="text-xs font-black text-rose-700">{{ syncError.title }}</div>
-                <div class="mt-0.5 text-[10px] font-bold text-rose-500 line-clamp-2">{{ syncError.message }}</div>
-              </div>
-            </div>
-
-            <div v-if="syncIssueSummary.total" class="safety-sync-filters px-4 py-3 sm:px-6 border-t border-slate-100 flex flex-wrap gap-2">
-              <button v-for="filter in syncIssueFilters().filter(item => item.count)"
-                      :key="'safety-sync-filter-' + filter.key"
-                      @click="openSyncIssueModal(filter.key)"
-                      class="min-h-[32px] px-3 rounded-xl border bg-white text-[10px] font-black"
-                      :class="filter.key === 'pricing' ? 'border-orange-100 text-orange-700' : filter.key === 'money' ? 'border-rose-100 text-rose-700' : 'border-amber-100 text-amber-700'">
-                {{ filter.label }} {{ filter.count }}
-              </button>
-            </div>
-
-            <div v-if="priceMatchWorkbenchRows.length" class="safety-price-workbench border-t border-orange-100">
-              <div class="safety-price-header px-4 py-3 sm:px-6 bg-orange-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="text-sm font-black text-orange-800">價目表未匹配工作台</div>
-                  <p class="mt-0.5 text-[10px] font-bold text-orange-500">把行事曆服務名稱加入價目表後，後續同步計價會使用同一份設定。</p>
-                </div>
-                <button @click="openSyncIssueModal('pricing')" class="min-h-[34px] px-3 rounded-xl bg-white border border-orange-100 text-orange-700 text-[11px] font-black">全部明細</button>
-              </div>
-              <div class="divide-y divide-orange-50">
-                <div v-for="row in priceMatchWorkbenchRows.slice(0, 8)" :key="'safety-price-workbench-' + row.key" class="safety-price-row px-4 py-3 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="text-sm font-black text-slate-800 truncate">{{ row.serviceName }}</div>
-                    <div class="mt-0.5 text-[10px] font-bold text-slate-400">
-                      {{ row.count }} 筆 · 最近 {{ row.latestDate || '未記錄日期' }}
-                      <span v-if="row.customers?.length"> · {{ row.customers.join('、') }}</span>
-                    </div>
-                  </div>
-                  <button @click="addUnmatchedServiceToConfig(row)" class="min-h-[36px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black shrink-0">加入價目表</button>
-                </div>
-              </div>
-            </div>
-            <div v-else-if="!syncIssueSummary.total && !syncError" class="momo-empty-state momo-empty-state--compact is-success border-t border-slate-100">
-              <div class="momo-empty-content">
-                <span class="momo-empty-icon">
-                  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-5V2"></path><path d="M20 7a9 9 0 1 0 1 7"></path><path d="m8 12 2.5 2.5L16 9"></path></svg>
-                </span>
-                <div class="momo-empty-title">目前沒有同步或價目表問題</div>
-                <p class="momo-empty-description">服務名稱、金額付款與鎖帳衝突目前正常。</p>
-              </div>
-            </div>
-            </div>
-          </section>
-
-          <div class="safety-section-heading">
-            <h3 class="text-base sm:text-lg font-black text-slate-800">資料維護</h3>
-            <p class="mt-0.5 text-[10px] font-bold text-slate-400">備份、還原、雲端快照與系統資訊</p>
-          </div>
 
           <section class="safety-backup-panel safety-maintenance-panel safety-maintenance-hub momo-surface bg-white border border-slate-200 rounded-3xl overflow-hidden macaron-shadow-sm">
             <button type="button" @click="toggleSafetyMaintenanceSection('maintenance')"
@@ -3524,35 +3292,26 @@
                     :aria-expanded="safetyMaintenanceSection === 'maintenance'" aria-controls="safety-maintenance-hub">
               <div class="min-w-0">
                 <div class="safety-maintenance-heading-row">
-                  <span class="block text-base font-black text-slate-800">資料維護</span>
-                  <span class="safety-summary-state">
-                    <span class="momo-status-dot" :class="statusToneClasses(updateAvailable ? 'warn' : cloudBackupSummary.status, 'dot')"></span>
-                    <span>{{ updateAvailable ? '有新版' : cloudBackupSummary.title }}</span>
-                  </span>
+                  <span class="block text-base font-black text-slate-800">備份與還原</span>
                 </div>
                 <span class="safety-maintenance-summary-detail block mt-0.5 text-[10px] font-bold text-slate-400">
-                  {{ cloudBackupSummary.title }} · 本機 {{ backupSnapshotRows.length }} 份快照 · {{ updateAvailable ? '版本待更新' : pwaStatusText }} · v{{ appVersion }}
+                  下載備份檔、從檔案還原、雲端備份與本機快照
                 </span>
               </div>
               <span class="safety-maintenance-chevron" :class="safetyMaintenanceSection === 'maintenance' ? 'is-open' : ''" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
             </button>
 
             <div v-if="safetyMaintenanceSection === 'maintenance'" id="safety-maintenance-hub" class="safety-maintenance-body border-t border-slate-100">
-              <div class="safety-maintenance-tabs" role="tablist" aria-label="資料維護內容">
-                <button id="safety-maintenance-tab-backup" type="button" role="tab" aria-controls="safety-maintenance-panel-backup"
-                        @click="setSafetyMaintenanceView('backup')" :aria-selected="safetyMaintenanceView === 'backup'"
-                        :class="{ 'is-active': safetyMaintenanceView === 'backup' }">
-                  備份與還原
-                </button>
-                <button id="safety-maintenance-tab-system" type="button" role="tab" aria-controls="safety-maintenance-panel-system"
-                        @click="setSafetyMaintenanceView('system')" :aria-selected="safetyMaintenanceView === 'system'"
-                        :class="{ 'is-active': safetyMaintenanceView === 'system' }">
-                  系統資訊
-                </button>
-              </div>
-
-              <div v-if="safetyMaintenanceView === 'backup'" id="safety-maintenance-panel-backup" class="safety-maintenance-view"
-                   role="tabpanel" aria-labelledby="safety-maintenance-tab-backup">
+              <div class="safety-maintenance-view">
+                <section class="px-4 py-4 sm:px-6 border-b border-slate-100">
+                  <h3 class="font-black text-base text-slate-800">備份檔案</h3>
+                  <p class="mt-1 text-xs text-slate-500">選檔後先預覽；確認還原才會變更本機資料。</p>
+                  <div class="mt-3 flex flex-wrap gap-2">
+                    <button type="button" @click="exportBackup" class="min-h-[44px] px-4 rounded-xl bg-slate-900 text-white text-xs font-black">下載備份檔</button>
+                    <button type="button" @click="$refs.safetyBackupFile.click()" class="min-h-[44px] px-4 rounded-xl border border-slate-200 text-xs font-black">從檔案還原</button>
+                    <input ref="safetyBackupFile" type="file" @change="importBackup" accept=".json,application/json" class="hidden">
+                  </div>
+                </section>
           <section class="safety-cloud-panel safety-maintenance-subsection">
             <div class="safety-panel-header px-4 py-4 sm:px-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div class="min-w-0">
@@ -3695,11 +3454,6 @@
               </div>
               <div class="flex flex-wrap gap-2">
                 <button @click="createLocalBackupSnapshot('manual', { silent: false, force: true })" class="min-h-[36px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black">新增</button>
-                <button @click="exportBackup" class="min-h-[36px] px-3 rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-black">下載 JSON</button>
-                <label class="min-h-[36px] px-3 rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-black inline-flex items-center justify-center cursor-pointer">
-                  匯入 JSON
-                  <input type="file" @change="importBackup" accept=".json" class="hidden">
-                </label>
               </div>
             </div>
 
@@ -3762,8 +3516,126 @@
               </div>
 
               </div>
+            </div>
+          </section>
 
-              <div v-else id="safety-maintenance-panel-system" class="safety-system-view" role="tabpanel" aria-labelledby="safety-maintenance-tab-system">
+          <section class="momo-surface bg-white border border-slate-200 rounded-3xl overflow-hidden">
+            <button type="button" @click="toggleSafetyAdvanced" :aria-expanded="['advanced','sync'].includes(safetyMaintenanceSection)" aria-controls="safety-advanced"
+                    class="safety-maintenance-summary w-full px-4 py-4 sm:px-6 text-left">
+              <span class="block text-base font-black text-slate-800">進階工具</span>
+              <span class="block text-xs text-slate-500 mt-1">行事曆同步、版本、診斷與快取</span>
+            </button>
+            <div v-if="['advanced','sync'].includes(safetyMaintenanceSection)" id="safety-advanced" class="px-3 pb-3 sm:px-6 space-y-3">
+          <section class="safety-sync-panel safety-maintenance-panel momo-surface bg-white border border-slate-200 rounded-3xl overflow-hidden macaron-shadow-sm">
+            <button type="button" @click="toggleSafetyMaintenanceSection('sync')"
+                    class="safety-maintenance-summary w-full px-4 py-4 sm:px-6 flex items-center justify-between gap-3 text-left"
+                    :aria-expanded="safetyMaintenanceSection === 'sync'" aria-controls="safety-maintenance-sync">
+              <div class="min-w-0">
+                <div class="safety-maintenance-heading-row">
+                  <span class="block text-base font-black text-slate-800">同步與價目</span>
+                  <span class="safety-summary-state">
+                    <span class="momo-status-dot" :class="statusToneClasses(syncError || syncIssueSummary.errors ? 'error' : syncIssueSummary.total || priceMatchWorkbenchRows.length ? 'warn' : 'ok', 'dot')"></span>
+                    <span>{{ syncError ? '同步失敗' : syncIssueSummary.total || priceMatchWorkbenchRows.length ? '需確認' : '同步正常' }}</span>
+                  </span>
+                </div>
+                <span class="block text-[10px] font-bold text-slate-400 mt-0.5">
+                  {{ syncReport?.period || '尚未同步' }} · 異常 {{ syncIssueSummary.total }} 筆 · 價目未匹配 {{ priceMatchWorkbenchRows.length }} 項
+                  <span v-if="syncReport?.syncedAt"> · 最後同步 {{ formatDateTime(syncReport.syncedAt) }}</span>
+                </span>
+              </div>
+              <span class="safety-maintenance-chevron" :class="safetyMaintenanceSection === 'sync' ? 'is-open' : ''" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
+            </button>
+
+            <div v-if="safetyMaintenanceSection === 'sync'" id="safety-maintenance-sync" class="safety-maintenance-body border-t border-slate-100">
+              <div class="safety-maintenance-actions px-4 py-3 sm:px-6 grid grid-cols-2 gap-2 border-b border-slate-100">
+                <button @click="openSyncIssueModal(priceMatchWorkbenchRows.length ? 'pricing' : 'all')"
+                         class="min-h-[38px] rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-black">
+                  查看異常
+                </button>
+                <button @click="retryCalendarSync" :disabled="syncing" :aria-busy="syncing ? 'true' : 'false'"
+                        class="momo-state-button min-h-[38px] rounded-xl bg-slate-900 text-white text-[11px] font-black disabled:opacity-50">
+                  {{ syncing ? '同步中…' : '重新同步' }}
+                </button>
+              </div>
+
+            <div class="safety-sync-metrics grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
+              <div class="safety-sync-metric p-4">
+                <div class="text-[10px] font-black text-slate-400">同步結果</div>
+                <div class="mt-1 text-lg font-black text-slate-800">{{ syncReport ? (syncReport.received || 0) + ' 筆' : '未同步' }}</div>
+                <div class="mt-1 text-[10px] font-bold text-slate-400">新增 {{ syncReport?.merged || 0 }} · 更新 {{ syncReport?.updated || 0 }} · 取消 {{ syncReport?.cancelled || 0 }}</div>
+              </div>
+              <div class="safety-sync-metric p-4">
+                <div class="text-[10px] font-black text-slate-400">金額付款</div>
+                <div class="mt-1 text-lg font-black" :class="syncIssueSummary.money ? 'text-rose-600' : 'text-slate-800'">{{ syncIssueSummary.money }} 筆</div>
+                <div class="mt-1 text-[10px] font-bold text-slate-400">金額 0、付款格式、混合付款</div>
+              </div>
+              <div class="safety-sync-metric p-4">
+                <div class="text-[10px] font-black text-slate-400">鎖帳衝突</div>
+                <div class="mt-1 text-lg font-black" :class="syncIssueSummary.locked ? 'text-amber-600' : 'text-slate-800'">{{ syncIssueSummary.locked }} 筆</div>
+                <div class="mt-1 text-[10px] font-bold text-slate-400">月結鎖帳後的取消或改動</div>
+              </div>
+              <div class="safety-sync-metric p-4">
+                <div class="text-[10px] font-black text-slate-400">價目未匹配</div>
+                <div class="mt-1 text-lg font-black" :class="priceMatchWorkbenchRows.length ? 'text-orange-600' : 'text-slate-800'">{{ priceMatchWorkbenchRows.length }} 項</div>
+                <div class="mt-1 text-[10px] font-bold text-slate-400">行事曆服務名稱未進價目表</div>
+              </div>
+            </div>
+
+            <div v-if="syncError" class="momo-feedback-state is-error safety-sync-error px-4 py-3 sm:px-6 border-t border-rose-100 bg-rose-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-xs font-black text-rose-700">{{ syncError.title }}</div>
+                <div class="mt-0.5 text-[10px] font-bold text-rose-500 line-clamp-2">{{ syncError.message }}</div>
+              </div>
+            </div>
+
+            <div v-if="syncIssueSummary.total" class="safety-sync-filters px-4 py-3 sm:px-6 border-t border-slate-100 flex flex-wrap gap-2">
+              <button v-for="filter in syncIssueFilters().filter(item => item.count)"
+                      :key="'safety-sync-filter-' + filter.key"
+                      @click="openSyncIssueModal(filter.key)"
+                      class="min-h-[32px] px-3 rounded-xl border bg-white text-[10px] font-black"
+                      :class="filter.key === 'pricing' ? 'border-orange-100 text-orange-700' : filter.key === 'money' ? 'border-rose-100 text-rose-700' : 'border-amber-100 text-amber-700'">
+                {{ filter.label }} {{ filter.count }}
+              </button>
+            </div>
+
+            <div v-if="priceMatchWorkbenchRows.length" class="safety-price-workbench border-t border-orange-100">
+              <div class="safety-price-header px-4 py-3 sm:px-6 bg-orange-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-sm font-black text-orange-800">價目表未匹配工作台</div>
+                  <p class="mt-0.5 text-[10px] font-bold text-orange-500">把行事曆服務名稱加入價目表後，後續同步計價會使用同一份設定。</p>
+                </div>
+                <button @click="openSyncIssueModal('pricing')" class="min-h-[34px] px-3 rounded-xl bg-white border border-orange-100 text-orange-700 text-[11px] font-black">全部明細</button>
+              </div>
+              <div class="divide-y divide-orange-50">
+                <div v-for="row in priceMatchWorkbenchRows.slice(0, 8)" :key="'safety-price-workbench-' + row.key" class="safety-price-row px-4 py-3 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-sm font-black text-slate-800 truncate">{{ row.serviceName }}</div>
+                    <div class="mt-0.5 text-[10px] font-bold text-slate-400">
+                      {{ row.count }} 筆 · 最近 {{ row.latestDate || '未記錄日期' }}
+                      <span v-if="row.customers?.length"> · {{ row.customers.join('、') }}</span>
+                    </div>
+                  </div>
+                  <button @click="addUnmatchedServiceToConfig(row)" class="min-h-[36px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black shrink-0">加入價目表</button>
+                </div>
+              </div>
+            </div>
+            <div v-else-if="!syncIssueSummary.total && !syncError" class="momo-empty-state momo-empty-state--compact is-success border-t border-slate-100">
+              <div class="momo-empty-content">
+                <span class="momo-empty-icon">
+                  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-5V2"></path><path d="M20 7a9 9 0 1 0 1 7"></path><path d="m8 12 2.5 2.5L16 9"></path></svg>
+                </span>
+                <div class="momo-empty-title">目前沒有同步或價目表問題</div>
+                <p class="momo-empty-description">服務名稱、金額付款與鎖帳衝突目前正常。</p>
+              </div>
+            </div>
+            </div>
+          </section>
+              <div class="border border-slate-200 rounded-2xl overflow-hidden">
+                <button type="button" @click="setSafetyMaintenanceView(safetyMaintenanceView === 'system' ? 'backup' : 'system')"
+                        :aria-expanded="safetyMaintenanceView === 'system'" aria-controls="safety-maintenance-panel-system"
+                        class="safety-maintenance-summary w-full text-left px-4 py-3 text-sm font-black">版本與診斷</button>
+              <div v-if="safetyMaintenanceView === 'system'" id="safety-maintenance-panel-system" class="safety-system-view">
+                <p class="px-4 py-3 text-xs font-bold text-slate-600">本機儲存空間：{{ localStorageUsageText }}（約 {{ localStorageUsagePercent }}%）</p>
                 <div class="safety-system-status-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
                   <div v-for="item in systemStatusItems.filter(row => ['version', 'cloud', 'runtime', 'monitor'].includes(row.key))"
                        :key="'safety-system-' + item.key" class="safety-system-status-item">
@@ -3822,6 +3694,7 @@
                   <div class="text-xs font-black text-slate-700">維護原則</div>
                   <p class="mt-1 text-[11px] font-bold text-slate-400 leading-relaxed">版本與連線狀態只提供檢查；清除舊快取不會刪除業績、顧客或備份資料。</p>
                 </div>
+              </div>
               </div>
             </div>
           </section>
@@ -4328,9 +4201,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.04-cloud-orders-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.04-safety-hub-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.04-cloud-orders-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.04-safety-hub-1"></script>
 </body>
 </html>

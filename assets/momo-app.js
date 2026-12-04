@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-cloud-orders-1';
+    const APP_VERSION = '2026.12.04-safety-hub-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -787,10 +787,23 @@
           return '';
         },
         safetyPageSummary() {
-          const errors = this.dataCorrectionSummary.errorCount + this.systemHealthIssueSummary.errorCount;
-          const warnings = this.dataCorrectionSummary.warningCount + this.systemHealthIssueSummary.warningCount;
+          const errors = this.safetyActionRows.filter(item => item.severity === 'error').length;
+          const warnings = this.safetyActionRows.length - errors + (this.cloudReceiveReview ? 1 : 0);
           return { tone: errors ? 'error' : warnings ? 'warn' : 'ok',
             text: errors ? `${errors} 項錯誤待處理` : warnings ? `${warnings} 項待確認` : '目前沒有待辦' };
+        },
+        safetyActionRows() {
+          const rows = [
+            ...this.dataCorrectionItems.map(issue => ({ issue, key: 'review:' + issue.key, review: true })),
+            ...this.systemHealthIssueRows.map(issue => ({ issue, key: `health:${issue.source}:${issue.code}:${issue.message}`, review: false }))
+          ];
+          if (this.syncError) {
+            rows.push({ key: 'calendar-connection', review: false, issue: {
+              code: 'calendar_connection_failed', severity: 'error', title: this.syncError.title || '行事曆同步失敗',
+              message: this.syncError.message, sourceLabel: '行事曆', actionLabel: '查看同步'
+            } });
+          }
+          return rows.sort((a, b) => Number(b.issue.severity === 'error') - Number(a.issue.severity === 'error'));
         },
         systemStatusItems() {
           const cloudTone = this.cloudStatus === 'error' || this.cloudStatus === 'conflict'
@@ -3485,7 +3498,7 @@
             this.crmSortMode = crmObservationCheck ? 'observation' : 'lastDate';
           } else {
             this.activeTab = 'safety';
-            this.safetyMaintenanceSection = 'maintenance';
+            this.safetyMaintenanceSection = 'advanced';
             this.safetyMaintenanceView = 'system';
           }
           return true;
@@ -6394,6 +6407,10 @@
         },
         handleHealthIssue(issue) {
           if (!issue) return;
+          if (issue.code === 'calendar_connection_failed') {
+            this.goToSafetySync();
+            return;
+          }
           if (issue.code === 'backup_due' || issue.code === 'backup_error' || issue.code === 'cloud_backup_empty' || issue.code === 'cloud_backup_missing_today') {
             this.safetyMaintenanceView = 'backup';
             this.safetyMaintenanceSection = 'maintenance';
@@ -6915,10 +6932,15 @@
         isBackupIssueType(type) {
           return /^cloud_backup_|^backup_/.test(String(type || ''));
         },
+        toggleSafetyAdvanced() {
+          const open = ['advanced', 'sync'].includes(this.safetyMaintenanceSection);
+          this.safetyMaintenanceSection = open ? '' : 'advanced';
+          this.safetyMaintenanceView = 'backup';
+        },
         toggleSafetyMaintenanceSection(section) {
           const allowed = ['sync', 'maintenance'];
           const next = allowed.includes(section) ? section : '';
-          const activeSection = this.safetyMaintenanceSection === next ? '' : next;
+          const activeSection = this.safetyMaintenanceSection === next ? (next === 'sync' ? 'advanced' : '') : next;
           this.safetyMaintenanceSection = activeSection;
           if (activeSection !== 'sync') this.syncIssueFilter = 'all';
           if (activeSection !== 'maintenance') {
@@ -11436,8 +11458,10 @@
           const dateStr = new Date().toLocaleDateString('sv-SE');
           link.href = url;
           link.download = `MOMO營運總部_備份_${dateStr}.json`;
+          document.body.appendChild(link);
           link.click();
-          URL.revokeObjectURL(url);
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
           const createdAt = new Date().toISOString();
           this.lastBackupAt = createdAt;
           localStorage.setItem('momo_last_backup_at', createdAt);
@@ -11457,26 +11481,33 @@
               const data = JSON.parse(e.target.result);
               const validation = MomoCore.validateAndNormalizeBackupPayload(data, { currentSchemaVersion: this.dataSchemaVersion });
               if (!validation.ok) throw new Error(validation.errors.join('；'));
-              const protection = this.createLocalBackupSnapshot('pre_restore', { silent: true, force: true });
-              if (!protection) throw new Error('無法建立還原前保護快照，已取消匯入');
-              const servicesIncluded = this.applyBackupData(data, { source: 'json_import_restore' });
-              this.recordOperation('backup_import', '匯入備份還原', `訂單 ${this.orders.length} 筆、顧客 ${this.customers.length} 位`);
-              const pendingMessage = this.cloudRestorePending
-                ? 'JSON 備份已還原；為避免雲端舊資料回灌，同步已暫停'
-                : null;
-              this.showToast(
-                pendingMessage || (servicesIncluded ? '備份還原成功，系統已更新資料' : '備份還原完成，但此備份不含服務定價設定，已保留現有定價'),
-                pendingMessage || !servicesIncluded ? 'warning' : 'success',
-                pendingMessage ? 8000 : (servicesIncluded ? 3000 : 6000)
+              const current = this.restoreCountSummary(this.backupComparableCounts());
+              const restoring = this.restoreCountSummary(this.backupComparableCounts(validation.data));
+              this.showConfirm(
+                `${file.name}\n備份時間：${this.formatBackupTime(data.createdAt)}\n\n目前：${current}\n備份：${restoring}\n\n只有確認後才會建立保護快照並還原本機資料。這不會用備份覆蓋雲端，也不是接收其他裝置的更新。`,
+                () => this.applySelectedBackupFile(data),
+                { title: '預覽備份檔', subtitle: '尚未還原，請確認檔案內容', tone: 'warning', confirmLabel: '確認還原到本機' }
               );
             } catch (err) {
               this.showToast(`備份還原失敗：${err.message || '請上傳正確的 MOMO 備份 JSON 檔案'}`, 'error', 8000);
             }
           };
+          reader.onerror = () => this.showToast('讀不到備份檔。請先下載到這台裝置，再重新選檔。', 'error', 8000);
           reader.readAsText(file);
           this.showDataTools = false;
           // reset input
           event.target.value = '';
+        },
+        applySelectedBackupFile(data) {
+          const protection = this.createLocalBackupSnapshot('pre_restore', { silent: true, force: true });
+          if (!protection) throw new Error('無法建立還原前保護快照，已取消還原');
+          const servicesIncluded = this.applyBackupData(data, { source: 'json_import_restore' });
+          this.recordOperation('backup_import', '匯入備份還原', `訂單 ${this.orders.length} 筆、顧客 ${this.customers.length} 位`);
+          const pendingMessage = this.cloudRestorePending ? '備份已還原到本機；雲端同步已暫停' : null;
+          this.showToast(
+            pendingMessage || (servicesIncluded ? '備份還原成功' : '備份已還原；此備份不含價目表，已保留現有定價'),
+            pendingMessage || !servicesIncluded ? 'warning' : 'success', 7000
+          );
         },
         exportCSV() {
           const headers = ['日期', '顧客姓名', '性別', '服務項目', '服務分類', '金額(NT$)', '付款方式', '儲值收款方式', '現金金額(NT$)', '儲值扣款(NT$)', '預估分鐘', '預估每小時產值', '實際分鐘', '實際每小時產值'];
