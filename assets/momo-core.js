@@ -582,11 +582,13 @@
       : value => String(value || '').trim();
     const groups = new Map();
     const keysByOrder = new Map();
+    const detachedHistory = findDetachedPrepaidHistory(Array.isArray(existingEntries) ? existingEntries : [], orderIds);
     const keyFor = (orderId, customerId, date, bucket) => JSON.stringify([
       String(orderId), String(customerId), String(date), String(bucket)
     ]);
 
     (Array.isArray(existingEntries) ? existingEntries : []).forEach(entry => {
+      if (detachedHistory.has(entry?.id)) return;
       const orderId = String(entry?.sourceOrderId || '').trim();
       const customerId = resolveCustomerId(entry?.customerId);
       if (!orderId || !customerId) return;
@@ -803,6 +805,37 @@
       && Number.isFinite(Date.parse(value));
   }
 
+  // Older exports can contain a fully offset pair linked to a retired order.
+  // Preserve both rows as history. Never guess a customer or a missing entry.
+  function findDetachedPrepaidHistory(entries, orderIds) {
+    const groups = new Map();
+    for (const row of entries) {
+      const source = row?.sourceOrderId;
+      if (typeof source !== 'string' || !source.trim() || orderIds.has(source)) continue;
+      if (!groups.has(source)) groups.set(source, []);
+      groups.get(source).push(row);
+    }
+    const preserved = new Set();
+    for (const rows of groups.values()) {
+      if (rows.length !== 2) continue;
+      const [a, b] = rows;
+      if (rows.some(row => typeof row.id !== 'string' || !row.id.trim() || typeof row.customerId !== 'string' || !row.customerId.trim()
+        || !isValidISODate(row.date) || !isFiniteNumericInput(row.signedAmount) || !Number.isSafeInteger(Number(row.signedAmount))
+        || row.systemManaged || row.system_managed || row.transferGroupId || row.transfer_group_id
+        || row.reversalOfEntryId || row.reversal_of_entry_id)
+        || a.id === b.id || a.customerId !== b.customerId || a.bucket !== b.bucket) continue;
+      const original = rows.find(row => row.kind === a.bucket);
+      const reversal = rows.find(row => row.kind === 'reversal');
+      const originalSign = a.bucket === 'topup' ? 1 : a.bucket === 'debit' ? -1 : 0;
+      if (original && reversal && Math.sign(Number(original.signedAmount)) === originalSign && originalSign
+        && Number(original.signedAmount) === -Number(reversal.signedAmount)) {
+        preserved.add(a.id);
+        preserved.add(b.id);
+      }
+    }
+    return preserved;
+  }
+
   function validateAndNormalizeBackupPayload(payload, options = {}) {
     const errors = [];
     const warnings = [];
@@ -952,6 +985,8 @@
     });
 
     const ledgerRows = Array.isArray(payload.momo_prepaidLedger) ? payload.momo_prepaidLedger : [];
+    const detachedHistory = findDetachedPrepaidHistory(ledgerRows, orderIds);
+    if (detachedHistory.size) warnings.push(`${detachedHistory.size} 筆歷史儲值分錄的原訂單已不在備份中；分錄、原訂單編號及金額照原樣保留。`);
     validateUniqueIds('momo_prepaidLedger', ledgerRows);
     ledgerRows.forEach((row, index) => {
       if (!nonEmpty(row?.customerId)) errors.push(`momo_prepaidLedger[${index}] 缺少 customerId`);
@@ -964,9 +999,9 @@
       if (row?.kind === 'topup' && !(row?.bucket === 'topup' && signedAmount > 0)) errors.push(`momo_prepaidLedger[${index}] 進帳正負號或 bucket 不正確`);
       if (row?.kind === 'debit' && !(row?.bucket === 'debit' && signedAmount < 0)) errors.push(`momo_prepaidLedger[${index}] 扣款正負號或 bucket 不正確`);
       if (row?.customerId && !customerIds.has(String(row.customerId))) errors.push(`momo_prepaidLedger[${index}] 顧客關聯不存在`);
-      if (row?.sourceOrderId && !orderIds.has(String(row.sourceOrderId))) errors.push(`momo_prepaidLedger[${index}] 訂單關聯不存在`);
+      if (row?.sourceOrderId && !orderIds.has(String(row.sourceOrderId)) && !detachedHistory.has(row.id)) errors.push(`momo_prepaidLedger[${index}] 訂單關聯不存在`);
       const reversalId = String(row?.reversalOfEntryId || '').trim();
-      if ((row?.kind === 'reversal') !== Boolean(reversalId)) errors.push(`momo_prepaidLedger[${index}] 沖銷關聯不正確`);
+      if ((row?.kind === 'reversal') !== Boolean(reversalId) && !detachedHistory.has(row.id)) errors.push(`momo_prepaidLedger[${index}] 沖銷關聯不正確`);
     });
     const ledgerById = new Map(ledgerRows.map(row => [String(row?.id || '').trim(), row]));
     const reversalTargets = new Set();
@@ -1597,6 +1632,7 @@
     cloneJsonValue,
     isValidISODate,
     isFiniteNumericInput,
+    findDetachedPrepaidHistory,
     validateAndNormalizeBackupPayload,
     evaluatePwaReloadGuard,
     shouldRetryCalendarSync,

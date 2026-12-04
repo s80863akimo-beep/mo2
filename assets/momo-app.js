@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-device-recovery-1';
+    const APP_VERSION = '2026.12.04-historical-restore-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -8397,22 +8397,29 @@
         async fetchCloudRows(table, query = 'select=*') {
           const rows = [];
           const pageSize = 1000;
-          const seenPages = new Set();
-          for (let offset = 0; ; offset += pageSize) {
-            if (offset >= 100000) throw new Error(`雲端資料分頁超出安全上限：${table}`);
-            const page = await this.cloudRequest(table, {
-              query,
-              range: `${offset}-${offset + pageSize - 1}`
-            });
+          const keyFields = this.versionedTableConfigs()[table]?.keys || ['id'];
+          const owner = this.authUser?.id;
+          const seen = new Set();
+          if (!owner) throw new Error('讀取雲端資料前請先登入');
+          for (;;) {
+            if (rows.length >= 100000) throw new Error(`雲端資料分頁超出安全上限：${table}`);
+            // Use an explicit stable key and advance by the number actually returned.
+            // Some API settings cap a page below the requested limit.
+            const page = await this.cloudRequest(table, { query: [
+              query, `owner_id=eq.${encodeURIComponent(owner)}`,
+              `order=${keyFields.map(key => key + '.asc').join(',')}`, `limit=${pageSize}`, `offset=${rows.length}`
+            ].join('&') });
+            if (this.authUser?.id !== owner) throw new Error('讀取期間登入帳號已變更，請重新開啟');
             if (!Array.isArray(page)) throw new Error(`雲端未傳回完整資料：${table}`);
-            const list = page;
-            if (list.length) {
-              const fingerprint = JSON.stringify([list.length, list[0], list[list.length - 1]]);
-              if (seenPages.has(fingerprint)) throw new Error(`雲端資料分頁重複，已停止載入：${table}`);
-              seenPages.add(fingerprint);
+            if (!page.length) break;
+            for (const row of page) {
+              const values = keyFields.map(key => row?.[key]);
+              const key = JSON.stringify(values);
+              if (values.some(value => value === null || value === undefined || value === '') || seen.has(key))
+                throw new Error(`雲端資料分頁重複或缺少識別碼，已停止載入：${table}`);
+              seen.add(key);
+              rows.push(row);
             }
-            rows.push(...list);
-            if (list.length < pageSize) break;
           }
           return rows;
         },
@@ -8734,7 +8741,7 @@
               if (await this.syncVersionedRow(table, payload)) changed += 1;
             }
           }
-          await this.upsertCloudRows('prepaid_ledger', payloads.prepaid_ledger, 'id', true);
+          await this.upsertCloudRows('prepaid_ledger', payloads.prepaid_ledger, 'id', true, new Set(payloads.orders.map(row => row.id)));
           return changed;
         },
         hasLocalVersionedChanges() {
@@ -9165,16 +9172,17 @@
             }))
           };
         },
-        async upsertCloudRows(table, rows, conflict, ignoreDuplicates = false) {
+        async upsertCloudRows(table, rows, conflict, ignoreDuplicates = false, orderIds = null) {
           if (!rows.length) return;
           // Historical order-linked reversals can predate the reversal-reference
           // constraint. BEFORE INSERT runs even for ON CONFLICT DO NOTHING.
           // Never rewrite or invent a reference: skip only verified stored copies.
-          if (table === 'prepaid_ledger' && ignoreDuplicates && rows.some(row =>
-            row.kind === 'reversal' && row.source_order_id && !row.reversal_of_entry_id)) {
+          const detached = table === 'prepaid_ledger' && orderIds ? this.cloudDetachedPrepaidIds(rows, orderIds) : new Set();
+          const needsStoredCopy = row => detached.has(row.id) || (row.kind === 'reversal' && row.source_order_id && !row.reversal_of_entry_id);
+          if (table === 'prepaid_ledger' && ignoreDuplicates && rows.some(needsStoredCopy)) {
             const stored = new Map((await this.fetchCloudRows(table)).map(row => [row.id, row]));
             rows = rows.filter(row => {
-              if (row.kind !== 'reversal' || !row.source_order_id || row.reversal_of_entry_id) return true;
+              if (!needsStoredCopy(row)) return true;
               const original = stored.get(row.id);
               if (!original || original.owner_id !== row.owner_id || this.cloudFingerprint(original) !== this.cloudFingerprint(row))
                 throw new Error('歷史儲值分錄與雲端不一致；未覆寫原分錄');
@@ -9224,7 +9232,7 @@
               }
               await this.upsertCloudRows('customers', payloads.customers, 'id', true);
               await this.upsertCloudRows('orders', payloads.orders, 'id', true);
-              await this.upsertCloudRows('prepaid_ledger', payloads.prepaid_ledger, 'id', true);
+              await this.upsertCloudRows('prepaid_ledger', payloads.prepaid_ledger, 'id', true, new Set(payloads.orders.map(row => row.id)));
               await this.upsertCloudRows('expenses', payloads.expenses, 'id', true);
               await this.upsertCloudRows('inventory', payloads.inventory, 'id', true);
               await this.upsertCloudRows('crm_profiles', payloads.crm_profiles, 'customer_id', true);
@@ -9557,6 +9565,13 @@
             return false;
           }
         },
+        cloudDetachedPrepaidIds(rows, orderIds) {
+          return MomoCore.findDetachedPrepaidHistory(rows.map(row => ({
+            id: row.id, customerId: row.customer_id, sourceOrderId: row.source_order_id,
+            date: row.effective_date, kind: row.kind, bucket: row.bucket, signedAmount: row.signed_amount,
+            systemManaged: row.system_managed, reversalOfEntryId: row.reversal_of_entry_id, transferGroupId: row.transfer_group_id
+          })), orderIds);
+        },
         cloudDeviceReplaceCounts(snapshot, owner) {
           const names = ['customers', 'orders', 'prepaid_ledger', 'expenses', 'inventory', 'crm_profiles', 'closeouts', 'service_configs'];
           if (!names.every(table => Array.isArray(snapshot?.[table])
@@ -9568,10 +9583,14 @@
           if (!this.businessRestoreTotal(counts)) throw new Error('雲端目前沒有帳目，不能用空白資料覆蓋本機');
           const ids = new Set(snapshot.customers.map(row => row.id));
           const orderIds = new Set(snapshot.orders.map(row => row.id));
-          if (snapshot.orders.some(row => row.customer_id && !ids.has(row.customer_id))
-            || snapshot.prepaid_ledger.some(row => !ids.has(row.customer_id) || (row.source_order_id && !orderIds.has(row.source_order_id)))) {
-            throw new Error('雲端資料的顧客或儲值關聯不完整，未覆蓋本機');
-          }
+          const detached = this.cloudDetachedPrepaidIds(snapshot.prepaid_ledger, orderIds);
+          if (snapshot.orders.some(row => row.customer_id && !ids.has(row.customer_id)))
+            throw new Error('部分雲端業績找不到對應顧客，未覆蓋本機');
+          if (snapshot.prepaid_ledger.some(row => !ids.has(row.customer_id)))
+            throw new Error('部分雲端儲值分錄找不到對應顧客，未覆蓋本機');
+          if (snapshot.prepaid_ledger.some(row => row.source_order_id && !orderIds.has(row.source_order_id) && !detached.has(row.id)))
+            throw new Error('部分儲值分錄缺少原訂單，且無法用完整歷史分錄核對，未覆蓋本機');
+          counts.detachedPrepaidHistory = detached.size;
           return counts;
         },
         async requestCloudDeviceReplace() {
@@ -9590,10 +9609,13 @@
           try {
             const snapshot = await this.fetchCloudSnapshot();
             if (this.authUser?.id !== owner) return;
-            const cloud = this.restoreCountSummary(this.cloudDeviceReplaceCounts(snapshot, owner));
+            const counts = this.cloudDeviceReplaceCounts(snapshot, owner);
+            const cloud = this.restoreCountSummary(counts);
+            const historicalNote = counts.detachedPrepaidHistory
+              ? `\n\n有 ${counts.detachedPrepaidHistory} 筆歷史儲值分錄的原訂單已不在雲端；分錄、金額和原訂單編號會照原樣保留。` : '';
             const local = this.restoreCountSummary(this.backupComparableCounts());
             this.showConfirm(
-              `這台裝置：${local}\n雲端版本：${cloud}\n\n確認後會先保存並驗證這台裝置的保護副本，再改用雲端帳目。未上傳的本機修改只留在副本，不會送到雲端。電腦和雲端原有資料都不會被覆蓋。`,
+              `這台裝置：${local}\n雲端版本：${cloud}${historicalNote}\n\n確認後會先保存並驗證這台裝置的保護副本，再改用雲端帳目。未上傳的本機修改只留在副本，不會送到雲端。電腦和雲端原有資料都不會被覆蓋。`,
               () => this.replaceThisDeviceFromCloud(snapshot, owner),
               { title: '使用雲端覆蓋這台裝置', subtitle: '只取代這台裝置的本機帳目', tone: 'danger', confirmLabel: '備份後覆蓋這台' }
             );

@@ -751,6 +751,24 @@ function emptyBackup(overrides = {}) {
 }
 
 {
+  const pair = [
+    { id:'legacy-topup', customerId:'cust_a', sourceOrderId:'retired-order', signedAmount:500, kind:'topup', bucket:'topup', date:'2025-01-31' },
+    { id:'legacy-reversal', customerId:'cust_a', sourceOrderId:'retired-order', signedAmount:-500, kind:'reversal', bucket:'topup', date:'2025-02-01' }
+  ];
+  const payload = emptyBackup({ schemaVersion:4, momo_customers:[{ id:'cust_a', name:'Fixture' }], momo_prepaidLedger:pair });
+  const checked = validateAndNormalizeBackupPayload(payload, { currentSchemaVersion:4 });
+  assert.equal(checked.ok,true);
+  assert.match(checked.warnings.join(' '), /2 筆歷史儲值分錄/);
+  assert.deepEqual(checked.data.momo_prepaidLedger,pair);
+  assert.deepEqual(planPrepaidLedgerReconciliation([], pair), []);
+  for (const unsafe of [pair.slice(0,1), [pair[0], {...pair[1], signedAmount:-499}],
+    [pair[0], {...pair[1], systemManaged:true}], [pair[0], {...pair[1], customerId:'missing-customer'}]]) {
+    assert.equal(validateAndNormalizeBackupPayload({ ...payload, momo_prepaidLedger:unsafe }, { currentSchemaVersion:4 }).ok,false);
+  }
+  assert.equal(validateAndNormalizeBackupPayload({ ...payload, momo_customers:[] }, { currentSchemaVersion:4 }).ok,false);
+}
+
+{
   assert.deepEqual(
     evaluatePwaReloadGuard({ at: 1000 }, 31000, 90000),
     { allow: false, retryAfterMs: 60000 }

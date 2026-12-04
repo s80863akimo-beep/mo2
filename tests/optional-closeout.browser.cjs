@@ -8,6 +8,10 @@ const date = '2025-01-02';
 const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, countedCash: 800, expectedCash: 800, difference: 0, note: '測試舊紀錄',
   cash:600, transfer:0, prepaidOut:0, prepaidIn:0, cashPrepaidIn:0, transferPrepaidIn:0,
   serviceRevenue:600, expenses:0, netProfit:600, ordersCount:1, completedAt:'2025-01-02T10:00:00Z' };
+const legacyLedger = [
+  {id:'legacy-topup',customerId:'cust-a',sourceOrderId:'missing-order',signedAmount:500,kind:'topup',bucket:'topup',date:'2025-01-31'},
+  {id:'legacy-reversal',customerId:'cust-a',sourceOrderId:'missing-order',signedAmount:-500,kind:'reversal',bucket:'topup',date:'2025-02-01'}
+];
 
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.MOMO_CHROMIUM, headless: true});
@@ -97,10 +101,10 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
       await safety.getByRole('button',{name:'從檔案還原',exact:true}).waitFor();
       const preImport = await page.evaluate(() => localStorage.getItem('momo_orders'));
       const filePayload = JSON.stringify({
-        schemaVersion:2, createdAt:'2026-07-06T12:00:00Z',
+        schemaVersion:4, createdAt:'2026-07-06T12:00:00Z',
         momo_orders:[{id:'restore-fixture',date:'2026-07-06',customerId:'cust-a',customerName:'備份測試',serviceName:'剪髮',amount:600,paymentMethod:'現金'}],
         momo_customers:[{id:'cust-a',name:'備份測試'}],
-        momo_expenses:[], momo_inventory:[], momo_prepaidLedger:[], momo_crmNotes:{}
+        momo_expenses:[], momo_inventory:[], momo_prepaidLedger:legacyLedger, momo_crmNotes:{}
       });
       await safety.locator('input[type=file]').setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(filePayload)});
       await page.getByRole('heading',{name:'預覽備份檔'}).waitFor();
@@ -132,19 +136,32 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
       await page.getByRole('button',{name:'切回本機版'}).click();
       await page.getByText('目前顯示本機版，和雲端未合併。').waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),localOrders);
-      await page.evaluate(() => {
+      await page.evaluate(legacyLedger => {
         const app = window.__MOMO_QA_APP__;
         app.authUser = {id:'fixture-owner'};
         app.authSession = {access_token:'fixture-token'};
-        const current = {customers:[],orders:[
+        const current = {customers:[{id:'cust-a',owner_id:'fixture-owner',name:'測試',gender:'女'}],orders:[
           {id:'cloud-replace',owner_id:'fixture-owner',order_date:'2026-07-03',service_name:'雲端帳目',customer_name_snapshot:'測試',amount:1200,payment_method:'現金',source:'manual',category:null,cash_amount:null}
-        ],prepaid_ledger:[],expenses:[],inventory:[],crm_profiles:[],closeouts:[],service_configs:[]};
-        app.fetchCloudSnapshot = async () => current;
+        ],prepaid_ledger:legacyLedger.map(row => ({
+          id:row.id, owner_id:'fixture-owner', customer_id:row.customerId, customer_name_snapshot:'測試',
+          source_order_id:row.sourceOrderId, effective_date:row.date, signed_amount:row.signedAmount,
+          kind:row.kind, bucket:row.bucket, system_managed:false, reversal_of_entry_id:null, transfer_group_id:null,
+          service_name:null, payment_method:null, note:''
+        })).sort((a,b)=>a.id.localeCompare(b.id)),expenses:[],inventory:[],crm_profiles:[],closeouts:[],service_configs:[]};
         window.cloudCalls = [];
         app.cloudRequest = async (table, options = {}) => {
           if (table === 'data_backups' && (!options.method || options.method === 'GET')) return [];
+          if (Object.hasOwn(current, table) && (!options.method || options.method === 'GET')) {
+            const params = new URLSearchParams(options.query);
+            assertOwner(params);
+            const offset = Number(params.get('offset'));
+            return current[table].slice(offset, offset + 1);
+          }
           window.cloudCalls.push([table, options.method]);
           throw new Error('Unexpected cloud API call');
+        };
+        const assertOwner = params => {
+          if (params.get('owner_id') !== 'eq.fixture-owner') throw new Error('Cloud read was not scoped to the signed-in owner');
         };
         window.failDeviceWrite = true;
         const originalWrite = Storage.prototype.setItem;
@@ -155,10 +172,11 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
             throw new DOMException('Simulated storage limit', 'QuotaExceededError');
           return originalWrite.call(this, key, value);
         };
-      });
+      }, legacyLedger);
       await page.getByRole('button',{name:'看雲端業績'}).click();
       await page.getByRole('button',{name:'使用雲端覆蓋這台',exact:true}).click();
       await page.getByRole('heading',{name:'使用雲端覆蓋這台裝置'}).waitFor();
+      await page.getByText(/有 2 筆歷史儲值分錄/).waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),localOrders);
       await page.getByRole('button',{name:'備份後覆蓋這台'}).click();
       await page.getByRole('dialog',{name:'使用雲端覆蓋這台裝置'}).getByRole('alert').getByText(/寫入這台裝置.*原資料已回復/).waitFor();
@@ -169,6 +187,12 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
       await page.getByRole('button',{name:'備份後覆蓋這台'}).click();
       await page.getByText('已改用雲端版本，並保留這台裝置的舊資料').waitFor();
       assert.equal(await page.evaluate(() => window.__MOMO_QA_APP__.orders[0].id),'cloud-replace');
+      assert.deepEqual(await page.evaluate(async () => {
+        const app = window.__MOMO_QA_APP__;
+        const payload = app.buildCloudPayloads();
+        await app.upsertCloudRows('prepaid_ledger', payload.prepaid_ledger, 'id', true, new Set(payload.orders.map(row => row.id)));
+        return app.prepaidLedger.map(row => [row.id,row.sourceOrderId,row.signedAmount]);
+      }), [['legacy-reversal','missing-order',-500],['legacy-topup','missing-order',500]]);
       assert.equal(await page.evaluate(async () => {
         const app = window.__MOMO_QA_APP__;
         const entries = await app.deviceRecoveryStore('readonly', store => store.getAll());
@@ -182,7 +206,10 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
       await page.getByRole('button',{name:'確認還原到本機'}).click();
       await page.getByText('備份已還原到本機；雲端同步已暫停',{exact:true}).waitFor();
       assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_orders'))[0].id),'restore-fixture');
+      assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_prepaidLedger')).map(row => [row.id,row.sourceOrderId,row.signedAmount])),
+        [['legacy-topup','missing-order',500],['legacy-reversal','missing-order',-500]]);
       assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_cloud_restore_pending')).source),'json_import_restore');
+      assert.equal(await page.evaluate(() => window.__MOMO_QA_APP__.prepaidLedger.length),2);
       assert.deepEqual(await page.evaluate(() => window.cloudCalls),[]);
       const downloaded = page.waitForEvent('download');
       await safety.getByRole('button',{name:'下載覆蓋前的保護副本'}).click();
