@@ -38,13 +38,20 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
     cloudRowKey:(_, row)=>row.id, cloudFingerprint:appMethod('cloudFingerprint'),
     cloudSnapshotHasData:appMethod('cloudSnapshotHasData'), setCloudReceiveReview:appMethod('setCloudReceiveReview'),
     buildCloudPayloads:()=>({...emptyTables, expenses:[localExpense]}), hasMeaningfulLocalData:()=>true,
-    canReceiveExistingCloud:appMethod('canReceiveExistingCloud',{localStorage:cloudStorage}),
+    canReceiveExistingCloud:appMethod('canReceiveExistingCloud'),
+    findCloudReceiveConflict:appMethod('findCloudReceiveConflict',{localStorage:cloudStorage}),
+    comparableCloudRow:appMethod('comparableCloudRow'),
+    makeVersionConflict:appMethod('makeVersionConflict'),
+    versionedTableConfigs:appMethod('versionedTableConfigs'),
     cloudMigrationKey:()=> 'marker', applyCloudSnapshot:()=>assert.fail('Must not overwrite local data'),
     recordCloudSyncFailure:(_, error)=>{throw error;}, upsertCloudRows:async()=>assert.fail('Must not overwrite cloud data'),
     fetchCloudSnapshot:async()=>cloud, initializeCloudData:appMethod('initializeCloudData',{localStorage:cloudStorage})
   };
   assert.equal(cloudContext.canReceiveExistingCloud(cloud),true);
   const changed = {...cloud, expenses:[{...localExpense,amount:999}]};
+  assert.equal(cloudContext.findCloudReceiveConflict(changed).key, 'expense-1');
+  assert.equal(cloudContext.findCloudReceiveConflict(changed, true), null);
+  assert.equal(cloudContext.findCloudReceiveConflict({...cloud,expenses:[]}, true).operation, 'local_only');
   await cloudContext.initializeCloudData(changed);
   assert.equal(cloudContext.cloudStatus,'receive_review');
   assert.equal(cloudContext.cloudMigrationNeeded,false);
@@ -52,6 +59,7 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   assert.equal(cloudContext.cloudReceiveReview.expenses[0].amount,999);
   cloudContext.cloudPendingWrite = {};
   assert.equal(cloudContext.canReceiveExistingCloud(cloud),false);
+  cloudContext.fetchCloudSnapshot = async()=>changed;
   assert.equal(await appMethod('pushCloudSnapshot').call(cloudContext,true),false);
   assert.equal(cloudContext.cloudSyncInFlight,false);
   const cloudOrders = Array.from({length:24}, (_, i) => ({id:'cloud-'+i, order_date:'2026-01-04', service_name:'剪髮', amount:600}));
@@ -61,6 +69,40 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   assert.equal(cloudContext.cloudReceiveReview.orders.length,16);
   assert.equal(appMethod('cloudOrdersForPeriod').call({...cloudContext, cloudOrdersPeriod:'2026-01-'}).length,24);
   assert.equal(cloudContext.orders.length,0);
+  const casCalls = [];
+  const writtenCloudRow = {...localExpense,amount:400,version:4};
+  const casSnapshot = {...emptyTables, expenses:[writtenCloudRow, {id:'unrelated',amount:10}]};
+  const resolver = {
+    ...cloudContext, cloudReceiveReview:{}, fetchCloudSnapshot:async()=>casSnapshot,
+    canResolveCloudConflict:appMethod('canResolveCloudConflict'),
+    clearQueuedCloudSync(){}, generateStableId:()=> 'fixture', showToast(){},
+    editableCloudBody:appMethod('editableCloudBody'),
+    writeLocalStorageAtomically(entries) { assert.equal(entries.length,1); assert.match(entries[0][1],/"amount":400/); },
+    cloudRequest:async (table, opt)=>{casCalls.push([table,opt]); return [{...localExpense,version:5}];},
+    initializeCloudData:async()=>{}
+  };
+  const resolve = appMethod('resolveSingleCloudConflict');
+  const conflict = resolver.makeVersionConflict('expenses', localExpense, writtenCloudRow, 'review').conflict;
+  assert.equal(await resolve.call(resolver, conflict, 'local'),true);
+  assert.equal(casCalls.length,1);
+  assert.equal(casCalls[0][1].method,'PATCH');
+  assert.match(casCalls[0][1].query,/owner_id=eq.owner&version=eq.4&id=eq.expense-1/);
+  assert.equal(casCalls[0][1].body.amount,250);
+  assert.equal(await resolve.call(resolver,{...conflict,cloudRow:{...writtenCloudRow,version:3}},'local'),false);
+  assert.equal(casCalls.length,1);
+  assert.equal(await resolve.call(resolver,{...conflict,operation:'delete'},'local'),false);
+  const singlePull = {
+    customers:[],orders:[{id:'must-stay'}],expenses:[{id:'expense-1',amount:250},{id:'other-local',amount:800}],
+    prepaidLedger:[], inventory:[], crmNotes:{}, crmFormulas:{}, closeoutRecords:{}, servicesConfig:[],
+    buildBusinessStorageEntries(){return [['expenses', JSON.stringify(this.expenses)]];},
+    writeLocalStorageAtomically(entries){assert.match(entries[0][1],/"amount":400/);},
+    captureCloudBaseline:()=>assert.fail('Single pull must not reset the baseline')
+  };
+  const apply = appMethod('applyCloudSnapshot',{localStorage:cloudStorage,MomoCore:require('../assets/momo-core.js')});
+  apply.call(singlePull, casSnapshot, {only:conflict});
+  assert.equal(singlePull.expenses[0].amount,400);
+  assert.equal(singlePull.expenses[1].amount,800);
+  assert.equal(singlePull.orders[0].id,'must-stay');
   const production = 'https://mo2-z7d1.onrender.com';
   const configCalls = [];
   const login = {

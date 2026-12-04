@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-safety-hub-1';
+    const APP_VERSION = '2026.12.04-shared-cloud-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -165,6 +165,7 @@
           cloudActualTimeSupported: true,
           cloudCorrectionSlipSupported: true,
           cloudVersionPollTimer: null,
+          cloudVersionChecking: false,
           authForm: {
             email: '',
             password: ''
@@ -3411,6 +3412,8 @@
         window.addEventListener('online', () => {
           this.online = true;
           if (this.storageRecoveryBlocked) return;
+          if (this.cloudReady && this.cloudPendingWrite) this.queueCloudSync(500);
+          else this.checkRemoteVersions();
           if (this.calendarSyncFallbackActive && !this.calendarSyncRetryTimer) {
             this.scheduleCalendarSyncRetry({ automatic: true, silent: true, retryAttempt: 0 }, 1500, '網路連線已恢復');
           } else {
@@ -3993,7 +3996,10 @@
           };
           this.runtimeVisibilityHandler = () => {
             this.runtimeMonitorExpectedAt = performance.now() + 5000;
-            if (!document.hidden) this.persistRuntimeSession({ closedCleanly: false });
+            if (!document.hidden) {
+              this.persistRuntimeSession({ closedCleanly: false });
+              this.checkRemoteVersions();
+            }
           };
           this.runtimePageHideHandler = () => this.closeRuntimeSession('pagehide');
           this.runtimePageShowHandler = () => this.persistRuntimeSession({ closedCleanly: false, endedAt: null, endReason: null });
@@ -7942,27 +7948,52 @@
         },
         canReceiveExistingCloud(snapshot) {
           if (this.cloudPendingWrite) return false;
-          if (!this.hasMeaningfulLocalData() && !localStorage.getItem('momo_servicesConfigUpdatedAt')) return true;
+          return !this.findCloudReceiveConflict(snapshot);
+        },
+        comparableCloudRow(table, local, remote) {
+          if (!remote || local.owner_id !== remote.owner_id) return false;
+          const same = (a, b) => {
+            if (a === b) return true;
+            if (a && b && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)) {
+              const keys = Object.keys(a);
+              return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && same(a[key], b[key]));
+            }
+            return false;
+          };
+          return Object.keys(local).every(field => {
+            if (['version', 'created_at', 'updated_at'].includes(field)) return true;
+            if (field === 'customer_name_snapshot' && table === 'orders' && local.customer_id && local.customer_id === remote.customer_id) return true;
+            if (field === 'external_order_id' && table === 'orders' && local.source !== 'google_calendar'
+                && (local[field] === local.id || !local[field]) && (remote[field] === remote.id || !remote[field])) return true;
+            const a = local[field], b = remote[field];
+            if (['archived_at', 'calendar_start_at', 'calendar_end_at', 'completed_at'].includes(field) && a && b)
+              return Date.parse(a) === Date.parse(b) || a === b;
+            return same(a, b);
+          });
+        },
+        findCloudReceiveConflict(snapshot, allowKnownCloudUpdates = false) {
+          if (!this.hasMeaningfulLocalData() && !localStorage.getItem('momo_servicesConfigUpdatedAt')) return null;
           const local = this.buildCloudPayloads();
           // Missing IDs or filtered-out business rows are not proof of equality.
           const complete = local.orders.length === this.orders.length && local.expenses.length === this.expenses.length
             && local.customers.length === this.customers.length && local.inventory.length === this.inventory.length
             && local.prepaid_ledger.length === this.prepaidLedger.length
             && local.closeouts.length === Object.keys(this.closeoutRecords).length;
-          if (!complete) return false;
+          if (!complete) return { operation: 'protected' };
           const knownProfiles = new Set(local.crm_profiles.map(row => row.customer_id));
-          if (![...Object.keys(this.crmNotes), ...Object.keys(this.crmFormulas)].every(id => knownProfiles.has(id))) return false;
-          return Object.entries(local).every(([table, rows]) => {
+          if (![...Object.keys(this.crmNotes), ...Object.keys(this.crmFormulas)].every(id => knownProfiles.has(id))) return { operation: 'protected' };
+          for (const [table, rows] of Object.entries(local)) {
             const remote = new Map((snapshot[table] || []).map(row => [this.cloudRowKey(table, row), row]));
-            return rows.every(row => {
-              let other = remote.get(this.cloudRowKey(table, row));
-              if (!other || row.owner_id !== other.owner_id) return false;
-              // Linked orders use the customer's actual name, not the legacy display snapshot.
-              if (table === 'orders' && row.customer_id) other = { ...other, customer_name_snapshot: null };
-              const comparable = Object.fromEntries(Object.keys(row).map(key => [key, other[key]]));
-              return this.cloudFingerprint(row) === this.cloudFingerprint(comparable);
-            });
-          });
+            for (const row of rows) {
+              const key = this.cloudRowKey(table, row);
+              const other = remote.get(key);
+              if (!other && table === 'crm_profiles' && !row.notes && !Object.keys(row.formula || {}).length) continue;
+              if (this.comparableCloudRow(table, row, other)) continue;
+              if (allowKnownCloudUpdates && other && table !== 'prepaid_ledger') continue;
+              return this.makeVersionConflict(table, row, other || null, other ? 'review' : 'local_only').conflict;
+            }
+          }
+          return null;
         },
         setCloudReceiveReview(snapshot) {
           const recent = (rows, dateKey) => (rows || []).filter(row => row.sync_status !== 'cancelled')
@@ -8285,25 +8316,32 @@
         captureCloudBaseline(snapshot) {
           const baseline = {};
           const configs = this.versionedTableConfigs();
+          const local = this.buildCloudPayloads();
           Object.keys(configs).forEach(table => {
             baseline[table] = {};
+            const localByKey = new Map((local[table] || []).map(row => [this.cloudRowKey(table, row), row]));
             (snapshot[table] || []).forEach(row => {
-              baseline[table][this.cloudRowKey(table, row)] = {
+              const key = this.cloudRowKey(table, row);
+              const localRow = localByKey.get(key);
+              baseline[table][key] = {
                 version: Number(row.version) || 1,
                 fingerprint: this.cloudFingerprint(row),
+                localFingerprint: localRow ? this.cloudFingerprint(localRow) : null,
                 keyPayload: Object.fromEntries(configs[table].keys.map(key => [key, row?.[key]]))
               };
             });
           });
           this.cloudBaseline = markRaw(baseline);
         },
-        setCloudBaselineRow(table, row) {
+        setCloudBaselineRow(table, row, writtenPayload = null) {
           if (!this.cloudBaseline[table]) this.cloudBaseline[table] = {};
           const config = this.versionedTableConfigs()[table];
           const key = this.cloudRowKey(table, row);
           this.cloudBaseline[table][key] = {
             version: Number(row.version) || 1,
             fingerprint: this.cloudFingerprint(row),
+            localFingerprint: writtenPayload ? this.cloudFingerprint(writtenPayload)
+              : this.cloudBaseline[table][key]?.localFingerprint || null,
             keyPayload: Object.fromEntries(config.keys.map(field => [field, row?.[field]]))
           };
           this.applyLocalVersion(table, key, Number(row.version) || 1);
@@ -8415,13 +8453,14 @@
         cloudConflictFields(conflict = this.cloudConflict) {
           if (!conflict) return [];
           const configured = this.cloudConflictFieldConfigs()[conflict.table];
-          if (configured) return configured;
           const excluded = new Set(['owner_id', 'version', 'created_at', 'updated_at', 'id']);
           const keys = new Set([
             ...Object.keys(conflict.localPayload || {}),
             ...Object.keys(conflict.cloudRow || {})
           ]);
-          return [...keys].filter(key => !excluded.has(key)).map(key => [key, key]);
+          const labels = new Map(configured || []);
+          return [...new Set([...(labels.keys()), ...keys])].filter(key => !excluded.has(key))
+            .map(key => [key, labels.get(key) || key]);
         },
         normalizeCloudCompareValue(value) {
           if (value === undefined || value === null || value === '') return null;
@@ -8486,7 +8525,8 @@
           const config = this.versionedTableConfigs()[table];
           const key = this.cloudRowKey(table, payload);
           const baseline = this.cloudBaseline[table]?.[key];
-          if (baseline && baseline.fingerprint === this.cloudFingerprint(payload)) return false;
+          if (baseline && (baseline.localFingerprint || baseline.fingerprint) === this.cloudFingerprint(payload)) return false;
+          if (!baseline && table === 'crm_profiles' && !payload.notes && !Object.keys(payload.formula || {}).length) return false;
 
           if (!baseline) {
             const rows = await this.cloudRequest(table, {
@@ -8499,7 +8539,7 @@
               const cloudRow = await this.fetchCurrentCloudRow(table, payload);
               throw this.makeVersionConflict(table, payload, cloudRow);
             }
-            this.setCloudBaselineRow(table, rows[0]);
+            this.setCloudBaselineRow(table, rows[0], payload);
             return true;
           }
 
@@ -8519,39 +8559,14 @@
               this.setCloudBaselineRow(table, cloudRow);
               return this.syncVersionedRow(table, payload, true);
             }
-            if (cloudRow && cloudFingerprint === payloadFingerprint) {
-              this.setCloudBaselineRow(table, cloudRow);
+            if (cloudRow && (cloudFingerprint === payloadFingerprint || this.comparableCloudRow(table, payload, cloudRow))) {
+              this.setCloudBaselineRow(table, cloudRow, payload);
               return false;
             }
             throw this.makeVersionConflict(table, payload, cloudRow);
           }
-          this.setCloudBaselineRow(table, rows[0]);
+          this.setCloudBaselineRow(table, rows[0], payload);
           return true;
-        },
-        async forceOverwriteCloudRow(table, payload) {
-          const config = this.versionedTableConfigs()[table];
-          const rows = await this.cloudRequest(table, {
-            method: 'POST',
-            query: `on_conflict=${encodeURIComponent(config.conflict)}`,
-            body: [payload],
-            prefer: 'resolution=merge-duplicates,return=representation'
-          });
-          if (!Array.isArray(rows) || !rows.length) {
-            throw new Error('雲端覆蓋失敗，請稍後再試');
-          }
-          this.setCloudBaselineRow(table, rows[0]);
-          return rows[0];
-        },
-        async forceDeleteCloudRow(table, payload) {
-          const config = this.versionedTableConfigs()[table];
-          const filters = [`owner_id=eq.${encodeURIComponent(this.authUser.id)}`];
-          config.keys.forEach(field => filters.push(`${encodeURIComponent(field)}=eq.${encodeURIComponent(payload[field])}`));
-          await this.cloudRequest(table, {
-            method: 'DELETE',
-            query: filters.join('&'),
-            prefer: 'return=minimal'
-          });
-          if (this.cloudBaseline[table]) delete this.cloudBaseline[table][this.cloudRowKey(table, payload)];
         },
         clearQueuedCloudSync() {
           if (this.cloudSyncTimer) {
@@ -8581,64 +8596,6 @@
           this.cloudPendingWrite = null;
           localStorage.removeItem('momo_cloud_pending_write');
         },
-        buildPendingWriteConflict(snapshot = {}) {
-          const payloads = this.buildCloudPayloads();
-          for (const table of Object.keys(this.versionedTableConfigs())) {
-            const remoteByKey = new Map((snapshot[table] || []).map(row => [this.cloudRowKey(table, row), row]));
-            const localByKey = new Map((payloads[table] || []).map(row => [this.cloudRowKey(table, row), row]));
-            const keys = new Set([...remoteByKey.keys(), ...localByKey.keys()]);
-            for (const key of keys) {
-              const localPayload = localByKey.get(key) || {};
-              const cloudRow = remoteByKey.get(key) || null;
-              if (this.cloudFingerprint(localPayload) !== this.cloudFingerprint(cloudRow)) {
-                return {
-                  table,
-                  key,
-                  label: `${this.versionedTableConfigs()[table]?.label || table}（上次同步未完成）`,
-                  localPayload,
-                  cloudRow,
-                  operation: 'resume'
-                };
-              }
-            }
-          }
-          const remoteLedger = new Map((snapshot.prepaid_ledger || []).map(row => [String(row.id), this.cloudFingerprint(row)]));
-          const localLedger = payloads.prepaid_ledger || [];
-          const ledgerRow = localLedger.find(row => remoteLedger.get(String(row.id)) !== this.cloudFingerprint(row));
-          if (ledgerRow) {
-            return {
-              table: 'prepaid_ledger',
-              key: String(ledgerRow.id),
-              label: '儲值帳本（上次同步未完成）',
-              localPayload: ledgerRow,
-              cloudRow: (snapshot.prepaid_ledger || []).find(row => String(row.id) === String(ledgerRow.id)) || null,
-              operation: 'resume'
-            };
-          }
-          return null;
-        },
-        localVersionedChangePayloads(payloads = null) {
-          const source = payloads || this.buildCloudPayloads();
-          const changes = {};
-          Object.keys(this.versionedTableConfigs()).forEach(table => {
-            changes[table] = (source[table] || []).filter(row => {
-              const baseline = this.cloudBaseline[table]?.[this.cloudRowKey(table, row)];
-              return !baseline || baseline.fingerprint !== this.cloudFingerprint(row);
-            });
-          });
-          return changes;
-        },
-        async forceOverwriteLocalVersionedChanges() {
-          const changes = this.localVersionedChangePayloads();
-          let changed = 0;
-          for (const table of Object.keys(this.versionedTableConfigs())) {
-            for (const payload of changes[table] || []) {
-              await this.forceOverwriteCloudRow(table, payload);
-              changed += 1;
-            }
-          }
-          return changed;
-        },
         async syncVersionedChanges(payloads) {
           let changed = 0;
           for (const table of Object.keys(this.versionedTableConfigs())) {
@@ -8655,7 +8612,8 @@
           return Object.keys(this.versionedTableConfigs()).some(table =>
             (payloads[table] || []).some(row => {
               const baseline = this.cloudBaseline[table]?.[this.cloudRowKey(table, row)];
-              return !baseline || baseline.fingerprint !== this.cloudFingerprint(row);
+              if (!baseline && table === 'crm_profiles' && !row.notes && !Object.keys(row.formula || {}).length) return false;
+              return !baseline || (baseline.localFingerprint || baseline.fingerprint) !== this.cloudFingerprint(row);
             })
           );
         },
@@ -8665,7 +8623,8 @@
         },
         async checkRemoteVersions() {
           if (this.storageRecoveryBlocked || this.cloudRestorePending || this.cloudPendingWrite || this.cloudSyncTimer
-            || !this.cloudReady || this.cloudApplying || this.cloudSyncInFlight || this.cloudConflict || document.hidden) return;
+            || !this.online || !this.cloudReady || this.cloudApplying || this.cloudSyncInFlight || this.cloudConflict || this.cloudVersionChecking || document.hidden) return;
+          this.cloudVersionChecking = true;
           try {
             const configs = this.versionedTableConfigs();
             let changed = false;
@@ -8686,15 +8645,27 @@
               return;
             }
             const snapshot = await this.fetchCloudSnapshot();
+            if (this.cloudPendingWrite || this.cloudSyncTimer || this.cloudSyncInFlight || this.cloudConflict || this.cloudRestorePending) return;
+            if (this.findCloudReceiveConflict(snapshot, true)) {
+              this.setCloudReceiveReview(snapshot);
+              return;
+            }
             this.applyCloudSnapshot(snapshot);
+            this.cloudLastSync = new Date().toISOString();
+            localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
             this.cloudMessage = `已接收其他裝置更新 · ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
             this.showToast('已載入另一台裝置的最新資料');
           } catch (error) {
             console.warn('Remote version check skipped:', error);
+          } finally {
+            this.cloudVersionChecking = false;
           }
         },
         applyCloudSnapshot(snapshot, options = {}) {
           if (this.cloudRestorePending && !options.force) return false;
+          const properties = ['customers', 'orders', 'prepaidLedger', 'expenses', 'inventory', 'crmNotes', 'crmFormulas', 'closeoutRecords', 'servicesConfig'];
+          const previous = Object.fromEntries(properties.map(key => [key, this[key]]));
+          let servicesUpdatedAt = localStorage.getItem('momo_servicesConfigUpdatedAt');
           this.cloudApplying = true;
           try {
             this.customers = (snapshot.customers || []).map(row => ({
@@ -8816,13 +8787,34 @@
                 .filter(Boolean)
                 .sort()
                 .pop();
-              if (latestServiceConfigUpdate) {
-                localStorage.setItem('momo_servicesConfigUpdatedAt', latestServiceConfigUpdate);
+              if (latestServiceConfigUpdate && (!options.only || options.only.table === 'service_configs')) servicesUpdatedAt = latestServiceConfigUpdate;
+            }
+            if (options.only) {
+              const { table, key } = options.only;
+              const substitutions = {
+                customers: ['customers'], orders: ['orders'], expenses: ['expenses'], inventory: ['inventory'],
+                service_configs: ['servicesConfig'], closeouts: ['closeoutRecords'], crm_profiles: ['crmNotes', 'crmFormulas']
+              }[table] || [];
+              for (const field of properties) {
+                if (!substitutions.includes(field)) this[field] = previous[field];
+                else if (Array.isArray(previous[field])) {
+                  const keyField = table === 'service_configs' ? 'name' : 'id';
+                  const replacement = this[field].find(row => row[keyField] === key);
+                  if (!replacement) throw new Error('雲端沒有這筆資料，未刪除本機紀錄');
+                  this[field] = previous[field].map(row => row[keyField] === key ? replacement : row);
+                  if (!previous[field].some(row => row[keyField] === key)) this[field].push(replacement);
+                } else {
+                  if (!Object.hasOwn(this[field], key)) throw new Error('雲端沒有這筆資料，未刪除本機紀錄');
+                  this[field] = { ...previous[field], [key]: this[field][key] };
+                }
               }
             }
-            this.captureCloudBaseline(snapshot);
-            this.saveToLocalStorage();
+            this.writeLocalStorageAtomically(this.buildBusinessStorageEntries(servicesUpdatedAt));
+            if (!options.only) this.captureCloudBaseline(snapshot);
             return true;
+          } catch (error) {
+            Object.assign(this, previous);
+            throw error;
           } finally {
             this.cloudApplying = false;
           }
@@ -8848,22 +8840,7 @@
             const snapshot = checkedSnapshot || await this.fetchCloudSnapshot();
             const cloudHasData = this.cloudSnapshotHasData(snapshot);
             const migratedHere = localStorage.getItem(this.cloudMigrationKey()) === '1';
-            if (migratedHere && this.cloudPendingWrite) {
-              this.createPreCloudBackup();
-              this.captureCloudBaseline(snapshot);
-              const pendingConflict = this.buildPendingWriteConflict(snapshot);
-              if (pendingConflict) {
-                this.cloudReady = true;
-                this.cloudMigrationNeeded = false;
-                this.cloudConflict = pendingConflict;
-                this.cloudStatus = 'conflict';
-                this.cloudMessage = '偵測到上次未完成的同步；為避免覆蓋本機資料，請選擇保留本機或載入雲端';
-                this.showToast('上次同步尚未完成，本機資料已保留且未被雲端覆蓋', 'warning', 9000);
-                return;
-              }
-              this.clearCloudPendingWrite();
-            }
-            if (cloudHasData && !migratedHere && !this.canReceiveExistingCloud(snapshot)) {
+            if (cloudHasData && this.findCloudReceiveConflict(snapshot, migratedHere && !this.cloudPendingWrite)) {
               this.setCloudReceiveReview(snapshot);
               return;
             }
@@ -8871,6 +8848,7 @@
             if (cloudHasData) {
               if (!localStorage.getItem(this.cloudMigrationKey())) this.createPreCloudBackup();
               this.applyCloudSnapshot(snapshot);
+              this.clearCloudPendingWrite();
               localStorage.setItem(this.cloudMigrationKey(), '1');
               this.cloudReady = true;
               this.cloudMigrationNeeded = false;
@@ -9094,6 +9072,7 @@
             return false;
           }
           this.cloudSyncInFlight = true;
+          const pendingAtStart = this.cloudPendingWrite;
           this.cloudStatus = 'syncing';
           this.cloudMessage = initialMigration ? '正在搬移本機資料到 Supabase…' : '正在同步雲端資料…';
           try {
@@ -9124,7 +9103,7 @@
             this.cloudMessage = `雲端已同步 · ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
             this.runIntegrityCheck(false);
             await this.createAutomaticBackup({ force: true, silent: true });
-            this.clearCloudPendingWrite();
+            if (this.cloudPendingWrite === pendingAtStart) this.clearCloudPendingWrite();
             return true;
           } catch (error) {
             console.error('Cloud sync failed:', error);
@@ -9213,40 +9192,147 @@
             return false;
           }
         },
-        async useCloudConflictVersion() {
-          this.clearQueuedCloudSync();
-          this.cloudConflict = null;
-          const success = await this.reloadCloudData();
-          if (success) this.clearCloudPendingWrite();
+        async openCloudReceiveConflict() {
+          const owner = this.authUser?.id;
+          if (!owner || this.cloudStatus === 'syncing' || this.cloudRestorePending || this.storageRecoveryBlocked) return;
+          try {
+            const snapshot = await this.fetchCloudSnapshot();
+            if (this.authUser?.id !== owner || this.cloudRestorePending || this.storageRecoveryBlocked) return;
+            const conflict = this.findCloudReceiveConflict(snapshot);
+            if (!conflict) {
+              await this.initializeCloudData(snapshot);
+              return;
+            }
+            if (!conflict.table) {
+              this.showToast('本機有無法比對的資料，兩邊都已保留。請先下載本機備份檔再檢查。', 'warning', 8000);
+              return;
+            }
+            this.cloudConflict = conflict;
+          } catch (error) {
+            this.showToast('現在無法讀取雲端差異，本機資料未變更。', 'error');
+          }
         },
-        async keepLocalConflictVersion() {
+        downloadCloudReviewHistory() {
+          if (!this.authUser?.id) return;
+          const prefix = `momo_cloud_review_${this.authUser.id}_`;
+          const rows = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (key?.startsWith(prefix)) {
+              const row = safeParse(localStorage.getItem(key), null);
+              if (row) rows.push(row);
+            }
+          }
+          if (!rows.length) {
+            this.showToast('這台裝置尚無已確認的差異紀錄', 'info');
+            return;
+          }
+          const url = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' }));
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = 'MOMO_同步差異備查.json';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+        },
+        canResolveCloudConflict(conflict, side) {
+          if (!conflict?.table || ['delete', 'protected'].includes(conflict.operation) || conflict.table === 'prepaid_ledger') return false;
+          if (side === 'cloud' && !conflict.cloudRow) return false;
+          if (conflict.table === 'orders') {
+            if (![conflict.localPayload, conflict.cloudRow].filter(Boolean).every(row =>
+              MomoCore.isDirectPayment(row.payment_method) && !row.correction_slip && row.sync_status !== 'cancelled')) return false;
+          }
+          return true;
+        },
+        async deferCloudConflict() {
+          const owner = this.authUser?.id;
+          try {
+            if (!this.cloudReceiveReview) {
+              const snapshot = await this.fetchCloudSnapshot();
+              if (this.authUser?.id !== owner) return;
+              this.setCloudReceiveReview(snapshot);
+            }
+            this.cloudConflict = null;
+          } catch (error) {
+            this.showToast('無法更新雲端預覽；未改動帳目。', 'error');
+          }
+        },
+        useCloudConflictVersion() {
+          return this.confirmCloudConflictChoice('cloud');
+        },
+        keepLocalConflictVersion() {
+          return this.confirmCloudConflictChoice('local');
+        },
+        confirmCloudConflictChoice(side) {
           const conflict = this.cloudConflict;
-          if (!conflict) return;
+          if (!this.canResolveCloudConflict(conflict, side)) return;
+          const label = side === 'cloud' ? '採用雲端這一筆' : conflict.cloudRow ? '上傳本機這一筆' : '將這一筆新增到雲端';
+          this.showConfirm(`只處理「${this.cloudConflictSummaryText(conflict)}」。會先保留這一筆的兩個版本，不會刪除紀錄或修改其他筆。`,
+            () => this.resolveSingleCloudConflict(conflict, side),
+            { title: label, tone: 'warning', confirmLabel: '確認，只處理這筆' });
+        },
+        async resolveSingleCloudConflict(conflict, side) {
+          if (!this.authUser || !this.canResolveCloudConflict(conflict, side) || this.cloudSyncInFlight) return false;
+          const { table, key } = conflict;
+          const config = this.versionedTableConfigs()[table];
           this.clearQueuedCloudSync();
           this.cloudStatus = 'syncing';
-          this.cloudMessage = '正在用本機版本覆蓋所有待同步資料…';
           try {
-            if (conflict.operation === 'delete') {
-              await this.forceDeleteCloudRow(conflict.table, conflict.localPayload);
+            const owner = this.authUser.id;
+            const snapshot = await this.fetchCloudSnapshot();
+            if (this.authUser?.id !== owner || this.cloudRestorePending || this.storageRecoveryBlocked)
+              throw new Error('裝置的登入或資料保護狀態已改變，未套用差異。');
+            const localRow = (this.buildCloudPayloads()[table] || []).find(row => this.cloudRowKey(table, row) === key);
+            const current = (snapshot[table] || []).find(row => this.cloudRowKey(table, row) === key);
+            if (!localRow || !this.comparableCloudRow(table, conflict.localPayload, localRow)
+                || Boolean(conflict.cloudRow) !== Boolean(current)
+                || (current && (!this.comparableCloudRow(table, conflict.cloudRow, current) || current.version !== conflict.cloudRow.version))) {
+              if (localRow) this.cloudConflict = this.makeVersionConflict(table, localRow, current || null, current ? 'review' : 'local_only').conflict;
+              throw new Error('這一筆的版本已更新，請再比對一次。');
             }
-            const payloads = this.buildCloudPayloads();
-            const changed = await this.forceOverwriteLocalVersionedChanges();
-            await this.upsertCloudRows('prepaid_ledger', payloads.prepaid_ledger, 'id', true);
+            const archiveKey = `momo_cloud_review_${owner}_${this.generateStableId('row')}`;
+            this.writeLocalStorageAtomically([[archiveKey, JSON.stringify({ table, key, localRow, cloudRow: current || null, at: new Date().toISOString() })]]);
+            if (side === 'cloud') {
+              if (table === 'orders' && (this.prepaidLedger.some(row => row.sourceOrderId === localRow.id)
+                  || (snapshot.prepaid_ledger || []).some(row => row.source_order_id === current.id))) {
+                throw new Error('這筆訂單有儲值分錄，需一起對帳；原始紀錄未修改。');
+              }
+              if (table === 'orders' && current.customer_id && !this.rawCustomerMap[current.customer_id]) {
+                throw new Error('請先核對這筆訂單對應的顧客資料。');
+              }
+              this.applyCloudSnapshot(snapshot, { only: conflict });
+            } else {
+              if (table === 'orders' && (this.prepaidLedger.some(row => row.sourceOrderId === localRow.id)
+                  || (snapshot.prepaid_ledger || []).some(row => row.source_order_id === localRow.id))) {
+                throw new Error('這筆訂單有儲值分錄，不能單獨上傳。');
+              }
+              if (table === 'orders' && !current && localRow.external_order_id && snapshot.orders.some(row =>
+                String(row.external_order_id || '').toLowerCase() === String(localRow.external_order_id).toLowerCase())) {
+                throw new Error('相同的 Order ID 已在雲端，未新增重複業績。');
+              }
+              let written;
+              if (current) {
+                const filters = [`owner_id=eq.${encodeURIComponent(owner)}`, `version=eq.${Number(current.version)}`];
+                for (const field of config.keys) filters.push(`${field}=eq.${encodeURIComponent(localRow[field])}`);
+                written = await this.cloudRequest(table, {
+                  method: 'PATCH', query: filters.join('&'), body: this.editableCloudBody(config, localRow), prefer: 'return=representation'
+                });
+              } else {
+                written = await this.cloudRequest(table, {
+                  method: 'POST', query: `on_conflict=${encodeURIComponent(config.conflict)}`,
+                  body: [{ ...localRow, version: 1 }], prefer: 'resolution=ignore-duplicates,return=representation'
+                });
+              }
+              if (!Array.isArray(written) || !written.length) throw new Error('雲端版本變動，這筆未寫入，請重新比對。');
+            }
             this.cloudConflict = null;
-            this.cloudReady = true;
-            this.cloudStatus = 'synced';
-            this.cloudLastSync = new Date().toISOString();
-            localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
-            this.clearCloudPendingWrite();
-            this.cloudMessage = `已用本機覆蓋雲端 ${changed} 筆 · ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
-            this.recordOperation('cloud_conflict_overwrite', '保留本機並覆蓋雲端', `${conflict.label} 衝突已處理；覆蓋待同步資料 ${changed} 筆`, { table: conflict.table, key: conflict.key, changed });
-            this.showToast(`已保留本機版本並覆蓋雲端 ${changed} 筆`);
+            await this.initializeCloudData();
+            return true;
           } catch (error) {
-            console.error('Cloud conflict overwrite failed:', error);
-            this.cloudConflict = conflict;
             this.cloudStatus = 'conflict';
-            this.cloudMessage = '覆蓋雲端失敗，請確認網路後再試';
-            this.showToast(`覆蓋雲端失敗：${error.message}`, 'error', 7000);
+            this.showToast(error.message || '無法處理這筆差異，請重試。', 'error', 8000);
+            return false;
           }
         },
         async migrateLocalDataToSupabase() {
@@ -9300,15 +9386,16 @@
           try {
             await this.restoreSupabaseSession();
             const snapshot = await this.fetchCloudSnapshot();
-            const needsSafeReceive = !discardRestoredLocal && (this.cloudReceiveReview || this.cloudPendingWrite
-              || localStorage.getItem(this.cloudMigrationKey()) !== '1');
-            if (needsSafeReceive && (!this.cloudSnapshotHasData(snapshot) || !this.canReceiveExistingCloud(snapshot))) {
+            const established = localStorage.getItem(this.cloudMigrationKey()) === '1';
+            if (!discardRestoredLocal && this.findCloudReceiveConflict(snapshot,
+              established && !this.cloudReceiveReview && !this.cloudPendingWrite)) {
               this.setCloudReceiveReview(snapshot);
               this.showToast('兩邊資料都已保留，請到資料安全查看雲端明細', 'info');
               return false;
             }
             this.createPreCloudBackup();
             this.applyCloudSnapshot(snapshot, { force: discardRestoredLocal });
+            this.clearCloudPendingWrite();
             if (discardRestoredLocal) this.clearCloudRestorePending();
             this.startCloudVersionPolling();
             localStorage.setItem(this.cloudMigrationKey(), '1');

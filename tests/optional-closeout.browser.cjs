@@ -114,6 +114,17 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
       await page.getByRole('button',{name:'打開雲端業績'}).click();
       await page.getByRole('heading',{name:'雲端業績（唯讀）'}).waitFor();
       await page.getByText('雲端測試剪髮',{exact:true}).waitFor();
+      await page.evaluate(() => {
+        const app = window.__MOMO_QA_APP__;
+        app.cloudConflict = app.makeVersionConflict('expenses',
+          {id:'expense-fixture', amount:250, expense_date:'2026-07-02'},
+          {id:'expense-fixture', amount:400, expense_date:'2026-07-02', version:2}, 'review').conflict;
+      });
+      const conflict = page.getByRole('dialog',{name:'資料版本需要選擇'});
+      await conflict.getByRole('button',{name:'採用雲端這一筆'}).click();
+      await page.getByRole('button',{name:'確認，只處理這筆'}).waitFor();
+      await page.getByRole('button',{name:'取消',exact:true}).click();
+      await conflict.getByRole('button',{name:'暫不決定'}).click();
       await page.getByRole('button',{name:'切回本機版'}).click();
       await page.getByText('目前顯示本機版，和雲端未合併。').waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),localOrders);
