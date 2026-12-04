@@ -245,9 +245,21 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   assert.equal(screen._calendarSyncPromise, null);
   const fullPage = Array.from({ length: 1000 }, (_, id) => ({ id }));
   let calls = 0;
-  await assert.rejects(fetchRows.call({ cloudRequest: async () => { calls++; return fullPage; } }, 'orders'), /分頁重複/);
+  const cloudPages = { authUser:{id:'fixture-owner'}, versionedTableConfigs:appMethod('versionedTableConfigs') };
+  await assert.rejects(fetchRows.call({ ...cloudPages, cloudRequest: async () => { calls++; return fullPage; } }, 'orders'), /分頁重複/);
   assert.equal(calls, 2);
-  const result = await fetchRows.call({ cloudRequest: async (_, { range }) => range.startsWith('0-') ? fullPage : [{ id: 1000 }] }, 'orders');
-  assert.equal(result.length, 1001);
+  const paginatedOrders = Array.from({ length: 1846 }, (_, id) => ({ id: 'o' + String(id).padStart(4, '0') }));
+  const offsets = [];
+  const result = await fetchRows.call({ ...cloudPages, cloudRequest: async (_, { query }) => {
+    const params = new URLSearchParams(query);
+    assert.equal(params.get('order'), 'id.asc');
+    assert.equal(params.get('owner_id'), 'eq.fixture-owner');
+    const offset = Number(params.get('offset'));
+    offsets.push(offset);
+    return paginatedOrders.slice(offset, offset + 500);
+  } }, 'orders');
+  assert.deepEqual(offsets, [0, 500, 1000, 1500, 1846]);
+  assert.equal(result.length, 1846);
+  assert.equal(result.at(-1).id, 'o1845');
   console.log('memory guard tests passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
