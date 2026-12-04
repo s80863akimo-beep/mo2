@@ -85,6 +85,28 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
         app.selectedMonth = '07';
       });
       await page.getByRole('heading',{name:'本機與雲端資料不同'}).waitFor();
+      const safety = page.locator('.momo-safety-page');
+      assert.equal(await safety.getByRole('button',{name:'重新檢查'}).count(),1);
+      assert.equal(await safety.getByRole('button',{name:'從檔案還原',exact:true}).count(),0);
+      await safety.getByRole('button',{name:/備份與還原/}).click();
+      await safety.getByRole('button',{name:'下載備份檔',exact:true}).waitFor();
+      await safety.getByRole('button',{name:'從檔案還原',exact:true}).waitFor();
+      const preImport = await page.evaluate(() => localStorage.getItem('momo_orders'));
+      const filePayload = JSON.stringify({
+        schemaVersion:2, createdAt:'2026-07-06T12:00:00Z',
+        momo_orders:[{id:'restore-fixture',date:'2026-07-06',customerId:'cust-a',customerName:'備份測試',serviceName:'剪髮',amount:600,paymentMethod:'現金'}],
+        momo_customers:[{id:'cust-a',name:'備份測試'}],
+        momo_expenses:[], momo_inventory:[], momo_prepaidLedger:[], momo_crmNotes:{}
+      });
+      await safety.locator('input[type=file]').setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(filePayload)});
+      await page.getByRole('heading',{name:'預覽備份檔'}).waitFor();
+      await page.getByText('fixture.json', {exact:false}).waitFor();
+      assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),preImport);
+      await page.getByRole('button',{name:'取消',exact:true}).click();
+      assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),preImport);
+      await safety.getByRole('button',{name:/進階工具/}).click();
+      await safety.getByRole('button',{name:'版本與診斷'}).click();
+      await safety.getByRole('button',{name:'下載診斷報告'}).waitFor();
       await page.getByText('查看雲端最新明細（唯讀）').click();
       await page.getByText('2026-07-03 · 雲端測試剪髮').waitFor();
       assert.equal(await page.evaluate(() => window.__MOMO_QA_APP__.orders.some(row => row.id === 'cloud-new')),false);
