@@ -24,6 +24,8 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
         return route.abort();
       });
       await ctx.addInitScript(({date, record}) => {
+        if (localStorage.getItem('momo_fixture_initialized')) return;
+        localStorage.setItem('momo_fixture_initialized', '1');
         localStorage.setItem('momo_closeoutRecords', JSON.stringify({[date]: record}));
         localStorage.setItem('momo_orders', JSON.stringify([{id:'fixture', date:'2026-07-02', customerName:'測試', serviceName:'剪髮', paymentMethod:'現金', amount:600}]));
         localStorage.setItem('momo_expenses', JSON.stringify([{id:'expense-fixture', date:'2026-07-02', category:'進貨', notes:'測試材料', paymentMethod:'非現金', amount:250}]));
@@ -138,16 +140,64 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
           {id:'cloud-replace',owner_id:'fixture-owner',order_date:'2026-07-03',service_name:'雲端帳目',customer_name_snapshot:'測試',amount:1200,payment_method:'現金',source:'manual',category:null,cash_amount:null}
         ],prepaid_ledger:[],expenses:[],inventory:[],crm_profiles:[],closeouts:[],service_configs:[]};
         app.fetchCloudSnapshot = async () => current;
-        app.cloudRequest = async () => { throw new Error('Replace must not write to the cloud'); };
+        window.cloudCalls = [];
+        app.cloudRequest = async (table, options = {}) => {
+          if (table === 'data_backups' && (!options.method || options.method === 'GET')) return [];
+          window.cloudCalls.push([table, options.method]);
+          throw new Error('Unexpected cloud API call');
+        };
+        window.failDeviceWrite = true;
+        const originalWrite = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+          if (key === 'momo_restore_in_progress' && JSON.parse(value).version === 1)
+            throw new DOMException('Legacy journal would exceed phone quota', 'QuotaExceededError');
+          if (key === 'momo_orders' && window.failDeviceWrite && value.includes('cloud-replace'))
+            throw new DOMException('Simulated storage limit', 'QuotaExceededError');
+          return originalWrite.call(this, key, value);
+        };
       });
       await page.getByRole('button',{name:'看雲端業績'}).click();
       await page.getByRole('button',{name:'使用雲端覆蓋這台',exact:true}).click();
       await page.getByRole('heading',{name:'使用雲端覆蓋這台裝置'}).waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),localOrders);
       await page.getByRole('button',{name:'備份後覆蓋這台'}).click();
-      await page.getByText('已改用雲端版本，並保留覆蓋前的本機快照').waitFor();
+      await page.getByRole('dialog',{name:'使用雲端覆蓋這台裝置'}).getByRole('alert').getByText(/寫入這台裝置.*原資料已回復/).waitFor();
+      assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),localOrders);
+      assert.equal(await page.evaluate(() => localStorage.getItem('momo_expenses')),originalExpenses);
+      assert.equal(await page.evaluate(() => localStorage.getItem('momo_restore_in_progress')),null);
+      await page.evaluate(() => { window.failDeviceWrite = false; });
+      await page.getByRole('button',{name:'備份後覆蓋這台'}).click();
+      await page.getByText('已改用雲端版本，並保留這台裝置的舊資料').waitFor();
       assert.equal(await page.evaluate(() => window.__MOMO_QA_APP__.orders[0].id),'cloud-replace');
-      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_backup_snapshots')).some(snapshot => snapshot.reason === 'pre_cloud_replace' && snapshot.payload.momo_orders.some(row => row.id === 'fixture'))),true);
+      assert.equal(await page.evaluate(async () => {
+        const app = window.__MOMO_QA_APP__;
+        const entries = await app.deviceRecoveryStore('readonly', store => store.getAll());
+        return entries.some(archive => archive.reason === 'pre_cloud_replace' && archive.payload.momo_orders.some(row => row.id === 'fixture'));
+      }), true);
+      await page.evaluate(() => { window.__MOMO_QA_APP__.activeTab = 'safety'; });
+      if (!(await safety.getByRole('button',{name:'從檔案還原',exact:true}).isVisible()))
+        await safety.getByRole('button',{name:/備份與還原/}).click();
+      await safety.locator('input[type=file]').setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(filePayload)});
+      await page.getByRole('heading',{name:'預覽備份檔'}).waitFor();
+      await page.getByRole('button',{name:'確認還原到本機'}).click();
+      await page.getByText('備份已還原到本機；雲端同步已暫停',{exact:true}).waitFor();
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_orders'))[0].id),'restore-fixture');
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_cloud_restore_pending')).source),'json_import_restore');
+      assert.deepEqual(await page.evaluate(() => window.cloudCalls),[]);
+      const downloaded = page.waitForEvent('download');
+      await safety.getByRole('button',{name:'下載覆蓋前的保護副本'}).click();
+      assert.match((await downloaded).suggestedFilename(), /裝置保護副本.*\.json$/);
+      await page.evaluate(async () => {
+        const app = window.__MOMO_QA_APP__;
+        const archive = await app.archiveDeviceBeforeReplacement('simulated_browser_interruption');
+        localStorage.setItem('momo_restore_in_progress', JSON.stringify({version:2,id:archive.id,startedAt:archive.time}));
+        localStorage.setItem('momo_orders', '[]');
+        localStorage.removeItem('momo_cloud_restore_pending');
+      });
+      await page.reload();
+      await page.waitForFunction(() => window.__MOMO_QA_APP__?.orders?.[0]?.id === 'restore-fixture');
+      assert.equal(await page.evaluate(() => localStorage.getItem('momo_restore_in_progress')),null);
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_cloud_restore_pending')).source),'json_import_restore');
       await ctx.close();
       console.log('Optional closeout passed at width', width);
     }

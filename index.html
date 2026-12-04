@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-verified-backup-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-device-recovery-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.04-verified-backup-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.04-device-recovery-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-verified-backup-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-device-recovery-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1104,10 +1104,11 @@
             <div class="flex flex-wrap gap-2">
               <button type="button" @click="refreshCloudOrdersView" :disabled="cloudOrdersRefreshing" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black disabled:opacity-50">{{ cloudOrdersRefreshing ? '讀取中…' : '更新雲端顯示' }}</button>
               <button type="button" @click="openCloudReceiveConflict" class="min-h-[38px] px-3 rounded-xl border border-amber-200 text-xs font-black">核對資料差異</button>
-              <button type="button" @click="requestCloudDeviceReplace" class="min-h-[38px] px-3 rounded-xl border border-rose-200 text-rose-700 text-xs font-black">使用雲端覆蓋這台</button>
+              <button type="button" @click="requestCloudDeviceReplace" :disabled="deviceRecoveryBusy || cloudStatus === 'loading'" class="min-h-[38px] px-3 rounded-xl border border-rose-200 text-rose-700 text-xs font-black disabled:opacity-50">使用雲端覆蓋這台</button>
               <button type="button" @click="showLocalOrdersDuringReview = true" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">切回本機版</button>
             </div>
           </header>
+          <p v-if="deviceRecoveryError" role="alert" class="px-4 py-3 bg-rose-50 text-sm text-rose-800">{{ deviceRecoveryError }}</p>
           <p v-if="!cloudOrdersForPeriod.length" class="p-4 text-sm text-slate-500">雲端在這段期間沒有已入帳的業績。</p>
           <ul v-else class="divide-y divide-slate-100">
             <li v-for="row in cloudOrdersForPeriod.slice(0, cloudOrdersVisibleLimit)" :key="row.id" class="px-4 py-3 sm:px-6 flex items-center justify-between gap-3">
@@ -3311,10 +3312,12 @@
                   <p class="mt-1 text-xs text-slate-500">選檔後先預覽；確認還原才會變更本機資料。</p>
                   <div class="mt-3 flex flex-wrap gap-2">
                     <button type="button" @click="exportBackup" class="min-h-[44px] px-4 rounded-xl bg-slate-900 text-white text-xs font-black">下載備份檔</button>
-                    <button type="button" @click="$refs.safetyBackupFile.click()" class="min-h-[44px] px-4 rounded-xl border border-slate-200 text-xs font-black">從檔案還原</button>
-                    <button v-if="authUser" type="button" @click="requestCloudDeviceReplace" class="min-h-[44px] px-4 rounded-xl border border-rose-200 text-rose-700 text-xs font-black">使用雲端覆蓋這台</button>
+                    <button type="button" @click="$refs.safetyBackupFile.click()" :disabled="deviceRecoveryBusy" class="min-h-[44px] px-4 rounded-xl border border-slate-200 text-xs font-black disabled:opacity-50">從檔案還原</button>
+                    <button v-if="authUser" type="button" @click="requestCloudDeviceReplace" :disabled="deviceRecoveryBusy || cloudStatus === 'loading'" class="min-h-[44px] px-4 rounded-xl border border-rose-200 text-rose-700 text-xs font-black disabled:opacity-50">使用雲端覆蓋這台</button>
+                    <button type="button" @click="downloadLastDeviceRecovery" :disabled="deviceRecoveryBusy" class="min-h-[44px] px-4 rounded-xl border border-slate-200 text-xs font-black disabled:opacity-50">下載覆蓋前的保護副本</button>
                     <input ref="safetyBackupFile" type="file" @change="importBackup" accept=".json,application/json" class="hidden">
                   </div>
+                  <p v-if="deviceRecoveryError || storageRecoveryBlocked" role="alert" class="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{{ deviceRecoveryError || '本機有尚未完成的回復，已暫停同步。請保留瀏覽器資料，試著下載保護副本。' }}</p>
                 </section>
           <section class="safety-cloud-panel safety-maintenance-subsection">
             <div class="safety-panel-header px-4 py-4 sm:px-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -3382,7 +3385,7 @@
               <p class="mt-1 text-xs font-bold text-amber-700/80">系統已暫停雲端同步，避免舊資料自動回灌。先下載目前 JSON 留存；若要放棄還原版本，再載回雲端。</p>
               <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <button @click="exportBackup" class="min-h-[38px] px-4 rounded-xl bg-white border border-amber-200 text-amber-800 text-[11px] font-black">下載目前 JSON</button>
-                <button @click="requestCloudDeviceReplace" class="min-h-[38px] px-4 rounded-xl bg-amber-600 text-white text-[11px] font-black">備份本機後載回雲端</button>
+                <button @click="requestCloudDeviceReplace" :disabled="deviceRecoveryBusy || cloudStatus === 'loading'" class="min-h-[38px] px-4 rounded-xl bg-amber-600 text-white text-[11px] font-black disabled:opacity-50">備份本機後載回雲端</button>
               </div>
             </div>
             <div v-else-if="cloudMigrationNeeded" class="p-8 text-center">
@@ -3910,7 +3913,7 @@
           </p>
           <div class="momo-dialog-footer momo-form-footer cloud-conflict-footer flex flex-wrap border-t border-amber-100 shrink-0 bg-white">
             <button @click="deferCloudConflict" :disabled="cloudStatus === 'syncing'" class="momo-form-secondary min-h-[48px] px-3 text-xs font-black">暫不決定</button>
-            <button @click="requestCloudDeviceReplace" :disabled="['syncing','loading'].includes(cloudStatus)" class="momo-form-secondary min-h-[48px] px-3 text-rose-700 text-xs font-black">使用雲端覆蓋這台</button>
+            <button @click="requestCloudDeviceReplace" :disabled="deviceRecoveryBusy || ['syncing','loading'].includes(cloudStatus)" class="momo-form-secondary min-h-[48px] px-3 text-rose-700 text-xs font-black">使用雲端覆蓋這台</button>
             <button v-if="canResolveCloudConflict(cloudConflict, 'cloud')" @click="useCloudConflictVersion" :disabled="cloudStatus === 'syncing'" class="momo-form-secondary min-h-[48px] px-3 text-xs font-black">採用雲端這一筆</button>
             <button v-if="canResolveCloudConflict(cloudConflict, 'local')" @click="keepLocalConflictVersion" :disabled="cloudStatus === 'syncing'" class="momo-state-button momo-form-warning min-h-[48px] px-3 text-xs font-black">{{ cloudConflict.cloudRow ? '上傳本機這一筆' : '新增這筆到雲端' }}</button>
           </div>
@@ -4029,6 +4032,7 @@
                        autocomplete="off">
               </label>
               <p v-else class="cloud-restore-blocked-copy">備份沒有通過驗證。請查看上方原因；目前裝置的帳目尚未變更。</p>
+              <p v-if="cloudBackupStatus === 'error' && cloudBackupError" role="alert" class="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{{ cloudBackupError }}</p>
             </section>
           </div>
 
@@ -4070,6 +4074,7 @@
           </div>
           <div class="momo-dialog-body momo-form-body momo-confirm-body p-6">
             <p id="confirm-dialog-message" class="momo-confirm-message text-sm font-bold text-slate-700 leading-relaxed whitespace-pre-line">{{ confirmModal.message }}</p>
+            <p v-if="confirmModal.error" role="alert" class="mt-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">{{ confirmModal.error }}</p>
           </div>
           <div class="momo-dialog-footer momo-form-footer momo-confirm-footer grid grid-cols-2 border-t border-orange-100">
             <button @click="closeConfirm"
@@ -4209,9 +4214,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.04-verified-backup-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.04-device-recovery-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.04-verified-backup-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.04-device-recovery-1"></script>
 </body>
 </html>
