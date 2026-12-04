@@ -54,6 +54,13 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   assert.equal(cloudContext.canReceiveExistingCloud(cloud),false);
   assert.equal(await appMethod('pushCloudSnapshot').call(cloudContext,true),false);
   assert.equal(cloudContext.cloudSyncInFlight,false);
+  const cloudOrders = Array.from({length:24}, (_, i) => ({id:'cloud-'+i, order_date:'2026-01-04', service_name:'剪髮', amount:600}));
+  const snapshot = {...cloud, orders:[...cloudOrders, {id:'other', order_date:'2025-12-01'}, {id:'cancelled', order_date:'2026-01-04', sync_status:'cancelled'}]};
+  cloudContext.fetchCloudSnapshot = async()=>snapshot;
+  assert.equal(await appMethod('refreshCloudOrdersView').call(cloudContext),true);
+  assert.equal(cloudContext.cloudReceiveReview.orders.length,16);
+  assert.equal(appMethod('cloudOrdersForPeriod').call({...cloudContext, cloudOrdersPeriod:'2026-01-'}).length,24);
+  assert.equal(cloudContext.orders.length,0);
   const production = 'https://mo2-z7d1.onrender.com';
   const configCalls = [];
   const login = {

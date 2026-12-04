@@ -81,11 +81,20 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
           expenses:[]
         });
         app.activeTab = 'safety';
+        app.selectedYear = '2026';
+        app.selectedMonth = '07';
       });
       await page.getByRole('heading',{name:'本機與雲端資料不同'}).waitFor();
       await page.getByText('查看雲端最新明細（唯讀）').click();
       await page.getByText('2026-07-03 · 雲端測試剪髮').waitFor();
       assert.equal(await page.evaluate(() => window.__MOMO_QA_APP__.orders.some(row => row.id === 'cloud-new')),false);
+      const localOrders = await page.evaluate(() => localStorage.getItem('momo_orders'));
+      await page.getByRole('button',{name:'打開雲端業績'}).click();
+      await page.getByRole('heading',{name:'雲端業績（唯讀）'}).waitFor();
+      await page.getByText('雲端測試剪髮',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'切回本機版'}).click();
+      await page.getByText('目前顯示本機版，和雲端未合併。').waitFor();
+      assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),localOrders);
       await ctx.close();
       console.log('Optional closeout passed at width', width);
     }

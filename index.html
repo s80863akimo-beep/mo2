@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-safe-cloud-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-cloud-orders-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.04-safe-cloud-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.04-cloud-orders-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-safe-cloud-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-cloud-orders-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1092,8 +1092,41 @@
 
         </div>
 
+        <!-- A disconnected device can read the cloud ledger without replacing its own. -->
+        <section v-else-if="activeTab === 'orders' && cloudReceiveReview && !showLocalOrdersDuringReview" key="cloud-orders"
+                 class="momo-orders-page momo-surface bg-white border border-slate-200 rounded-3xl overflow-hidden">
+          <header class="px-4 py-4 sm:px-6 border-b border-slate-100 space-y-3">
+            <div>
+              <h2 class="text-lg font-black text-slate-800">雲端業績（唯讀）</h2>
+              <p class="text-xs text-slate-600 mt-1">只看雲端已存的資料，不需還原。這台裝置原有的帳目仍保留。</p>
+              <p class="text-xs text-slate-500 mt-1">{{ selectedYear }} 年 {{ selectedMonth === 'All' ? '全年' : Number(selectedMonth) + ' 月' }} · {{ cloudOrdersForPeriod.length }} 筆 · 讀取於 {{ formatDateTime(cloudReceiveReview.checkedAt) }}</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" @click="refreshCloudOrdersView" :disabled="cloudOrdersRefreshing" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black disabled:opacity-50">{{ cloudOrdersRefreshing ? '讀取中…' : '更新雲端顯示' }}</button>
+              <button type="button" @click="showLocalOrdersDuringReview = true" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">切回本機版</button>
+            </div>
+          </header>
+          <p v-if="!cloudOrdersForPeriod.length" class="p-4 text-sm text-slate-500">雲端在這段期間沒有已入帳的業績。</p>
+          <ul v-else class="divide-y divide-slate-100">
+            <li v-for="row in cloudOrdersForPeriod.slice(0, cloudOrdersVisibleLimit)" :key="row.id" class="px-4 py-3 sm:px-6 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="font-black text-sm text-slate-800">{{ row.label || '未填服務' }}</div>
+                <div class="text-xs text-slate-500">{{ row.date }}<span v-if="row.customer"> · {{ row.customer }}</span><span v-if="row.payment"> · {{ row.payment }}</span></div>
+              </div>
+              <strong class="text-sm tabular-nums shrink-0">NT$ {{ formatNumber(row.amount) }}</strong>
+            </li>
+          </ul>
+          <div v-if="cloudOrdersForPeriod.length > cloudOrdersVisibleLimit" class="px-4 py-3 border-t border-slate-100 text-center">
+            <button type="button" @click="cloudOrdersVisibleLimit += 40" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">顯示更多業績</button>
+          </div>
+        </section>
+
         <!-- Tab 2: Orders -->
         <div v-else-if="activeTab === 'orders'" key="orders" class="momo-orders-page momo-list-page space-y-6">
+          <div v-if="cloudReceiveReview" class="momo-surface bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm text-slate-600">目前顯示本機版，和雲端未合併。</p>
+            <button type="button" @click="showLocalOrdersDuringReview = false" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">看雲端業績</button>
+          </div>
           <svg class="absolute w-0 h-0 overflow-hidden" aria-hidden="true" focusable="false">
             <defs>
               <symbol id="orders-category-cut" viewBox="0 0 24 24">
@@ -3236,6 +3269,7 @@
               </div>
             </details>
             <div class="flex flex-wrap gap-2">
+              <button type="button" @click="showLocalOrdersDuringReview = false; activeTab = 'orders'; scrollToTopForNavigation()" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">打開雲端業績</button>
               <button type="button" @click="reloadCloudData(true)" :disabled="cloudStatus === 'loading'" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">{{ cloudStatus === 'loading' ? '讀取中…' : '重新讀取雲端' }}</button>
               <button type="button" @click="exportBackup" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">下載本機備份檔</button>
             </div>
@@ -4294,9 +4328,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.04-safe-cloud-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.04-cloud-orders-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.04-safe-cloud-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.04-cloud-orders-1"></script>
 </body>
 </html>

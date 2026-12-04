@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-safe-cloud-1';
+    const APP_VERSION = '2026.12.04-cloud-orders-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -143,6 +143,9 @@
           cloudReady: false,
           cloudMigrationNeeded: false,
           cloudReceiveReview: null,
+          showLocalOrdersDuringReview: false,
+          cloudOrdersVisibleLimit: 40,
+          cloudOrdersRefreshing: false,
           cloudStatus: 'idle',
           cloudMessage: '尚未連接雲端資料',
           cloudLastSync: localStorage.getItem('momo_cloud_last_sync') || null,
@@ -1285,6 +1288,12 @@
 
         // 會計唯一訂單：Calendar 以 Order ID 去重；若舊資料已有重複，
         // 僅採最後同步的一筆，其他列保留供完整性檢查與稽核。
+        cloudOrdersPeriod() {
+          return this.selectedMonth === 'All' ? `${this.selectedYear}-` : `${this.selectedYear}-${this.selectedMonth}-`;
+        },
+        cloudOrdersForPeriod() {
+          return (this.cloudReceiveReview?.allOrders || []).filter(row => row.date.startsWith(this.cloudOrdersPeriod));
+        },
         accountingOrders() {
           const normalOrders = [];
           const calendarByOrderId = new Map();
@@ -3289,6 +3298,9 @@
         }
       },
       watch: {
+        cloudOrdersPeriod() {
+          this.cloudOrdersVisibleLimit = 40;
+        },
         activeTab(newVal) {
           this.showMobileMorePages = false;
           if (newVal === 'safety' && this.cloudReady && this.authUser && this.cloudBackupStatus === 'idle') {
@@ -7933,13 +7945,19 @@
         setCloudReceiveReview(snapshot) {
           const recent = (rows, dateKey) => (rows || []).filter(row => row.sync_status !== 'cancelled')
             .sort((a, b) => String(b[dateKey]).localeCompare(String(a[dateKey]))
-              || String(b.updated_at || '').localeCompare(String(a.updated_at || ''))).slice(0, 16);
+              || String(b.calendar_start_at || b.updated_at || '').localeCompare(String(a.calendar_start_at || a.updated_at || ''))
+              || String(b.id).localeCompare(String(a.id)));
+          const names = new Map((snapshot.customers || []).map(row => [row.id, row.name]));
+          const allOrders = recent(snapshot.orders, 'order_date').map(row => ({
+            id: row.id, date: String(row.order_date || ''), label: row.service_name, amount: row.amount,
+            payment: row.payment_method,
+            customer: names.get(row.customer_id) || row.customer_name_snapshot || ''
+          }));
           this.cloudReceiveReview = {
             checkedAt: new Date().toISOString(),
-            orders: recent(snapshot.orders, 'order_date').map(row => ({
-              id: row.id, date: row.order_date, label: row.service_name, amount: row.amount
-            })),
-            expenses: recent(snapshot.expenses, 'expense_date').map(row => ({
+            allOrders,
+            orders: allOrders.slice(0, 16),
+            expenses: recent(snapshot.expenses, 'expense_date').slice(0, 16).map(row => ({
               id: row.id, date: row.expense_date, label: row.category, amount: row.amount
             }))
           };
@@ -7947,6 +7965,22 @@
           this.cloudMigrationNeeded = false;
           this.cloudStatus = 'receive_review';
           this.cloudMessage = '本機和雲端都有不同資料。可查看雲端最新明細，兩邊都沒有被覆蓋。';
+        },
+        async refreshCloudOrdersView() {
+          const owner = this.authUser?.id;
+          if (!owner || !this.cloudReceiveReview || this.cloudOrdersRefreshing) return false;
+          this.cloudOrdersRefreshing = true;
+          try {
+            const snapshot = await this.fetchCloudSnapshot();
+            if (this.authUser?.id !== owner || !this.cloudReceiveReview) return false;
+            this.setCloudReceiveReview(snapshot);
+            return true;
+          } catch (_) {
+            this.showToast('暫時無法讀取雲端資料，仍顯示上次讀取的版本。', 'error');
+            return false;
+          } finally {
+            this.cloudOrdersRefreshing = false;
+          }
         },
         hasMeaningfulLocalData() {
           return this.orders.length > 0
