@@ -35,6 +35,49 @@
       .replace(/\s+/g, ' ');
   }
 
+  function customerTitle(value) {
+    const name = String(value || '').normalize('NFKC').trim();
+    const marked = name.match(/^(.+?)(?:\s*\([a-z0-9]{6}\)|\s*\[[a-z0-9]{6}\]|\s*[#·｜|_-]\s*[a-z0-9]{6})$/i);
+    if (marked?.[1]?.trim()) return marked[1].trim();
+    const spaced = name.match(/^(.+?)\s+([a-z0-9]{6})$/i);
+    if (spaced && (/\d/.test(spaced[2]) || /^[A-Z]{6}$/.test(spaced[2]) || /\p{Script=Han}$/u.test(spaced[1]))) {
+      return spaced[1].trim();
+    }
+    const attached = name.match(/^(.*\p{Script=Han})([a-z0-9]{6})$/iu);
+    return attached ? attached[1] : name;
+  }
+
+  function customerTitleKey(value) {
+    const key = customerTitle(value).replace(/\s+/g, ' ').toLocaleLowerCase('zh-TW');
+    return ['', '未知顧客', '未命名顧客', '未命名', '匿名', '散客'].includes(key) ? '' : key;
+  }
+
+  // Display identity only. Customer IDs, order links, and account balances are
+  // deliberately left untouched; the same rows produce the same groups after restore.
+  function buildCustomerTitleGroups(customers = []) {
+    const byTitle = new Map();
+    const groups = [];
+    const byCustomerId = new Map();
+    for (const customer of customers) {
+      if (!customer?.id || customer.archivedAt || customer.mergedIntoCustomerId) continue;
+      const key = customerTitleKey(customer.name);
+      let group = key ? byTitle.get(key) : null;
+      if (!group) {
+        group = { id: customer.id, name: customerTitle(customer.name), members: [] };
+        if (key) byTitle.set(key, group);
+        groups.push(group);
+      }
+      group.members.push(customer.id);
+      if (String(customer.id) < String(group.id)) {
+        group.id = customer.id;
+        group.name = customerTitle(customer.name);
+      }
+      byCustomerId.set(customer.id, group);
+    }
+    groups.forEach(group => group.members.sort());
+    return { groups, byTitle, byCustomerId };
+  }
+
   function normalizePotentialDuplicateCustomerName(value) {
     return String(value || '')
       .normalize('NFKC')
@@ -1598,6 +1641,9 @@
     EXPENSE_PAYMENT,
     toMoney,
     normalizeServiceName,
+    customerTitle,
+    customerTitleKey,
+    buildCustomerTitleGroups,
     normalizePotentialDuplicateCustomerName,
     findPotentialDuplicateCustomerGroups,
     buildDataCorrectionQueue,

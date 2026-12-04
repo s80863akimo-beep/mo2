@@ -141,15 +141,18 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   assert.equal(offlineLogin.authSession.refresh_token,'existing-session');
   const date = '2026-01-03';
   const visit = (customerName, more = {}) => ({customerName, date, paymentMethod:'現金', ...more});
-  const ctxVisits = {reportSettlementPrefix:'2026-01', activeCustomers:[{name:'小美',id:'main'}],
-    accountingOrders:[visit('小美',{customerId:'old'}), visit('小美',{paymentMethod:'轉帳'}),
+  const MomoCore = require('../assets/momo-core.js');
+  const ctxVisits = {reportSettlementPrefix:'2026-01',
+    customerTitleGroups:MomoCore.buildCustomerTitleGroups([{name:'小美 ABC123',id:'main'},{name:'小美 (XY7890)',id:'second'}]),
+    accountingOrders:[visit('小美',{customerId:'old'}), visit('小美ABC123',{paymentMethod:'轉帳'}),
       visit('小美',{customerId:'main',paymentMethod:'儲值扣款'}), visit('小王'), visit('小王'),
       visit('取消',{syncStatus:'cancelled'}), visit('只儲值',{paymentMethod:'儲值進帳'}),
       visit('上月',{date:'2025-12-31'}), visit('更正',{correctionSlip:true})],
     isOrderActive:o=>o.syncStatus!=='cancelled', isBlockedSlot:()=>false, isCorrectionSlip:o=>o.correctionSlip,
     normalizeCustomerName:s=>s.trim(), resolveMergedCustomerId:id=>id==='old'?'main':id,
     monthlySettlementDailyRows:[], ordersForSettlementPeriod:appMethod('ordersForSettlementPeriod'),
-    summarizeSettlementAttendance:appMethod('summarizeSettlementAttendance')};
+    customerDisplayGroup:appMethod('customerDisplayGroup',{MomoCore}),
+    summarizeSettlementAttendance:appMethod('summarizeSettlementAttendance',{MomoCore})};
   ctxVisits.settlementOrders = appMethod('settlementOrders').call(ctxVisits);
   ctxVisits.settlementServiceOrders = appMethod('settlementServiceOrders').call(ctxVisits);
   assert.equal(ctxVisits.settlementServiceOrders.length,5);

@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-historical-restore-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-customer-title-groups-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.04-historical-restore-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.04-customer-title-groups-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-historical-restore-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-customer-title-groups-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1240,13 +1240,13 @@
                            autocapitalize="words" autocorrect="off" autocomplete="off" spellcheck="false"
                            class="w-full jelly-input bg-orange-50/30 border border-orange-100 rounded-2xl px-4 py-2.5 text-sm font-semibold text-slate-700">
                     <datalist id="existing-customers">
-                      <option v-for="c in customerOptions" :key="c.id" :value="c.name"></option>
+                      <option v-for="c in customerTitleGroups.groups" :key="c.id" :value="c.name"></option>
                     </datalist>
-                    <p v-if="['現金','轉帳'].includes(newOrder.paymentMethod)" class="text-[11px] text-slate-500">姓名只用來顯示，不用選擇或建立顧客。</p>
+                    <p v-if="['現金','轉帳'].includes(newOrder.paymentMethod)" class="text-[11px] text-slate-500">同稱號自動歸戶，不用另外選顧客。</p>
                     <select v-else-if="newOrder.customerName && customerOptions.length" v-model="newOrder.customerId" @change="selectNewOrderCustomer"
                             class="mt-2 w-full min-h-[38px] rounded-xl border border-orange-100 bg-white px-3 text-[11px] font-bold text-slate-600">
                       <option value="">新顧客／依上方姓名建立</option>
-                      <option v-for="c in customerOptions" :key="c.id" :value="c.id">{{ c.name }}</option>
+                      <option v-for="c in customerOptions" :key="c.id" :value="c.id">{{ customerAccountLabel(c) }}</option>
                     </select>
                   </div>
                   <div>
@@ -2317,9 +2317,7 @@
 
               <div class="customer-operation-kpi-source px-4 py-2.5 sm:px-6 border-t border-slate-100 bg-slate-50/70 text-[9px] font-bold text-slate-400 space-y-1">
                 <p>來源：有效服務業績；排除儲值進帳、取消紀錄與重複 Order ID。合併顧客依最終顧客 ID 彙總。</p>
-                <p v-if="duplicateCustomerGroups.length" class="text-amber-700">
-                  資料提醒：目前有 {{ duplicateCustomerGroups.length }} 組同名顧客待確認；合併前回流率與固定客比例可能偏低。
-                </p>
+                <p>同稱號視為一位顧客，尾端六碼不影響統計。</p>
               </div>
             </section>
 
@@ -2542,7 +2540,7 @@
                   </div>
                   <div class="crm-customer-financials">
                     <div class="crm-customer-metric"><div class="crm-customer-metric-label">累計</div><div class="crm-customer-metric-value text-slate-700">NT$ {{ formatNumber(cust.totalSpent) }}</div></div>
-                    <div class="crm-customer-metric"><div class="crm-customer-metric-label">儲值</div><div class="crm-customer-metric-value" :class="cust.prepaidBalance > 0 ? 'text-emerald-700' : cust.prepaidBalance < 0 ? 'text-rose-600' : 'text-slate-500'">NT$ {{ formatNumber(cust.prepaidBalance) }}</div></div>
+                    <div class="crm-customer-metric"><div class="crm-customer-metric-label">{{ cust.profileIds.length > 1 ? '所選帳戶儲值' : '儲值' }}</div><div class="crm-customer-metric-value" :class="cust.prepaidBalance > 0 ? 'text-emerald-700' : cust.prepaidBalance < 0 ? 'text-rose-600' : 'text-slate-500'">NT$ {{ formatNumber(cust.prepaidBalance) }}</div></div>
                   </div>
                   <div class="crm-customer-preference min-w-0">
                     <div class="text-[9px] font-black text-slate-400">觀察原因</div>
@@ -2576,6 +2574,13 @@
                     </div>
                   </div>
 
+                  <label v-if="cust.profileIds.length > 1" class="block rounded-2xl border border-orange-100 bg-white p-3 text-xs text-slate-600">
+                    <span class="block font-black">同稱號已自動歸戶</span>
+                    <span class="mt-1 block">消費紀錄一起看；儲值與配方仍依原始檔案保留。可切換要查看或編輯的檔案。</span>
+                    <select :value="cust.profileId" @change="crmProfileByTitleGroup[cust.id] = $event.target.value" aria-label="原始帳戶與配方檔案" class="mt-2 min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3 font-bold">
+                      <option v-for="profileId in cust.profileIds" :key="profileId" :value="profileId">{{ customerAccountLabel(rawCustomerMap[profileId]) }}</option>
+                    </select>
+                  </label>
                   <div class="rounded-2xl border border-orange-100 bg-white p-3">
                     <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                       <div class="text-xs font-black text-slate-700">顧客快照</div>
@@ -2787,7 +2792,7 @@
                     <button @click="startPrepaidForCustomer(cust)" class="min-h-[42px] rounded-xl bg-emerald-600 text-white text-[11px] font-black">新增儲值</button>
                     <button @click="openCustomerOrders(cust.id)" class="min-h-[42px] rounded-xl bg-white border border-orange-100 text-slate-600 text-[11px] font-black">完整客史</button>
                   </div>
-                  <details class="rounded-2xl border border-amber-100 bg-white overflow-hidden">
+                  <details v-if="cust.profileIds.length === 1" class="rounded-2xl border border-amber-100 bg-white overflow-hidden">
                     <summary class="min-h-[42px] cursor-pointer px-3 flex items-center justify-between text-xs font-black text-amber-700">
                       <span>合併重複顧客</span><span class="text-[10px]">進階</span>
                     </summary>
@@ -4214,9 +4219,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.04-historical-restore-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.04-customer-title-groups-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.04-historical-restore-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.04-customer-title-groups-1"></script>
 </body>
 </html>
