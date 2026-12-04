@@ -28,6 +28,32 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
     })[name];
   }
   const backupTime = appMethod('formatBackupTime');
+  const emptyTables = {customers:[], expenses:[], orders:[], inventory:[], prepaid_ledger:[], crm_profiles:[], closeouts:[], service_configs:[]};
+  const localExpense = {id:'expense-1', owner_id:'owner', amount:250};
+  const cloud = {...emptyTables, expenses:[localExpense, {id:'expense-2', owner_id:'owner', amount:400}]};
+  const cloudStorage = {getItem:()=>null, setItem:()=>assert.fail('Unexpected storage write')};
+  const cloudContext = {
+    ...emptyTables, expenses:[localExpense], authUser:{id:'owner'}, authSession:{access_token:'fixture'},
+    closeoutRecords:{}, crmNotes:{}, crmFormulas:{}, prepaidLedger:[],
+    cloudRowKey:(_, row)=>row.id, cloudFingerprint:appMethod('cloudFingerprint'),
+    cloudSnapshotHasData:appMethod('cloudSnapshotHasData'), setCloudReceiveReview:appMethod('setCloudReceiveReview'),
+    buildCloudPayloads:()=>({...emptyTables, expenses:[localExpense]}), hasMeaningfulLocalData:()=>true,
+    canReceiveExistingCloud:appMethod('canReceiveExistingCloud',{localStorage:cloudStorage}),
+    cloudMigrationKey:()=> 'marker', applyCloudSnapshot:()=>assert.fail('Must not overwrite local data'),
+    recordCloudSyncFailure:(_, error)=>{throw error;}, upsertCloudRows:async()=>assert.fail('Must not overwrite cloud data'),
+    fetchCloudSnapshot:async()=>cloud, initializeCloudData:appMethod('initializeCloudData',{localStorage:cloudStorage})
+  };
+  assert.equal(cloudContext.canReceiveExistingCloud(cloud),true);
+  const changed = {...cloud, expenses:[{...localExpense,amount:999}]};
+  await cloudContext.initializeCloudData(changed);
+  assert.equal(cloudContext.cloudStatus,'receive_review');
+  assert.equal(cloudContext.cloudMigrationNeeded,false);
+  assert.equal(cloudContext.expenses[0].amount,250);
+  assert.equal(cloudContext.cloudReceiveReview.expenses[0].amount,999);
+  cloudContext.cloudPendingWrite = {};
+  assert.equal(cloudContext.canReceiveExistingCloud(cloud),false);
+  assert.equal(await appMethod('pushCloudSnapshot').call(cloudContext,true),false);
+  assert.equal(cloudContext.cloudSyncInFlight,false);
   const production = 'https://mo2-z7d1.onrender.com';
   const configCalls = [];
   const login = {
