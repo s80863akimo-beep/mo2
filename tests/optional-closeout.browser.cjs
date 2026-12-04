@@ -5,7 +5,9 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const date = '2025-01-02';
-const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, countedCash: 700, expectedCash: 700, difference: 0, note: '測試舊紀錄' };
+const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, countedCash: 800, expectedCash: 800, difference: 0, note: '測試舊紀錄',
+  cash:600, transfer:0, prepaidOut:0, prepaidIn:0, cashPrepaidIn:0, transferPrepaidIn:0,
+  serviceRevenue:600, expenses:0, netProfit:600, ordersCount:1, completedAt:'2025-01-02T10:00:00Z' };
 
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.MOMO_CHROMIUM, headless: true});
@@ -128,6 +130,24 @@ const record = { date, openingCash: 100, actualCashIn: 600, cashExpenses: 0, cou
       await page.getByRole('button',{name:'切回本機版'}).click();
       await page.getByText('目前顯示本機版，和雲端未合併。').waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),localOrders);
+      await page.evaluate(() => {
+        const app = window.__MOMO_QA_APP__;
+        app.authUser = {id:'fixture-owner'};
+        app.authSession = {access_token:'fixture-token'};
+        const current = {customers:[],orders:[
+          {id:'cloud-replace',owner_id:'fixture-owner',order_date:'2026-07-03',service_name:'雲端帳目',customer_name_snapshot:'測試',amount:1200,payment_method:'現金',source:'manual',category:null,cash_amount:null}
+        ],prepaid_ledger:[],expenses:[],inventory:[],crm_profiles:[],closeouts:[],service_configs:[]};
+        app.fetchCloudSnapshot = async () => current;
+        app.cloudRequest = async () => { throw new Error('Replace must not write to the cloud'); };
+      });
+      await page.getByRole('button',{name:'看雲端業績'}).click();
+      await page.getByRole('button',{name:'使用雲端覆蓋這台',exact:true}).click();
+      await page.getByRole('heading',{name:'使用雲端覆蓋這台裝置'}).waitFor();
+      assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),localOrders);
+      await page.getByRole('button',{name:'備份後覆蓋這台'}).click();
+      await page.getByText('已改用雲端版本，並保留覆蓋前的本機快照').waitFor();
+      assert.equal(await page.evaluate(() => window.__MOMO_QA_APP__.orders[0].id),'cloud-replace');
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_backup_snapshots')).some(snapshot => snapshot.reason === 'pre_cloud_replace' && snapshot.payload.momo_orders.some(row => row.id === 'fixture'))),true);
       await ctx.close();
       console.log('Optional closeout passed at width', width);
     }

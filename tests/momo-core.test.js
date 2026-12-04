@@ -213,6 +213,20 @@ function emptyBackup(overrides = {}) {
     }
   }), { currentSchemaVersion: 4 });
   assert.equal(validCashCloseout.ok, true);
+  const legacyCloseout = { ...validCashCloseout.data.momo_closeoutRecords['2026-07-01'], expectedCash:3500, countedCash:3500 };
+  const cancelledZero = baseOrder({source:'google_calendar', syncStatus:'cancelled', amount:0});
+  const historic = emptyBackup({
+    schemaVersion:4, momo_customers:[{id:cancelledZero.customerId,name:cancelledZero.customerName}],
+    momo_orders:[cancelledZero], momo_closeoutRecords:{'2026-07-01':legacyCloseout}
+  });
+  const historicalExport = JSON.parse(JSON.stringify(historic));
+  const restored = validateAndNormalizeBackupPayload(historicalExport, { currentSchemaVersion:4 });
+  assert.equal(restored.ok,true);
+  assert.match(restored.warnings.join(' '), /沿用原始金額/);
+  assert.equal(restored.data.momo_orders[0].amount,0);
+  assert.deepEqual(restored.data.momo_closeoutRecords['2026-07-01'],legacyCloseout);
+  assert.equal(validateAndNormalizeBackupPayload({...historic,momo_orders:[{...cancelledZero,syncStatus:'active'}]}, {currentSchemaVersion:4}).ok,false);
+  assert.equal(validateAndNormalizeBackupPayload({...historic,momo_customers:undefined}, {currentSchemaVersion:4}).ok,false);
 }
 
 {

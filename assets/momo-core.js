@@ -874,7 +874,9 @@
       if (!nonEmpty(row?.serviceName)) errors.push(`momo_orders[${index}] 缺少服務項目`);
       const amount = finiteNumber(row?.amount) ? Number(row.amount) : NaN;
       const correction = isCorrectionSlip(row);
-      if (!Number.isFinite(amount) || (correction ? amount === 0 : amount <= 0)) errors.push(`momo_orders[${index}] 金額格式不正確`);
+      // A cancelled Calendar record is historical evidence, not a sale.
+      const inactiveCalendarZero = row?.source === 'google_calendar' && row?.syncStatus === 'cancelled' && amount === 0;
+      if (!Number.isFinite(amount) || (correction ? amount === 0 : amount <= 0 && !inactiveCalendarZero)) errors.push(`momo_orders[${index}] 金額格式不正確`);
       if (schemaVersion >= 3 && !safeInteger(row?.amount)) errors.push(`momo_orders[${index}] 金額必須是安全整數`);
       if (![PAYMENT.CASH, PAYMENT.TRANSFER, PAYMENT.PREPAID_DEBIT, PAYMENT.MIXED, PAYMENT.PREPAID_TOPUP].includes(row?.paymentMethod)) {
         errors.push(`momo_orders[${index}] 付款方式不正確`);
@@ -1079,7 +1081,9 @@
           && safeInteger(row.cashExpenses)
           && safeInteger(row.expectedCash)
           && Number(row.expectedCash) !== Number(row.openingCash) + Number(row.actualCashIn) - Number(row.cashExpenses)) {
-          errors.push(`momo_closeoutRecords[${date}] 應有現金公式不平衡`);
+          // Historical snapshots used older cash drawer rules. Keep all stored
+          // amounts intact; present the difference before restoring.
+          warnings.push(`${date} 的打烊快照沿用原始金額，應有現金與現行公式不同。`);
         }
         if (schemaVersion >= 4
           && safeInteger(row.countedCash)

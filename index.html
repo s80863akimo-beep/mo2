@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-shared-cloud-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.04-verified-backup-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.04-shared-cloud-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.04-verified-backup-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-shared-cloud-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.04-verified-backup-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1104,6 +1104,7 @@
             <div class="flex flex-wrap gap-2">
               <button type="button" @click="refreshCloudOrdersView" :disabled="cloudOrdersRefreshing" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black disabled:opacity-50">{{ cloudOrdersRefreshing ? '讀取中…' : '更新雲端顯示' }}</button>
               <button type="button" @click="openCloudReceiveConflict" class="min-h-[38px] px-3 rounded-xl border border-amber-200 text-xs font-black">核對資料差異</button>
+              <button type="button" @click="requestCloudDeviceReplace" class="min-h-[38px] px-3 rounded-xl border border-rose-200 text-rose-700 text-xs font-black">使用雲端覆蓋這台</button>
               <button type="button" @click="showLocalOrdersDuringReview = true" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">切回本機版</button>
             </div>
           </header>
@@ -3311,6 +3312,7 @@
                   <div class="mt-3 flex flex-wrap gap-2">
                     <button type="button" @click="exportBackup" class="min-h-[44px] px-4 rounded-xl bg-slate-900 text-white text-xs font-black">下載備份檔</button>
                     <button type="button" @click="$refs.safetyBackupFile.click()" class="min-h-[44px] px-4 rounded-xl border border-slate-200 text-xs font-black">從檔案還原</button>
+                    <button v-if="authUser" type="button" @click="requestCloudDeviceReplace" class="min-h-[44px] px-4 rounded-xl border border-rose-200 text-rose-700 text-xs font-black">使用雲端覆蓋這台</button>
                     <input ref="safetyBackupFile" type="file" @change="importBackup" accept=".json,application/json" class="hidden">
                   </div>
                 </section>
@@ -3380,7 +3382,7 @@
               <p class="mt-1 text-xs font-bold text-amber-700/80">系統已暫停雲端同步，避免舊資料自動回灌。先下載目前 JSON 留存；若要放棄還原版本，再載回雲端。</p>
               <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <button @click="exportBackup" class="min-h-[38px] px-4 rounded-xl bg-white border border-amber-200 text-amber-800 text-[11px] font-black">下載目前 JSON</button>
-                <button @click="reloadCloudData(true)" class="min-h-[38px] px-4 rounded-xl bg-amber-600 text-white text-[11px] font-black">放棄本機版並載回雲端</button>
+                <button @click="requestCloudDeviceReplace" class="min-h-[38px] px-4 rounded-xl bg-amber-600 text-white text-[11px] font-black">備份本機後載回雲端</button>
               </div>
             </div>
             <div v-else-if="cloudMigrationNeeded" class="p-8 text-center">
@@ -3908,6 +3910,7 @@
           </p>
           <div class="momo-dialog-footer momo-form-footer cloud-conflict-footer flex flex-wrap border-t border-amber-100 shrink-0 bg-white">
             <button @click="deferCloudConflict" :disabled="cloudStatus === 'syncing'" class="momo-form-secondary min-h-[48px] px-3 text-xs font-black">暫不決定</button>
+            <button @click="requestCloudDeviceReplace" :disabled="['syncing','loading'].includes(cloudStatus)" class="momo-form-secondary min-h-[48px] px-3 text-rose-700 text-xs font-black">使用雲端覆蓋這台</button>
             <button v-if="canResolveCloudConflict(cloudConflict, 'cloud')" @click="useCloudConflictVersion" :disabled="cloudStatus === 'syncing'" class="momo-form-secondary min-h-[48px] px-3 text-xs font-black">採用雲端這一筆</button>
             <button v-if="canResolveCloudConflict(cloudConflict, 'local')" @click="keepLocalConflictVersion" :disabled="cloudStatus === 'syncing'" class="momo-state-button momo-form-warning min-h-[48px] px-3 text-xs font-black">{{ cloudConflict.cloudRow ? '上傳本機這一筆' : '新增這筆到雲端' }}</button>
           </div>
@@ -3945,7 +3948,7 @@
               <div class="min-w-0">
                 <div class="cloud-restore-eyebrow">還原影響</div>
                 <h4>
-                  {{ cloudRestoreDraft?.preview?.riskTone === 'error' ? '備份內容不完整，已停止還原' : cloudRestoreDraft?.preview?.riskTone === 'warn' ? '還原後部分資料可能減少' : '差異已檢查，可進行還原' }}
+                  {{ cloudRestoreDraft?.preview?.riskTone === 'error' ? '備份未通過驗證，未還原' : cloudRestoreDraft?.preview?.riskTone === 'warn' ? '還原前請確認下方提醒' : '差異已檢查，可進行還原' }}
                 </h4>
                 <p>目前裝置的業績、CRM、儲值帳本、支出、庫存、打烊與價目表會被備份內容取代。</p>
               </div>
@@ -4025,7 +4028,7 @@
                        aria-label="輸入備份日期確認還原"
                        autocomplete="off">
               </label>
-              <p v-else class="cloud-restore-blocked-copy">備份缺少必要資料，系統已停用還原。請改選其他雲端備份。</p>
+              <p v-else class="cloud-restore-blocked-copy">備份沒有通過驗證。請查看上方原因；目前裝置的帳目尚未變更。</p>
             </section>
           </div>
 
@@ -4206,9 +4209,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.04-shared-cloud-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.04-verified-backup-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.04-shared-cloud-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.04-verified-backup-1"></script>
 </body>
 </html>
