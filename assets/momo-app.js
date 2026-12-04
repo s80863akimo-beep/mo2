@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-historical-restore-1';
+    const APP_VERSION = '2026.12.04-customer-title-groups-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -365,6 +365,7 @@
           crmShowMoreFilters: false,
           crmVisibleLimit: 40,
           expandedCrmCustomerName: null,
+          crmProfileByTitleGroup: {},
           mergeTargetByCustomer: {},
           prepaidLedgerSearchQuery: '',
           prepaidLedgerFilter: 'all',
@@ -618,14 +619,6 @@
             }))
             .sort((a, b) => b.count - a.count || String(b.latestDate).localeCompare(String(a.latestDate)));
         },
-        duplicateCustomerGroups() {
-          const orderCounts = {};
-          (this.orders || []).forEach(order => {
-            if (!order?.customerId || !this.isOrderActive(order) || this.isCorrectionSlip(order)) return;
-            orderCounts[order.customerId] = (orderCounts[order.customerId] || 0) + 1;
-          });
-          return MomoCore.findPotentialDuplicateCustomerGroups(this.customers || [], orderCounts);
-        },
         allDataCorrectionItems() {
           const syncTypes = new Set([
             'zero_amount', 'invalid_mixed_payment', 'invalid_payment', 'unmatched_service_config',
@@ -634,6 +627,7 @@
           ]);
           const syncIssues = (this.syncIssueItems || [])
             .filter(issue => syncTypes.has(issue.type) && !(issue.type === 'duplicate_order_id' && issue.severity === 'warning'))
+            .filter(issue => !(issue.type === 'ambiguous_customer_name' && issue.severity === 'warning'))
             .map(issue => ({
               ...issue,
               code: issue.type,
@@ -649,8 +643,7 @@
               affectedCount: row.count,
               message: `${row.serviceName} 尚未加入價目表，共影響 ${row.count} 筆紀錄`,
               payload: row
-            })),
-            duplicateCustomerGroups: this.duplicateCustomerGroups
+            }))
           });
         },
         dataCorrectionItems() {
@@ -1282,6 +1275,9 @@
         activeCustomers() {
           return this.customers.filter(customer => !customer?.archivedAt && !customer?.mergedIntoCustomerId);
         },
+        customerTitleGroups() {
+          return MomoCore.buildCustomerTitleGroups(this.customers);
+        },
         customerOptions() {
           return [...this.activeCustomers].sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-Hant'));
         },
@@ -1340,7 +1336,7 @@
           return this.accountingOrders.filter(o => {
             if (this.ordersCustomerHistoryId) {
               return this.isOrderActive(o)
-                && this.resolveMergedCustomerId(o.customerId) === this.resolveMergedCustomerId(this.ordersCustomerHistoryId)
+                && this.customerDisplayGroup(o.customerId, o.customerName)?.id === this.ordersCustomerHistoryId
                 && o.customerName && o.customerName.trim()
                 && !this.isBlockedSlot(o.customerName);
             }
@@ -1355,7 +1351,8 @@
         filteredOrders() {
           return this.periodOrders.filter(o => {
             const query = String(this.ordersSearchQuery || '').toLowerCase();
-            const nameMatch  = !query || `${o.customerName || ''} ${o.serviceName || ''}`.toLowerCase().includes(query);
+            const searchableName = MomoCore.customerTitle(o.customerName);
+            const nameMatch = !query || `${o.customerName || ''} ${searchableName} ${o.serviceName || ''}`.toLowerCase().includes(query);
             const cat = o.category || this.classifyCategory(o.serviceName);
             const catMatch   = this.ordersFilterCategory === 'All' || cat === this.ordersFilterCategory;
             const payMatch   = this.ordersFilterPayment  === 'All' || o.paymentMethod === this.ordersFilterPayment;
@@ -1923,11 +1920,13 @@
         topCustomers() {
           const map = {};
           this.periodOrders.forEach(o => {
-            if (!o.customerId || o.paymentMethod === '儲值進帳') return;
-            const customerId = o.customerId ? this.resolveMergedCustomerId(o.customerId) : o.customerName;
-            const name = this.customerMap[customerId]?.name || o.customerName;
+            if (o.paymentMethod === '儲值進帳') return;
+            const group = this.customerDisplayGroup(o.customerId, o.customerName);
+            if (!group) return;
+            const customerId = group.id;
+            const name = group.name;
             if (!map[customerId]) {
-              map[customerId] = { id: o.customerId ? customerId : null, name, gender: o.gender, totalSpent: 0, count: 0 };
+              map[customerId] = { id: customerId, name, gender: o.gender, totalSpent: 0, count: 0 };
             }
             map[customerId].totalSpent += (Number(o.amount) || 0);
             if (!this.isCorrectionSlip(o)) map[customerId].count += 1;
@@ -2044,7 +2043,8 @@
             totalCustomers: list.length,
             totalVisits: list.reduce((sum, c) => sum + c.count, 0),
             totalSpent: list.reduce((sum, c) => sum + c.totalSpent, 0),
-            prepaidLiability: list.reduce((sum, c) => sum + Math.max(0, c.prepaidBalance), 0),
+            prepaidLiability: this.activeCustomers.reduce((sum, customer) =>
+              sum + Math.max(0, this.prepaidTotalsByCustomer[customer.id]?.balance || 0), 0),
             inactiveCustomers: list.filter(c => c.daysSinceLastVisit >= 90).length,
             lowPrepaidCustomers: list.filter(c => c.prepaidLow).length,
             formulaCount: list.filter(c => c.hasFormula || c.hasStructuredFormula).length,
@@ -2053,13 +2053,13 @@
         },
         customerOperationKpis() {
           const rows = this.accountingOrders
-            .filter(order => order?.customerId
-              && order.customerName
+            .filter(order => order?.customerName
               && !this.isBlockedSlot(order.customerName))
             .map(order => ({
               ...order,
-              customerId: this.resolveMergedCustomerId(order.customerId)
-            }));
+              customerId: this.customerDisplayGroup(order.customerId, order.customerName)?.id || null
+            }))
+            .filter(order => order.customerId);
           return MomoCore.calculateCustomerOperationKpis(
             rows,
             new Date().toLocaleDateString('sv-SE')
@@ -2240,11 +2240,18 @@
           const map = {};
           const today = new Date(new Date().toLocaleDateString('sv-SE') + 'T00:00:00');
 
-          this.activeCustomers.forEach(customer => {
-            map[customer.id] = {
-              id: customer.id,
-              name: customer.name,
-              gender: customer.gender || '女',
+          this.customerTitleGroups.groups.forEach(group => {
+            const chosen = this.crmProfileByTitleGroup[group.id];
+            const profileId = group.members.includes(chosen) ? chosen
+              : group.members.find(id => this.prepaidTotalsByCustomer[id])
+              || group.members.find(id => this.crmNotes[id]?.trim() || Object.keys(this.crmFormulas[id] || {}).length)
+              || group.id;
+            map[group.id] = {
+              id: group.id,
+              name: group.name,
+              profileId,
+              profileIds: group.members,
+              gender: this.rawCustomerMap[profileId]?.gender || '女',
               count: 0,
               totalSpent: 0,
               lastDate: '',
@@ -2269,43 +2276,13 @@
             };
           });
 
-          // Customer ID 是 CRM 主鍵；姓名只負責顯示，不再決定顧客身分。
+          // CRM 的消費歷程按稱號呈現；原始顧客 ID 仍為儲值及配方帳戶的主鍵。
           this.accountingOrders.forEach(o => {
             if (!this.isOrderActive(o)) return;
-            if (!o.customerId || !o.customerName || this.isBlockedSlot(o.customerName)) return;
-            const customerId = this.resolveMergedCustomerId(o.customerId);
-            const customer = this.customerMap[customerId];
-            if (!map[customerId]) {
-              map[customerId] = {
-                id: customerId,
-                name: customer?.name || o.customerName,
-                gender: customer?.gender || o.gender || '女',
-                count: 0,
-                totalSpent: 0,
-                lastDate: '',
-                firstDate: '',
-                serviceMap: {},
-                serviceAmountMap: {},
-                serviceLastDateMap: {},
-                serviceActualMinutesMap: {},
-                serviceStandardMinutesMap: {},
-                serviceEffectiveMinutesMap: {},
-                serviceTimedAmountMap: {},
-                serviceActualCountMap: {},
-                serviceStandardCountMap: {},
-                actualMinutesTotal: 0,
-                actualMinutesCount: 0,
-                standardMinutesTotal: 0,
-                standardMinutesCount: 0,
-                effectiveMinutesTotal: 0,
-                effectiveMinutesCount: 0,
-                timedAmountTotal: 0,
-                recentOrders: []
-              };
-            }
-
-            const record = map[customerId];
-            if (o.gender) record.gender = o.gender;
+            if (!o.customerName || this.isBlockedSlot(o.customerName)) return;
+            const group = this.customerDisplayGroup(o.customerId, o.customerName);
+            const record = group && map[group.id];
+            if (!record) return;
 
             if (o.paymentMethod !== '儲值進帳') {
               const amount = Number(o.amount) || 0;
@@ -2368,7 +2345,7 @@
           const ranked = Object.values(map).sort((a, b) => b.totalSpent - a.totalSpent);
 
           return ranked.map((cust, index) => {
-            const prepaidTotals = this.prepaidTotalsByCustomer[cust.id] || { balance: 0, prepaidIn: 0, prepaidOut: 0 };
+            const prepaidTotals = this.prepaidTotalsByCustomer[cust.profileId] || { balance: 0, prepaidIn: 0, prepaidOut: 0 };
             const prepaidBalance = prepaidTotals.balance;
             const recentOrders = [...cust.recentOrders].sort((a, b) => b.date.localeCompare(a.date));
             const primaryService = Object.entries(cust.serviceMap).sort((a, b) => b[1] - a[1])[0]?.[0] || '尚無服務';
@@ -2376,8 +2353,8 @@
             const avgTicket = cust.count > 0 ? Math.round(cust.totalSpent / cust.count) : 0;
             const lastDateObj = cust.lastDate ? new Date(cust.lastDate + 'T00:00:00') : today;
             const daysSinceLastVisit = Math.max(0, Math.floor((today - lastDateObj) / 86400000));
-            const hasFormula = !!(this.crmNotes[cust.id] && this.crmNotes[cust.id].trim());
-            const formula = this.crmFormulas[cust.id] || {};
+            const hasFormula = !!this.crmNotes[cust.profileId]?.trim();
+            const formula = this.crmFormulas[cust.profileId] || {};
             const hasStructuredFormula = ['color', 'perm', 'hair', 'preference', 'caution']
               .some(key => typeof formula[key] === 'string' && formula[key].trim());
             const autoRevisitDays = this.getCustomerReturnCycleDays(primaryService || lastService);
@@ -2391,7 +2368,7 @@
             const lowPrepaidThreshold = Math.max(500, Math.round((avgTicket || 0) * 0.5));
             const prepaidLow = prepaidTotals.prepaidIn > 0 && prepaidBalance <= lowPrepaidThreshold;
             const prepaidDormant = prepaidBalance > 0 && daysSinceLastVisit >= 90;
-            const formulaSummary = this.compactFormulaSummary(formula, this.crmNotes[cust.id]);
+            const formulaSummary = this.compactFormulaSummary(formula, this.crmNotes[cust.profileId]);
             const valueTier = (cust.totalSpent >= 8000 || cust.count >= 5 || avgTicket >= 2500) ? 'high' : cust.count >= 3 ? 'regular' : 'light';
             const valueTierLabel = valueTier === 'high' ? '高價值' : valueTier === 'regular' ? '固定觀察' : '低頻';
             const actualTimeCoverage = cust.count > 0 ? Math.round((cust.actualMinutesCount / cust.count) * 100) : 0;
@@ -2436,8 +2413,8 @@
                 ? `${order.actualMinutes ? '實際' : '標準'} ${this.formatMinutesCompact(order.basisMinutes)}`
                 : '工時未設定'
             }));
-            const prepaidTimeline = this.crmPrepaidTimelineByCustomer[cust.id] || [];
-            const formulaTimeline = this.buildCustomerFormulaTimeline(cust, formula, recentOrders);
+            const prepaidTimeline = this.crmPrepaidTimelineByCustomer[cust.profileId] || [];
+            const formulaTimeline = this.buildCustomerFormulaTimeline({ ...cust, id: cust.profileId }, formula, recentOrders);
             const serviceObservations = MomoCore.buildCrmServiceObservations(
               Object.keys(cust.serviceMap).map(serviceName => ({
                 serviceName,
@@ -2537,11 +2514,13 @@
         filteredCrmList() {
           const query = this.crmSearchQuery.trim().toLowerCase();
           let list = this.crmList.filter(c => {
-            const notes = this.crmNotes[c.id] || '';
-            const formulaText = Object.values(this.crmFormulas[c.id] || {}).join(' ');
+            const profileSearch = c.profileIds.map(id => [
+              this.rawCustomerMap[id]?.name, this.shortCustomerId(id),
+              this.crmNotes[id], ...Object.values(this.crmFormulas[id] || {})
+            ].join(' ')).join(' ');
             const tagText = (c.tags || []).join(' ');
-            const haystack = `${c.name} ${this.shortCustomerId(c.id)} ${c.gender || ''} ${c.primaryService} ${c.lastService} ${tagText} ${notes} ${formulaText}`.toLowerCase();
-            const queryMatch = !query || haystack.includes(query);
+            const haystack = `${c.name} ${c.gender || ''} ${c.primaryService} ${c.lastService} ${tagText} ${profileSearch}`.toLowerCase();
+            const queryMatch = !query || haystack.includes(query) || (MomoCore.customerTitleKey(query) && MomoCore.customerTitleKey(query) === MomoCore.customerTitleKey(c.name));
 
             let filterMatch = true;
             if (this.crmFilterMode === 'vip') filterMatch = c.totalSpent >= 8000 || c.count >= 5;
@@ -3560,26 +3539,21 @@
           return stock > 0 && stock < this.inventorySafetyStock(item);
         },
         summarizeSettlementAttendance(orders, dailyRows) {
-          const byName = new Map();
-          for (const customer of this.activeCustomers) {
-            const name = this.normalizeCustomerName(customer.name);
-            if (name) byName.set(name, byName.has(name) ? null : customer.id);
-          }
           const people = new Set(), rowsByDate = new Map();
           let unidentified = 0;
           for (const order of orders) {
             rowsByDate.set(order.date, (rowsByDate.get(order.date) || 0) + 1);
-            if (order.customerId) {
-              people.add('id:' + this.resolveMergedCustomerId(order.customerId));
+            const group = this.customerDisplayGroup(order.customerId, order.customerName);
+            if (group) {
+              people.add('id:' + group.id);
               continue;
             }
-            const name = this.normalizeCustomerName(order.customerName);
-            if (!name || ['未知顧客', '未命名顧客', '匿名', '散客'].includes(name) ||
-                (byName.has(name) && !byName.get(name))) {
+            const name = MomoCore.customerTitleKey(order.customerName);
+            if (!name) {
               unidentified++;
               continue;
             }
-            people.add(byName.has(name) ? 'id:' + byName.get(name) : 'name:' + name);
+            people.add('name:' + name);
           }
           const snapshotMismatch = dailyRows.some(day => day.source === 'snapshot'
             && day.serviceOrdersCount !== (rowsByDate.get(day.date) || 0));
@@ -5135,7 +5109,7 @@
           };
         },
         crmProfileDraft(cust) {
-          const customer = this.customerMap[cust?.id] || cust;
+          const customer = this.customerMap[cust?.profileId || cust?.id] || cust;
           if (!customer?.id) return { customerId: '', name: '', gender: '女', note: '', formula: { tags: [] } };
           if (!this.crmEditDrafts[customer.id]) {
             this.crmEditDrafts = {
@@ -5152,7 +5126,7 @@
           return draft.formula;
         },
         crmDraftHasChanges(cust) {
-          const customer = this.customerMap[cust?.id] || cust;
+          const customer = this.customerMap[cust?.profileId || cust?.id] || cust;
           if (!customer?.id) return false;
           const current = this.buildCrmDraft(customer);
           const draft = this.crmProfileDraft(customer);
@@ -5167,7 +5141,7 @@
           formula.tags = tags;
         },
         cancelCrmDraft(cust) {
-          const id = cust?.id;
+          const id = cust?.profileId || cust?.id;
           if (!id || !this.crmEditDrafts[id]) return;
           this.clearCrmDraft(id);
           this.showToast('已取消本次 CRM 修正', 'info');
@@ -5179,7 +5153,7 @@
           this.crmEditDrafts = next;
         },
         saveCrmDraft(cust) {
-          const customer = this.customerMap[cust?.id];
+          const customer = this.customerMap[cust?.profileId || cust?.id];
           if (!customer?.id) return false;
           const draft = this.crmProfileDraft(customer);
           const newName = String(draft.name || '').trim();
@@ -5598,13 +5572,25 @@
           }
           return currentId || String(customerId || '');
         },
+        customerDisplayGroup(customerId, name = '') {
+          if (customerId) {
+            const terminal = this.resolveMergedCustomerId(customerId);
+            const group = this.customerTitleGroups.byCustomerId.get(terminal);
+            if (group) return group;
+          }
+          const title = MomoCore.customerTitleKey(name);
+          return title ? this.customerTitleGroups.byTitle.get(title) || null : null;
+        },
+        customerAccountLabel(customer) {
+          const group = this.customerDisplayGroup(customer.id, customer.name);
+          return group?.members.length > 1 ? `${group.name} · ${this.shortCustomerId(customer.id)}` : (group?.name || customer.name);
+        },
         findCustomerByName(name) {
           return this.findCustomersByName(name)[0] || null;
         },
         findCustomersByName(name) {
-          const normalized = this.normalizeCustomerName(name);
-          if (!normalized) return [];
-          return this.activeCustomers.filter(customer => this.normalizeCustomerName(customer.name) === normalized);
+          const group = this.customerDisplayGroup(null, name);
+          return group ? group.members.map(id => this.rawCustomerMap[id]) : [];
         },
         findOrCreateCustomer(name, gender = '女', preferredId = null, forceNew = false) {
           const cleanName = String(name || '').trim().replace(/\s+/g, ' ');
@@ -7001,11 +6987,12 @@
           this.copyTextToClipboard(lines.join('\n'), '顧客摘要已複製');
         },
         copyCalendarCustomerId(cust) {
-          if (!cust?.id) {
+          const id = cust?.profileId || cust?.id;
+          if (!id) {
             this.showToast('找不到 Customer ID', 'error');
             return;
           }
-          this.copyTextToClipboard(`Customer ID: ${cust.id}`, 'Calendar Customer ID 已複製');
+          this.copyTextToClipboard(`Customer ID: ${id}`, 'Calendar Customer ID 已複製');
         },
         dismissIosGuide() {
           this.showIosGuide = false;
@@ -10161,8 +10148,11 @@
             // Order ID 是會計唯一鍵；Event ID 只用來追蹤來源事件。
             let syncedCustomer = null;
             const directPayment = MomoCore.isDirectPayment(paymentMethod);
+            const incomingTitle = MomoCore.customerTitleKey(customerName);
+            const existingTitle = MomoCore.customerTitleKey(existing?.customerName);
+            const keepDirectIdentity = directPayment && existing && incomingTitle && incomingTitle === existingTitle;
             if (calendarCustomerId && (!directPayment ||
-                this.normalizeCustomerName(this.customerMap[calendarCustomerId]?.name) === this.normalizeCustomerName(customerName))) {
+                (incomingTitle && MomoCore.customerTitleKey(this.customerMap[calendarCustomerId]?.name) === incomingTitle))) {
               const referencedCustomer = this.rawCustomerMap[calendarCustomerId];
               if (!referencedCustomer) {
                 skippedCount++;
@@ -10178,7 +10168,7 @@
                 return;
               }
               syncedCustomer = this.rawCustomerMap[this.resolveMergedCustomerId(referencedCustomer.id)] || referencedCustomer;
-              if (this.normalizeCustomerName(syncedCustomer.name) !== this.normalizeCustomerName(customerName)) {
+              if (!incomingTitle || MomoCore.customerTitleKey(syncedCustomer.name) !== incomingTitle) {
                 warningCount++;
                 addIssue('customer_id_name_mismatch', 'warning', `Calendar 姓名「${customerName}」與 Customer ID 顧客「${syncedCustomer.name}」不同，已依 Customer ID 入帳。`, {
                   date,
@@ -10192,33 +10182,26 @@
               }
             } else {
               const existingIdentity = existing?.customerId ? this.rawCustomerMap[existing.customerId] : null;
-              const incomingNameKey = this.normalizeCustomerName(customerName);
-              const existingNameMatches = existingIdentity && [existing.customerName, existingIdentity.name]
-                .some(name => this.normalizeCustomerName(name) === incomingNameKey);
+              const existingNameMatches = existingIdentity && (directPayment || !MomoCore.isDirectPayment(existing.paymentMethod))
+                && incomingTitle && [existing.customerName, existingIdentity.name]
+                .some(name => MomoCore.customerTitleKey(name) === incomingTitle);
               if (existingNameMatches) {
                 syncedCustomer = this.rawCustomerMap[this.resolveMergedCustomerId(existingIdentity.id)] || existingIdentity;
               }
             }
-            if (!syncedCustomer && (directPayment || !calendarCustomerId)) {
+            if (!syncedCustomer && !keepDirectIdentity && (directPayment || !calendarCustomerId)) {
               const nameMatches = this.findCustomersByName(customerName);
-              if (nameMatches.length > 1) {
-                if (directPayment) {
-                  warningCount++;
-                  addIssue('ambiguous_customer_name', 'warning', '有多份同名顧客資料，已依 Order ID 入帳，暫不歸戶。', {
-                    date, customerName, orderId, sourceEventId
-                  });
-                } else {
-                  skippedCount++;
-                  addIssue('ambiguous_customer_name', 'error', `顧客「${customerName}」有 ${nameMatches.length} 位同名資料，請在 Calendar 描述加入 Customer ID 後再同步。`, {
-                    date, customerName, customerIds: nameMatches.map(customer => customer.id),
-                    serviceName, sourceEventId, orderId, amount
-                  });
-                  return;
-                }
-              } else {
+              if (!directPayment && nameMatches.length > 1) {
+                skippedCount++;
+                addIssue('ambiguous_customer_name', 'error', `顧客「${MomoCore.customerTitle(customerName)}」有多個原始帳戶；這筆涉及儲值，請在 Calendar 描述加入正確帳戶的 Customer ID。`, {
+                  date, customerName, customerIds: nameMatches.map(customer => customer.id),
+                  serviceName, sourceEventId, orderId, amount
+                });
+                return;
+              } else if (nameMatches.length < 2) {
                 syncedCustomer = nameMatches[0] || null;
-                if (!syncedCustomer && directPayment && !(existing && this.isDateLocked(existing.date))) {
-                  syncedCustomer = this.findOrCreateCustomer(customerName, gender);
+                if (!syncedCustomer && directPayment && incomingTitle && !(existing && this.isDateLocked(existing.date))) {
+                  syncedCustomer = this.findOrCreateCustomer(MomoCore.customerTitle(customerName), gender);
                 }
               }
             }
@@ -10233,15 +10216,17 @@
               });
               return;
             }
-            const customerId = syncedCustomer?.id || null;
+            const customerId = keepDirectIdentity ? (existing.customerId || null) : (syncedCustomer?.id || null);
+            const bookedName = keepDirectIdentity ? existing.customerName : (syncedCustomer?.name || customerName);
+            const bookedGender = keepDirectIdentity ? existing.gender : (syncedCustomer?.gender || gender);
             seenIncomingOrderIds.add(normalizedOrderId);
 
             if (existing && this.isDateLocked(existing.date)) {
               const lockedIncoming = {
                 date,
                 customerId,
-                customerName: syncedCustomer?.name || customerName,
-                gender: syncedCustomer?.gender || gender,
+                customerName: bookedName,
+                gender: bookedGender,
                 serviceName,
                 amount,
                 paymentMethod,
@@ -10272,8 +10257,8 @@
             const syncedFields = {
               date,
               customerId,
-              customerName: syncedCustomer?.name || customerName,
-              gender: syncedCustomer?.gender || gender,
+              customerName: bookedName,
+              gender: bookedGender,
               serviceName,
               amount,
               paymentMethod,
@@ -10391,14 +10376,14 @@
 
         // Navigate from dashboard customer rank to CRM profile
         goToCustomerCRM(customerRef) {
-          const customer = this.customerMap[customerRef] || this.findCustomerByName(customerRef);
-          const name = customer?.name || String(customerRef || '');
+          const group = this.customerDisplayGroup(customerRef, customerRef);
+          const name = group?.name || String(customerRef || '');
           this.activeTab = 'crm';
           this.crmViewMode = 'customers';
           this.crmFilterMode = 'all';
           this.crmSortMode = 'lastDate';
           this.crmSearchQuery = name;
-          this.expandedCrmCustomerName = customer?.id || null;
+          this.expandedCrmCustomerName = group?.id || null;
           this.scrollToTopForNavigation();
         },
         toggleCrmCustomer(customerId) {
@@ -10419,8 +10404,8 @@
         },
         startOrderForCustomer(cust) {
           this.newOrder.date = new Date().toLocaleDateString('sv-SE');
-          this.newOrder.customerId = cust.id;
-          this.newOrder.customerName = cust.name;
+          this.newOrder.customerId = cust.profileIds?.length > 1 ? '' : (cust.profileId || cust.id);
+          this.newOrder.customerName = this.rawCustomerMap[this.newOrder.customerId]?.name || cust.name;
           this.newOrder.gender = cust.gender || '女';
           this.newOrder.serviceName = cust.lastService || '';
           this.newOrder.amount = null;
@@ -10437,8 +10422,9 @@
         },
         startPrepaidForCustomer(cust) {
           this.newOrder.date = new Date().toLocaleDateString('sv-SE');
-          this.newOrder.customerId = cust.id;
-          this.newOrder.customerName = cust.name;
+          const needsAccount = cust.profileIds?.length > 1 && this.crmProfileByTitleGroup[cust.id] !== cust.profileId;
+          this.newOrder.customerId = needsAccount ? '' : (cust.profileId || cust.id);
+          this.newOrder.customerName = this.rawCustomerMap[this.newOrder.customerId]?.name || cust.name;
           this.newOrder.gender = cust.gender || '女';
           this.newOrder.serviceName = '儲值進帳';
           this.newOrder.amount = null;
@@ -10448,16 +10434,15 @@
           this.showMobileAddOrderForm = true;
           this.activeTab = 'orders';
           this.ordersSearchQuery = cust.name;
-          this.showToast(`已帶入 ${cust.name}，請輸入本次儲值金額`, 'info');
+          this.showToast(needsAccount ? '請先選擇要入帳的原始儲值帳戶' : `已帶入 ${cust.name}，請輸入本次儲值金額`, 'info');
           this.$nextTick(() => {
             if (this.$refs.customerNameInput) this.$refs.customerNameInput.focus();
           });
         },
         openCustomerOrders(customerRef) {
-          const customer = this.customerMap[customerRef] || this.findCustomerByName(customerRef);
-          const name = customer?.name || String(customerRef || '');
-          this.ordersCustomerHistoryId = customer?.id || null;
-          this.ordersSearchQuery = name;
+          const group = this.customerDisplayGroup(customerRef, customerRef);
+          this.ordersCustomerHistoryId = group?.id || null;
+          this.ordersSearchQuery = group ? '' : String(customerRef || '');
           this.ordersFilterCategory = 'All';
           this.ordersFilterPayment = 'All';
           this.activeTab = 'orders';
@@ -11012,7 +10997,13 @@
           const totalAmount = Number(this.newOrder.amount) || 0;
           const cashAmount = Number(this.newOrder.cashAmount) || 0;
           const selectedCustomer = this.customerMap[this.newOrder.customerId];
-          const customer = MomoCore.isDirectPayment(this.newOrder.paymentMethod) ? null : (selectedCustomer || this.findOrCreateCustomer(
+          const directPayment = MomoCore.isDirectPayment(this.newOrder.paymentMethod);
+          const directMatches = directPayment ? this.findCustomersByName(this.newOrder.customerName) : [];
+          const customer = directPayment
+            ? (directMatches.length === 1 ? directMatches[0]
+              : directMatches.length === 0 && MomoCore.customerTitleKey(this.newOrder.customerName)
+                ? this.findOrCreateCustomer(MomoCore.customerTitle(this.newOrder.customerName), this.newOrder.gender) : null)
+            : (selectedCustomer || this.findOrCreateCustomer(
             this.newOrder.customerName,
             this.newOrder.gender
           ));

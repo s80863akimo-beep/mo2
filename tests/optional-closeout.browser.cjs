@@ -35,6 +35,10 @@ const legacyLedger = [
         localStorage.setItem('momo_expenses', JSON.stringify([{id:'expense-fixture', date:'2026-07-02', category:'進貨', notes:'測試材料', paymentMethod:'非現金', amount:250}]));
       }, {date, record});
       const page = await ctx.newPage();
+      page.on('pageerror', error => console.error('Test app page error:', error.message));
+      page.on('console', message => {
+        if (message.type() === 'error' && /TypeError|ReferenceError/.test(message.text())) console.error(message.text());
+      });
       await page.goto('http://localhost/');
       await page.waitForFunction(() => !!window.__MOMO_QA_APP__);
       const home = page.locator('.momo-dashboard-page');
@@ -102,9 +106,11 @@ const legacyLedger = [
       const preImport = await page.evaluate(() => localStorage.getItem('momo_orders'));
       const filePayload = JSON.stringify({
         schemaVersion:4, createdAt:'2026-07-06T12:00:00Z',
-        momo_orders:[{id:'restore-fixture',date:'2026-07-06',customerId:'cust-a',customerName:'備份測試',serviceName:'剪髮',amount:600,paymentMethod:'現金'}],
-        momo_customers:[{id:'cust-a',name:'備份測試'}],
-        momo_expenses:[], momo_inventory:[], momo_prepaidLedger:legacyLedger, momo_crmNotes:{}
+        momo_orders:[{id:'restore-fixture',date:'2026-07-06',customerId:'cust-a',customerName:'備份測試 ABC123',serviceName:'剪髮',amount:600,paymentMethod:'現金'},
+          {id:'restore-second',date:'2026-07-07',customerId:'cust-z',customerName:'備份測試（XY7890）',serviceName:'剪髮',amount:300,paymentMethod:'轉帳'},
+          {id:'restore-unlinked',date:'2026-07-08',customerId:null,customerName:'備份測試 XY7890',serviceName:'剪髮',amount:100,paymentMethod:'現金'}],
+        momo_customers:[{id:'cust-a',name:'備份測試 ABC123'},{id:'cust-z',name:'備份測試（XY7890）'}],
+        momo_expenses:[], momo_inventory:[], momo_prepaidLedger:legacyLedger, momo_crmNotes:{'cust-a':'原始配方 A','cust-z':'原始配方 Z'}
       });
       await safety.locator('input[type=file]').setInputFiles({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(filePayload)});
       await page.getByRole('heading',{name:'預覽備份檔'}).waitFor();
@@ -140,8 +146,10 @@ const legacyLedger = [
         const app = window.__MOMO_QA_APP__;
         app.authUser = {id:'fixture-owner'};
         app.authSession = {access_token:'fixture-token'};
-        const current = {customers:[{id:'cust-a',owner_id:'fixture-owner',name:'測試',gender:'女'}],orders:[
-          {id:'cloud-replace',owner_id:'fixture-owner',order_date:'2026-07-03',service_name:'雲端帳目',customer_name_snapshot:'測試',amount:1200,payment_method:'現金',source:'manual',category:null,cash_amount:null}
+        const current = {customers:[{id:'cust-a',owner_id:'fixture-owner',name:'測試 ABC123',gender:'女'},
+          {id:'cust-z',owner_id:'fixture-owner',name:'測試 XY7890',gender:'女'}],orders:[
+          {id:'cloud-replace',owner_id:'fixture-owner',customer_id:'cust-a',order_date:'2026-07-03',service_name:'雲端帳目',customer_name_snapshot:'測試 ABC123',amount:1200,payment_method:'現金',source:'manual',category:null,cash_amount:null},
+          {id:'cloud-second',owner_id:'fixture-owner',customer_id:'cust-z',order_date:'2026-07-04',service_name:'剪髮',customer_name_snapshot:'測試 XY7890',amount:300,payment_method:'轉帳',source:'manual',category:null,cash_amount:null}
         ],prepaid_ledger:legacyLedger.map(row => ({
           id:row.id, owner_id:'fixture-owner', customer_id:row.customerId, customer_name_snapshot:'測試',
           source_order_id:row.sourceOrderId, effective_date:row.date, signed_amount:row.signedAmount,
@@ -187,6 +195,7 @@ const legacyLedger = [
       await page.getByRole('button',{name:'備份後覆蓋這台'}).click();
       await page.getByText('已改用雲端版本，並保留這台裝置的舊資料').waitFor();
       assert.equal(await page.evaluate(() => window.__MOMO_QA_APP__.orders[0].id),'cloud-replace');
+      assert.deepEqual(await page.evaluate(() => window.__MOMO_QA_APP__.crmList.map(c => [c.name,c.count,c.totalSpent])), [['測試',2,1500]]);
       assert.deepEqual(await page.evaluate(async () => {
         const app = window.__MOMO_QA_APP__;
         const payload = app.buildCloudPayloads();
@@ -210,6 +219,28 @@ const legacyLedger = [
         [['legacy-topup','missing-order',500],['legacy-reversal','missing-order',-500]]);
       assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_cloud_restore_pending')).source),'json_import_restore');
       assert.equal(await page.evaluate(() => window.__MOMO_QA_APP__.prepaidLedger.length),2);
+      assert.deepEqual(await page.evaluate(() => {
+        const app = window.__MOMO_QA_APP__;
+        const cards = app.crmList.map(c => [c.name,c.count,c.totalSpent]);
+        app.goToCustomerCRM('cust-z');
+        return cards;
+      }), [['備份測試',3,1000]]);
+      await page.getByText('同稱號已自動歸戶',{exact:true}).waitFor({timeout:6000}).catch(async error => {
+        console.error('CRM state:', await page.evaluate(() => {
+          const app = window.__MOMO_QA_APP__;
+          return {tab:app.activeTab,expanded:app.expandedCrmCustomerName,filter:app.crmFilterMode, crmPage:!!document.querySelector('.momo-crm-page'),
+            cards:app.visibleCrmList.map(c=>[c.id,c.name]), panels:document.querySelectorAll('.crm-profile-panel').length};
+        }));
+        throw error;
+      });
+      await page.getByRole('combobox',{name:'原始帳戶與配方檔案'}).selectOption('cust-z');
+      assert.deepEqual(await page.evaluate(() => {
+        const app = window.__MOMO_QA_APP__, card = app.crmList[0];
+        return [app.crmProfileDraft(card).note, card.prepaidTimeline.length, app.orders.map(o=>o.customerId)];
+      }), ['原始配方 Z',0,['cust-a','cust-z',null]]);
+      await page.evaluate(() => { window.__MOMO_QA_APP__.activeTab = 'safety'; });
+      if (!(await safety.getByRole('button',{name:'下載覆蓋前的保護副本'}).isVisible()))
+        await safety.getByRole('button',{name:/備份與還原/}).click();
       assert.deepEqual(await page.evaluate(() => window.cloudCalls),[]);
       const downloaded = page.waitForEvent('download');
       await safety.getByRole('button',{name:'下載覆蓋前的保護副本'}).click();
@@ -225,6 +256,7 @@ const legacyLedger = [
       await page.waitForFunction(() => window.__MOMO_QA_APP__?.orders?.[0]?.id === 'restore-fixture');
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_restore_in_progress')),null);
       assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_cloud_restore_pending')).source),'json_import_restore');
+      assert.deepEqual(await page.evaluate(() => window.__MOMO_QA_APP__.crmList.map(c => [c.name,c.count,c.totalSpent])), [['備份測試',3,1000]]);
       await ctx.close();
       console.log('Optional closeout passed at width', width);
     }

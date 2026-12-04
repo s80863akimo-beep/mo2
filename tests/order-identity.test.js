@@ -15,19 +15,20 @@ const state = { orders: [], rawCustomerMap: {}, buildBackupData: () => ({}),
 const row = {date: '2020-11-03', customerName: '同名', serviceName:'剪髮', amount:600,
   sourceEventId:'event1', orderId:'A1', paymentMethod:'現金'};
 const run = rows => merge.call(state, rows, [], {silent:true});
-const batch = [row, {...row, sourceEventId:'event2', orderId:'A2', paymentMethod:'轉帳'},
+const batch = [row, {...row, customerName:'同名 XY7890', sourceEventId:'event2', orderId:'A2', paymentMethod:'轉帳'},
   {...row, sourceEventId:'event3', orderId:'A3', paymentMethod:'儲值扣款'}];
 assert.equal(run(batch).merged, 2);
 assert.equal(run(batch).unchanged, 2);
 assert.equal(run([row, {...row, sourceEventId:'copy', orderId:'a1'}]).skipped, 1);
 assert.equal(run([{...row, orderId:'another'}]).skipped, 1);
 assert.equal(state.orders.length, 2);
-assert.ok(state.orders.every(o => o.customerId === null && o.customerName === '同名'));
+assert.ok(state.orders.every(o => o.customerId === null && MomoCore.customerTitle(o.customerName) === '同名'));
+assert.equal(run(batch).issues.some(issue => issue.type === 'ambiguous_customer_name' && issue.severity === 'warning'),false);
 assert.equal(state.orders.reduce((n,o) => n + o.amount, 0), 1200);
 assert.equal(MomoCore.planPrepaidLedgerReconciliation(state.orders, []).length, 0);
 state.orders = [];
 const profiles = [];
-state.findCustomersByName = name => profiles.filter(c => c.name === name);
+state.findCustomersByName = name => profiles.filter(c => MomoCore.customerTitleKey(c.name) === MomoCore.customerTitleKey(name));
 state.findOrCreateCustomer = name => {
   const profile = {id: 'regular', name, gender: '女'};
   profiles.push(profile);
@@ -41,9 +42,9 @@ assert.equal(profiles.length, 1);
 assert.ok(state.orders.every(order => order.customerId === 'regular'));
 assert.deepEqual(state.orders.map(order => order.paymentMethod), ['現金', '轉帳', '儲值扣款']);
 state.orders[0].customerId = null;
-assert.equal(run([row]).updated, 1);
+assert.equal(run([{...row,customerName:'同名ABC123'}]).unchanged, 1);
 assert.equal(state.orders.length, 3);
-assert.equal(state.orders[0].customerId, 'regular');
+assert.equal(state.orders[0].customerId, null);
 console.log('order identity and repeat-sync tests passed');
 const previous = JSON.stringify(state.orders);
 for (let i = 0; i < 2; i++) {

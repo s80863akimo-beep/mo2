@@ -51,6 +51,29 @@ const {
 } = MomoCore;
 
 {
+  for (const name of ['小美 ABC123', '小美（ＸＹ７８９０）', '小美abc123', '小美 #ABCDEF', '小美']) {
+    assert.equal(MomoCore.customerTitle(name), '小美');
+  }
+  assert.equal(MomoCore.customerTitle('Mary Louise'), 'Mary Louise');
+  assert.equal(MomoCore.customerTitle('Andrew'), 'Andrew');
+  assert.equal(MomoCore.customerTitleKey('散客 ABC123'), '');
+  const rows = [
+    {id:'z',name:'小美 ABC123'}, {id:'a',name:'小美（XY7890）'}, {id:'x',name:'小美玲 XY7890'},
+    {id:'archive',name:'小美',mergedIntoCustomerId:'a'}, {id:'anon',name:'散客'}, {id:'anon2',name:'匿名'}
+  ];
+  const before = JSON.stringify(rows);
+  for (const ordered of [rows, [...rows].reverse()]) {
+    const groups = MomoCore.buildCustomerTitleGroups(ordered);
+    assert.equal(groups.byTitle.get('小美').id, 'a');
+    assert.deepEqual(groups.byCustomerId.get('z').members, ['a','z']);
+    assert.equal(groups.byTitle.get('小美玲').id, 'x');
+    assert.equal(groups.byCustomerId.has('archive'), false);
+    assert.equal(groups.byTitle.has('散客'), false);
+  }
+  assert.equal(JSON.stringify(rows),before);
+}
+
+{
   assert.equal(normalizePotentialDuplicateCustomerName(' Ｍａｒｕｋｏ '), 'maruko');
   assert.equal(normalizePotentialDuplicateCustomerName('王 小 明'), '王小明');
 
