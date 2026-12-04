@@ -16,12 +16,15 @@ const legacyLedger = [
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.MOMO_CHROMIUM, headless: true});
   try {
-    for (const width of [390, 1280]) {
+    for (const width of [320, 390, 1280]) {
       const ctx = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: 'block' });
       await ctx.route('**/*', async route => {
         const u = new URL(route.request().url());
+        if ((u.hostname === 'localhost' || u.origin === 'http://127.0.0.1:8000') && u.pathname === '/api/config') {
+          return route.fulfill({headers:{'Access-Control-Allow-Origin':'http://localhost'},
+            json:{auth_required:false,calendar_configured:false}});
+        }
         if (u.hostname !== 'localhost') return route.abort();
-        if (u.pathname === '/api/config') return route.fulfill({json: {auth_required: false}});
         if (u.pathname.startsWith('/api/')) return route.fulfill({json: {}});
         if (u.pathname === '/' || /^\/(assets|icons)\/[\w.-]+$/.test(u.pathname))
           return route.fulfill({path: path.join(root, u.pathname === '/' ? 'index.html' : u.pathname.slice(1))});
@@ -77,6 +80,56 @@ const legacyLedger = [
       await expenses.getByRole('button', {name:'關閉新增支出'}).click();
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_expenses')), originalExpenses);
       await nav.getByRole('button', { name: '業績', exact: false }).first().click();
+      const orderPage = page.locator('.momo-orders-page');
+      const originalOrderStorage = await page.evaluate(() => localStorage.getItem('momo_orders'));
+      await page.evaluate(() => {
+        const app = window.__MOMO_QA_APP__;
+        window.__originalOrdersForLayoutTest = app.orders;
+        app.orders = [...app.orders, ...Array.from({length:16}, (_,i) => ({
+          id:'list-'+i,date:`2026-07-${10+i}`,customerName:'列表測試',serviceName:i===0?'較早的剪髮':'剪髮',
+          amount:100,paymentMethod:'現金'
+        })), {id:'list-topup',date:'2026-07-25',customerName:'列表測試',serviceName:'儲值進帳',amount:500,paymentMethod:'儲值進帳'}];
+      });
+      await orderPage.getByRole('heading',{name:'業績',exact:true}).waitFor();
+      const overview = orderPage.locator('.orders-overview-card');
+      await overview.getByText('NT$ 2,200',{exact:true}).waitFor();
+      await overview.getByText('17 筆服務 · 來自 2 位顧客',{exact:true}).waitFor();
+      assert.equal(await page.evaluate(() => {
+        const root = document.querySelector('.momo-orders-page');
+        return root.scrollWidth <= root.clientWidth + 1;
+      }), true);
+      const stats = overview.locator('details');
+      assert.equal(await stats.getAttribute('open'),null);
+      await stats.locator('summary').click();
+      await stats.getByText('平均每筆服務',{exact:true}).waitFor();
+      await stats.locator('summary').click();
+      await overview.getByRole('button',{name:'＋記業績'}).click();
+      await orderPage.getByRole('heading',{name:'新增業績'}).waitFor();
+      await orderPage.getByRole('button',{name:'關閉新增業績'}).click();
+      const dayGroups = orderPage.locator('.orders-day-group');
+      assert.equal(await dayGroups.count(),14);
+      const search = orderPage.getByRole('searchbox',{name:'搜尋顧客或服務'});
+      await search.fill('較早的剪髮');
+      await orderPage.getByText('較早的剪髮',{exact:true}).filter({visible:true}).first().waitFor();
+      assert.equal(await dayGroups.count(),1);
+      await orderPage.getByRole('button',{name:'清除篩選',exact:true}).click();
+      assert.equal(await dayGroups.count(),14);
+      const filter = orderPage.getByRole('button',{name:'篩選',exact:true});
+      assert.equal(await filter.getAttribute('aria-expanded'),'false');
+      await filter.click();
+      await orderPage.getByRole('combobox',{name:'付款方式篩選',exact:true}).selectOption('儲值進帳');
+      await orderPage.getByText('NT$ 500',{exact:true}).filter({visible:true}).first().waitFor();
+      await overview.getByText('NT$ 2,200',{exact:true}).waitFor();
+      await orderPage.getByRole('button',{name:'篩選 · 1',exact:true}).click();
+      assert.equal(await orderPage.getByRole('combobox',{name:'付款方式篩選',exact:true}).isVisible(),false);
+      await orderPage.getByRole('button',{name:'清除篩選',exact:true}).click();
+      await orderPage.getByRole('button',{name:'顯示更早的明細'}).click();
+      assert.equal(await dayGroups.count(),17);
+      assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')), originalOrderStorage);
+      await page.evaluate(() => {
+        window.__MOMO_QA_APP__.orders = window.__originalOrdersForLayoutTest;
+        window.__originalOrdersForLayoutTest = null;
+      });
       await nav.getByRole('button', { name: /更多/ }).click();
       await page.getByRole('button', { name: /打烊對帳/ }).click();
       const sheet = page.getByRole('dialog', {name: '每日打烊對帳'});
