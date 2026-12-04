@@ -55,6 +55,15 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   assert.equal(login.authLoading,false);
   assert.equal(login.authForm.password,'');
   assert.deepEqual(configCalls, [[production+'/api/config','no-store',25000],[production+'/api/config','no-store',25000]]);
+  const offlineLogin = {
+    ...login, authConfig:{configured:false}, authForm:{email:'fixture@example.com',password:'retry-me'},
+    authSession:{refresh_token:'existing-session'}, showAuthSheet:true,
+    loadLoginConfig:async()=>false, fetchWithTimeout:async()=>assert.fail('Password request without a verified configuration')
+  };
+  await appMethod('signInWithSupabase').call(offlineLogin);
+  assert.equal(offlineLogin.authLoading,false);
+  assert.equal(offlineLogin.showAuthSheet,true);
+  assert.equal(offlineLogin.authSession.refresh_token,'existing-session');
   const date = '2026-01-03';
   const visit = (customerName, more = {}) => ({customerName, date, paymentMethod:'現金', ...more});
   const ctxVisits = {reportSettlementPrefix:'2026-01', activeCustomers:[{name:'小美',id:'main'}],
