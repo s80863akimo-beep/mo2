@@ -28,6 +28,33 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
     })[name];
   }
   const backupTime = appMethod('formatBackupTime');
+  const production = 'https://mo2-z7d1.onrender.com';
+  const configCalls = [];
+  const login = {
+    authLoading:false, authConfig:{configured:false},
+    authForm:{email:'fixture@example.com',password:'fixture'},
+    fetchWithTimeout:async (url, options, deadline) => {
+      if (url.endsWith('/api/config')) {
+        configCalls.push([url, options.cache, deadline]);
+        if (configCalls.length === 1) throw new DOMException('Timeout', 'AbortError');
+        return {ok:true,json:async()=>({auth_configured:true, auth_required:true, supabase_url:'https://project.example'})};
+      }
+      assert.match(url,/grant_type=password$/);
+      return {ok:true,json:async()=>({access_token:'fixture-token'})};
+    },
+    recordRuntimeDiagnostic(){}, supabaseHeaders:()=>({}), initializeCloudData:async()=>{},
+    persistAuthSession(session){ this.authSession = session; },
+    scheduleInitialCalendarAutoSync(){}, showToast(){}
+  };
+  login.loadLoginConfig = appMethod('loadLoginConfig', {window:{location:{origin:production}}});
+  await appMethod('initAuth').call(login);
+  assert.equal(login.authLoading,false);
+  assert.match(login.authError,/重新連線/);
+  await appMethod('signInWithSupabase').call(login);
+  assert.equal(login.authSession.access_token,'fixture-token');
+  assert.equal(login.authLoading,false);
+  assert.equal(login.authForm.password,'');
+  assert.deepEqual(configCalls, [[production+'/api/config','no-store',25000],[production+'/api/config','no-store',25000]]);
   const date = '2026-01-03';
   const visit = (customerName, more = {}) => ({customerName, date, paymentMethod:'現金', ...more});
   const ctxVisits = {reportSettlementPrefix:'2026-01', activeCustomers:[{name:'小美',id:'main'}],

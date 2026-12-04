@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-expense-compact-1';
+    const APP_VERSION = '2026.12.04-login-retry-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -7637,22 +7637,14 @@
             clearTimeout(timeoutId);
           }
         },
-        async initAuth() {
-          if (this.storageRecoveryBlocked) {
-            this.authLoading = false;
-            return false;
-          }
-          this.authLoading = true;
+        async loadLoginConfig() {
           const productionApi = 'https://mo2-z7d1.onrender.com';
-          const candidates = [...new Set([
-            window.location.origin === productionApi ? window.location.origin : null,
-            'http://127.0.0.1:8000',
-            productionApi
-          ].filter(Boolean))];
+          const candidates = window.location.origin === productionApi
+            ? [productionApi] : ['http://127.0.0.1:8000', productionApi];
           let config = null;
           for (const baseUrl of candidates) {
             try {
-              const response = await this.fetchWithTimeout(`${baseUrl}/api/config`, {}, baseUrl.includes('127.0.0.1') ? 1200 : 12000);
+              const response = await this.fetchWithTimeout(`${baseUrl}/api/config`, { cache: 'no-store' }, baseUrl.includes('127.0.0.1') ? 1200 : 25000);
               if (!response.ok) continue;
               config = await response.json();
               this.apiBaseUrl = baseUrl;
@@ -7662,11 +7654,7 @@
             }
           }
 
-          if (!config) {
-            this.authLoading = false;
-            this.recordRuntimeDiagnostic('startup', 'warning', '後端尚未回應，已先使用本機資料');
-            return;
-          }
+          if (!config) return false;
 
           this.authConfig = {
             configured: Boolean(config.auth_configured),
@@ -7679,6 +7667,20 @@
             apiBaseUrl: this.apiBaseUrl,
             calendarConfigured: this.calendarSyncConfigured
           });
+          return true;
+        },
+        async initAuth() {
+          if (this.storageRecoveryBlocked) {
+            this.authLoading = false;
+            return false;
+          }
+          this.authLoading = true;
+          if (!(await this.loadLoginConfig())) {
+            this.authLoading = false;
+            this.authError = '登入服務暫時未回應，稍後按「登入」可重新連線。';
+            this.recordRuntimeDiagnostic('startup', 'warning', '後端尚未回應，已先使用本機資料');
+            return;
+          }
 
           if (!this.authConfig.configured) {
             this.authLoading = false;
@@ -7811,13 +7813,18 @@
           }
         },
         async signInWithSupabase() {
-          if (!this.authConfig.configured) {
-            this.authError = 'Supabase 尚未完成設定';
-            return;
-          }
+          if (this.authLoading) return;
           this.authLoading = true;
           this.authError = '';
           try {
+            if (!this.authConfig.configured && !(await this.loadLoginConfig())) {
+              this.authError = '登入服務暫時未回應，請稍後再按一次「登入」。';
+              return;
+            }
+            if (!this.authConfig.configured) {
+              this.authError = '雲端登入尚未設定，請到正式站重試。';
+              return;
+            }
             const response = await this.fetchWithTimeout(
               `${this.authConfig.supabaseUrl}/auth/v1/token?grant_type=password`,
               {
@@ -7836,7 +7843,9 @@
             this.scheduleInitialCalendarAutoSync();
             this.showToast(this.cloudMigrationNeeded ? '登入成功，請執行首次資料搬移' : '雲端登入成功');
           } catch (error) {
-            this.authError = error.message || '登入失敗，請稍後再試';
+            this.authError = ['AbortError', 'TypeError', 'SyntaxError'].includes(error?.name)
+              ? '登入服務暫時無法連線，請確認網路後再試。'
+              : error.message || '登入失敗，請稍後再試';
             this.authForm.password = '';
           } finally {
             this.authLoading = false;
