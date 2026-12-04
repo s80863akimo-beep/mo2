@@ -1,5 +1,6 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-customer-title-groups-1';
+    const APP_VERSION = '2026.12.04-orders-overview-1';
+    const ORDERS_PAGE_DAY_BATCH = 14;
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -371,6 +372,8 @@
           prepaidLedgerFilter: 'all',
           ordersSearchQuery: '',
           ordersCustomerHistoryId: null,
+          ordersShowFilters: false,
+          ordersVisibleDayCount: ORDERS_PAGE_DAY_BATCH,
           ordersFilterCategory: 'All',  // D: 類別篩選
           ordersFilterPayment:  'All',  // D: 付款方式篩選
 
@@ -1362,6 +1365,13 @@
         ordersFilterActive() {
           return Boolean(this.ordersSearchQuery || this.ordersFilterCategory !== 'All' || this.ordersFilterPayment !== 'All');
         },
+        ordersAdvancedFilterCount() {
+          return Number(this.ordersFilterCategory !== 'All') + Number(this.ordersFilterPayment !== 'All');
+        },
+        ordersLedgerScope() {
+          return JSON.stringify([this.selectedYear, this.selectedMonth, this.ordersCustomerHistoryId,
+            this.ordersSearchQuery, this.ordersFilterCategory, this.ordersFilterPayment]);
+        },
         filteredOrdersTotal() {
           return this.filteredOrders.reduce((sum, order) => sum + (Number(order.amount) || 0), 0);
         },
@@ -1383,6 +1393,13 @@
             groups[o.date].dayTotal += (Number(o.amount) || 0);
           });
           return Object.values(groups).sort((a, b) => b.date.localeCompare(a.date));
+        },
+        visibleOrderGroups() {
+          return this.groupedOrders.slice(0, this.ordersVisibleDayCount);
+        },
+        ordersPeriodAttendance() {
+          const services = this.periodOrders.filter(order => order.paymentMethod !== '儲值進帳' && !this.isCorrectionSlip(order));
+          return this.summarizeSettlementAttendance(services, []);
         },
         // 當期全部支出（不受支出頁搜尋與分類篩選影響）
         periodExpenses() {
@@ -3294,6 +3311,9 @@
         }
       },
       watch: {
+        ordersLedgerScope() {
+          this.ordersVisibleDayCount = ORDERS_PAGE_DAY_BATCH;
+        },
         cloudOrdersPeriod() {
           this.cloudOrdersVisibleLimit = 40;
         },
@@ -3307,6 +3327,7 @@
             this.crmShowInsights = false;
             this.crmShowMoreFilters = false;
           }
+          if (newVal !== 'orders') this.ordersShowFilters = false;
           if (newVal !== 'safety') {
             this.safetyMaintenanceSection = '';
             this.safetyMaintenanceView = 'backup';
@@ -11069,6 +11090,18 @@
             this.recordOperation('order_delete', '刪除業績（保留稽核）', `${order?.date || ''} ${order?.customerName || ''} ${order?.serviceName || ''} · NT$ ${this.formatNumber(order?.amount || 0)}`, { orderId: id });
             this.showToast('業績已刪除');
           }, { title: '刪除業績紀錄', subtitle: `${order?.date || ''} ${order?.customerName || ''} · 原資料保留供稽核`.trim(), tone: 'danger', confirmLabel: '刪除業績' });
+        },
+        openOrdersAddForm() {
+          this.showMobileAddOrderForm = true;
+          this.$nextTick(() => this.$refs.customerNameInput?.focus());
+        },
+        clearOrdersFilters() {
+          this.ordersSearchQuery = '';
+          this.ordersFilterCategory = 'All';
+          this.ordersFilterPayment = 'All';
+        },
+        showMoreOrderDays() {
+          this.ordersVisibleDayCount = Math.min(this.groupedOrders.length, this.ordersVisibleDayCount + ORDERS_PAGE_DAY_BATCH);
         },
         toggleOrderDate(date) {
           this.collapsedOrderDates = {
