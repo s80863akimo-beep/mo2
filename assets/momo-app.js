@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-shared-cloud-1';
+    const APP_VERSION = '2026.12.04-verified-backup-1';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -4140,6 +4140,7 @@
             monthly_settlement: '月結匯出',
             backup_import: '匯入還原',
             pre_restore: '還原前保護',
+            pre_cloud_replace: '雲端覆蓋前保護',
             service_config: '價目表更新',
             cloud_restore: '雲端備份還原'
           };
@@ -4243,13 +4244,7 @@
             this.showToast('找不到快照內容', 'error');
             return;
           }
-          const blob = new Blob([JSON.stringify(snapshot.payload, null, 2)], { type: 'application/json' });
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = url;
-          link.download = `MOMO本機快照_${snapshot.createdDate || new Date().toLocaleDateString('sv-SE')}_${snapshot.reason || 'snapshot'}.json`;
-          link.click();
-          URL.revokeObjectURL(url);
+          this.downloadBackupFile(snapshot.payload, `MOMO本機快照_${snapshot.createdDate || new Date().toLocaleDateString('sv-SE')}_${snapshot.reason || 'snapshot'}.json`);
           this.showToast('快照 JSON 已下載');
         },
         restoreBackupSnapshot(snapshot) {
@@ -4390,13 +4385,7 @@
           }
           try {
             const full = await this.fetchCloudBackupPayload(backup);
-            const blob = new Blob([JSON.stringify(full.payload, null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `MOMO雲端備份_${full.backupDate || new Date().toLocaleDateString('sv-SE')}.json`;
-            link.click();
-            URL.revokeObjectURL(url);
+            this.downloadBackupFile(full.payload, `MOMO雲端備份_${full.backupDate || new Date().toLocaleDateString('sv-SE')}.json`);
             this.showToast('雲端備份 JSON 已下載');
           } catch (error) {
             this.showToast(`雲端備份下載失敗：${error.message}`, 'error', 8000);
@@ -8274,7 +8263,8 @@
               query,
               range: `${offset}-${offset + pageSize - 1}`
             });
-            const list = Array.isArray(page) ? page : [];
+            if (!Array.isArray(page)) throw new Error(`雲端未傳回完整資料：${table}`);
+            const list = page;
             if (list.length) {
               const fingerprint = JSON.stringify([list.length, list[0], list[list.length - 1]]);
               if (seenPages.has(fingerprint)) throw new Error(`雲端資料分頁重複，已停止載入：${table}`);
@@ -9355,16 +9345,14 @@
           }
           else if (!this.cloudReceiveReview && !this.cloudReady) this.cloudMigrationNeeded = true;
         },
-        async reloadCloudData(force = false, discardRestoredLocal = false) {
+        async reloadCloudData(force = false) {
           if (this.storageRecoveryBlocked) {
             this.showToast('資料回復尚未完成，已阻止載入雲端覆蓋本機', 'error', 8000);
             return false;
           }
           if (this.cloudStatus === 'loading' || this.cloudStatus === 'syncing') return;
-          if (this.cloudRestorePending && !discardRestoredLocal) {
-            this.showConfirm('目前裝置正在保護剛還原的本機版本。重新載入雲端會放棄這份本機還原內容；建議先下載 JSON 留存。確定繼續嗎？', async () => {
-              await this.reloadCloudData(true, true);
-            }, { title: '放棄本機還原版本', subtitle: '目前資料將由 Supabase 最新內容取代', tone: 'danger', confirmLabel: '載入雲端', loadingLabel: '載入中…' });
+          if (this.cloudRestorePending) {
+            this.requestCloudDeviceReplace();
             return;
           }
           if (!this.authSession?.access_token) {
@@ -9387,16 +9375,15 @@
             await this.restoreSupabaseSession();
             const snapshot = await this.fetchCloudSnapshot();
             const established = localStorage.getItem(this.cloudMigrationKey()) === '1';
-            if (!discardRestoredLocal && this.findCloudReceiveConflict(snapshot,
+            if (this.findCloudReceiveConflict(snapshot,
               established && !this.cloudReceiveReview && !this.cloudPendingWrite)) {
               this.setCloudReceiveReview(snapshot);
               this.showToast('兩邊資料都已保留，請到資料安全查看雲端明細', 'info');
               return false;
             }
             this.createPreCloudBackup();
-            this.applyCloudSnapshot(snapshot, { force: discardRestoredLocal });
+            this.applyCloudSnapshot(snapshot);
             this.clearCloudPendingWrite();
-            if (discardRestoredLocal) this.clearCloudRestorePending();
             this.startCloudVersionPolling();
             localStorage.setItem(this.cloudMigrationKey(), '1');
             this.cloudReady = true;
@@ -9419,6 +9406,75 @@
             this.showToast(`雲端載入失敗：${error.message}`, 'error', 7000);
             return false;
           }
+        },
+        cloudDeviceReplaceCounts(snapshot, owner) {
+          const names = ['customers', 'orders', 'prepaid_ledger', 'expenses', 'inventory', 'crm_profiles', 'closeouts', 'service_configs'];
+          if (!names.every(table => Array.isArray(snapshot?.[table])
+            && snapshot[table].every(row => row?.owner_id === owner))) {
+            throw new Error('雲端回傳資料不完整或帳號不符，未覆蓋本機');
+          }
+          const counts = { customers: snapshot.customers.length, orders: snapshot.orders.length,
+            prepaidLedger: snapshot.prepaid_ledger.length, expenses: snapshot.expenses.length, inventory: snapshot.inventory.length };
+          if (!this.businessRestoreTotal(counts)) throw new Error('雲端目前沒有帳目，不能用空白資料覆蓋本機');
+          const ids = new Set(snapshot.customers.map(row => row.id));
+          const orderIds = new Set(snapshot.orders.map(row => row.id));
+          if (snapshot.orders.some(row => row.customer_id && !ids.has(row.customer_id))
+            || snapshot.prepaid_ledger.some(row => !ids.has(row.customer_id) || (row.source_order_id && !orderIds.has(row.source_order_id)))) {
+            throw new Error('雲端資料的顧客或儲值關聯不完整，未覆蓋本機');
+          }
+          return counts;
+        },
+        async requestCloudDeviceReplace() {
+          const owner = this.authUser?.id;
+          if (!owner || !this.authSession?.access_token || this.storageRecoveryBlocked
+              || this.cloudSyncInFlight || this.cloudVersionChecking || this.cloudStatus === 'loading') {
+            this.showToast('請先確認雲端已登入、沒有同步或資料回復正在進行', 'info');
+            return;
+          }
+          const previousStatus = this.cloudStatus;
+          this.cloudStatus = 'loading';
+          try {
+            const snapshot = await this.fetchCloudSnapshot();
+            if (this.authUser?.id !== owner) return;
+            const cloud = this.restoreCountSummary(this.cloudDeviceReplaceCounts(snapshot, owner));
+            const local = this.restoreCountSummary(this.backupComparableCounts());
+            this.showConfirm(
+              `這台裝置：${local}\n雲端版本：${cloud}\n\n確認後會先保留這台裝置的快照，再改用雲端帳目。未上傳的本機修改只留在快照，不會送到雲端。電腦和雲端原有資料都不會被覆蓋。`,
+              () => this.replaceThisDeviceFromCloud(snapshot, owner),
+              { title: '使用雲端覆蓋這台裝置', subtitle: '只取代這台裝置的本機帳目', tone: 'danger', confirmLabel: '備份後覆蓋這台' }
+            );
+          } catch (error) {
+            this.showToast(error.message || '雲端讀取失敗，未覆蓋本機', 'error', 8000);
+          } finally {
+            if (this.authUser?.id === owner) this.cloudStatus = previousStatus;
+          }
+        },
+        replaceThisDeviceFromCloud(snapshot, owner) {
+          if (this.authUser?.id !== owner || !this.authSession?.access_token || this.storageRecoveryBlocked || this.cloudSyncInFlight || this.cloudVersionChecking || this.syncing) {
+            throw new Error('登入或同步狀態已改變，請重新預覽');
+          }
+          this.cloudDeviceReplaceCounts(snapshot, owner);
+          const protection = this.createLocalBackupSnapshot('pre_cloud_replace', { silent: true, force: true });
+          if (!protection || !this.backupSnapshots.some(row => row.id === protection.id))
+            throw new Error('無法保存本機保護快照，已停止覆蓋');
+          const verified = MomoCore.validateAndNormalizeBackupPayload(protection.payload, { currentSchemaVersion: this.dataSchemaVersion });
+          if (!verified.ok) throw new Error(`本機保護快照無法通過還原檢查，已停止覆蓋：${verified.errors.slice(0, 2).join('；')}`);
+          this.applyCloudSnapshot(snapshot, { force: true });
+          this.clearQueuedCloudSync();
+          this.clearCloudPendingWrite();
+          this.clearCloudRestorePending();
+          this.cloudReceiveReview = null;
+          this.cloudConflict = null;
+          this.cloudReady = true;
+          this.cloudMigrationNeeded = false;
+          this.cloudStatus = 'synced';
+          this.cloudLastSync = new Date().toISOString();
+          localStorage.setItem(this.cloudMigrationKey(), '1');
+          localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
+          this.cloudMessage = '這台裝置已改用雲端版本，舊資料可從本機快照查看';
+          this.startCloudVersionPolling();
+          this.runDataSafetyCheck(false);
+          this.showToast('已改用雲端版本，並保留覆蓋前的本機快照', 'success', 6500);
         },
 
         // API Sync & Data washing
@@ -11250,14 +11306,14 @@
             const servicesUpdatedAt = validation.servicesIncluded
               ? (validation.data.momo_servicesConfigUpdatedAt || validation.data.createdAt || new Date().toISOString())
               : localStorage.getItem('momo_servicesConfigUpdatedAt');
-            this.persistCurrentStateStrict(servicesUpdatedAt);
+            this.persistCurrentStateStrict(servicesUpdatedAt, { queueCloud: false });
             this.markCloudRestorePending(options.source || 'backup_restore');
             this.runDataSafetyCheck(false);
             return validation.servicesIncluded;
           } catch (error) {
             try {
               this.replaceBusinessStateFromBackup(rollback, true);
-              this.persistCurrentStateStrict(rollback.momo_servicesConfigUpdatedAt || null);
+              this.persistCurrentStateStrict(rollback.momo_servicesConfigUpdatedAt || null, { queueCloud: false });
             } catch (rollbackError) {
               console.error('Backup rollback failed:', rollbackError);
               throw new Error(`${error.message || error}；回復原資料也失敗：${rollbackError.message || rollbackError}`);
@@ -11537,25 +11593,28 @@
         },
 
         // --- Data Tools Actions ---
-        exportBackup() {
-          const data = this.buildBackupData();
+        downloadBackupFile(data, filename) {
           const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
           const url = URL.createObjectURL(blob);
           const link = document.createElement('a');
-          const dateStr = new Date().toLocaleDateString('sv-SE');
           link.href = url;
-          link.download = `MOMO營運總部_備份_${dateStr}.json`;
+          link.download = filename;
           document.body.appendChild(link);
           link.click();
           link.remove();
           setTimeout(() => URL.revokeObjectURL(url), 30000);
+        },
+        exportBackup() {
+          const data = this.buildBackupData();
+          const filename = `MOMO營運總部_備份_${new Date().toLocaleDateString('sv-SE')}.json`;
+          this.downloadBackupFile(data, filename);
           const createdAt = new Date().toISOString();
           this.lastBackupAt = createdAt;
           localStorage.setItem('momo_last_backup_at', createdAt);
           this.backupStatus = 'ready';
           this.runDataSafetyCheck(false);
-          this.recordOperation('backup_export', '匯出正式備份', link.download);
-          this.showToast('備份 JSON 檔案已下載');
+          this.recordOperation('backup_export', '匯出正式備份', filename);
+          this.showToast('已開始下載備份 JSON');
           this.showDataTools = false;
         },
         importBackup(event) {
@@ -11565,13 +11624,13 @@
           const reader = new FileReader();
           reader.onload = (e) => {
             try {
-              const data = JSON.parse(e.target.result);
+              const data = JSON.parse(String(e.target.result || '').replace(/^\uFEFF/, ''));
               const validation = MomoCore.validateAndNormalizeBackupPayload(data, { currentSchemaVersion: this.dataSchemaVersion });
-              if (!validation.ok) throw new Error(validation.errors.join('；'));
+              if (!validation.ok) throw new Error(validation.errors.slice(0, 4).join('；'));
               const current = this.restoreCountSummary(this.backupComparableCounts());
               const restoring = this.restoreCountSummary(this.backupComparableCounts(validation.data));
               this.showConfirm(
-                `${file.name}\n備份時間：${this.formatBackupTime(data.createdAt)}\n\n目前：${current}\n備份：${restoring}\n\n只有確認後才會建立保護快照並還原本機資料。這不會用備份覆蓋雲端，也不是接收其他裝置的更新。`,
+                `${file.name}\n備份時間：${this.formatBackupTime(data.createdAt)}\n\n目前：${current}\n備份：${restoring}${validation.warnings.length ? '\n\n' + validation.warnings.slice(0, 4).join('\n') : ''}\n\n只有確認後才會建立保護快照並還原本機資料。這不會用備份覆蓋雲端，也不是接收其他裝置的更新。`,
                 () => this.applySelectedBackupFile(data),
                 { title: '預覽備份檔', subtitle: '尚未還原，請確認檔案內容', tone: 'warning', confirmLabel: '確認還原到本機' }
               );
