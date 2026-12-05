@@ -1,6 +1,7 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.04-orders-overview-1';
+    const APP_VERSION = '2026.12.05-calendar-storage-1';
     const ORDERS_PAGE_DAY_BATCH = 14;
+    const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -5988,7 +5989,7 @@
           ];
         },
         writeLocalStorageAtomically(entries = []) {
-          if (this.storageRecoveryBlocked) {
+          if (this.storageRecoveryBlocked || localStorage.getItem('momo_restore_in_progress')) {
             throw new Error('資料回復尚未完成，已阻止新的本機寫入');
           }
           const normalized = entries.map(([key, value]) => [String(key), value === null ? null : String(value)])
@@ -6079,6 +6080,35 @@
             throw new Error('保護副本存入後無法完整讀回');
           return { id: archived.id, owner, time, previous };
         },
+        async prepareCalendarWriteJournal() {
+          if (this.storageRecoveryBlocked || localStorage.getItem('momo_restore_in_progress'))
+            throw new Error('有尚未完成的本機資料回復，請關掉再重開 App，不要清除瀏覽器資料。');
+          const owner = this.authUser?.id || null;
+          const time = new Date().toISOString();
+          const archive = {
+            id: `${time}|${owner || 'local'}|${this.generateStableId('calendar')}`,
+            owner, time, reason: 'calendar_sync',
+            previous: CALENDAR_WRITE_KEYS.map(key => [key, localStorage.getItem(key)])
+          };
+          try {
+            await this.deviceRecoveryStore('readwrite', store => store.add(archive));
+            const verified = await this.deviceRecoveryStore('readonly', store => store.get(archive.id));
+            if (verified?.reason !== archive.reason || verified.previous?.length !== archive.previous.length ||
+                archive.previous.some(([key, value], index) => verified.previous[index]?.[0] !== key || verified.previous[index]?.[1] !== value))
+              throw new Error('無法完整讀回保護副本');
+            return archive;
+          } catch (error) {
+            this.releaseCalendarWriteJournal(archive.id);
+            throw new Error(`無法保存同步前的回復副本；這次沒有更動本機帳目（${error?.message || '瀏覽器儲存不可用'}）。`);
+          }
+        },
+        releaseCalendarWriteJournal(id) {
+          // Delete only this sync's temporary copy, never a user's backup.
+          try {
+            if (safeParse(localStorage.getItem('momo_restore_in_progress'), null)?.id === id) return;
+            this.deviceRecoveryStore('readwrite', store => store.delete(id)).catch(() => {});
+          } catch (_) {}
+        },
         async withDeviceRecovery(reason, validate, commit) {
           if (this.deviceRecoveryBusy) throw new Error('這台裝置已在處理另一個還原');
           this.deviceRecoveryBusy = true;
@@ -6137,8 +6167,10 @@
         async recoverInterruptedDeviceCommit(journal) {
           try {
             const archive = await this.deviceRecoveryStore('readonly', store => store.get(journal.id));
-            const allowed = new Set(this.deviceRecoveryKeys(archive?.owner));
+            const calendarJournal = archive?.reason === 'calendar_sync';
+            const allowed = new Set(calendarJournal ? CALENDAR_WRITE_KEYS : this.deviceRecoveryKeys(archive?.owner));
             if (!archive || !Array.isArray(archive.previous) || archive.previous.length !== allowed.size
+               || archive.previous.some(row => !Array.isArray(row) || row.length !== 2)
               || new Set(archive.previous.map(row => row[0])).size !== allowed.size
               || archive.previous.some(([key, value]) => !allowed.has(key) || (value !== null && typeof value !== 'string'))) {
               throw new Error('找不到完整的保護副本');
@@ -6150,6 +6182,7 @@
             this.cloudPendingWrite = safeParse(localStorage.getItem('momo_cloud_pending_write'), null);
             this.cloudRestorePending = safeParse(localStorage.getItem('momo_cloud_restore_pending'), null);
             this.storageRecoveryNotice = { recoveredAt: new Date().toISOString(), reason: 'device_write_interrupted' };
+            if (calendarJournal) this.releaseCalendarWriteJournal(archive.id);
           } catch (_) {
             this.storageRecoveryBlocked = { detectedAt: new Date().toISOString(), reason: 'device_commit_rollback', archiveId: journal.id };
           }
@@ -6159,14 +6192,26 @@
             const owner = this.authUser?.id || null;
             const interrupted = this.storageRecoveryBlocked?.archiveId;
             const keys = interrupted ? [] : await this.deviceRecoveryStore('readonly', store => store.getAllKeys());
-            const key = interrupted || keys.filter(key => String(key).split('|')[1] === (owner || 'local')).sort().pop();
+            const key = interrupted || keys.filter(key => {
+              const [, account, id] = String(key).split('|');
+              return account === (owner || 'local') && !id?.startsWith('calendar_');
+            }).sort().pop();
             if (!key) return this.showToast('本機還沒有覆蓋／還原前的保護副本', 'info');
             const archive = await this.deviceRecoveryStore('readonly', store => store.get(key));
             if (!archive || (!interrupted && archive.owner !== owner) || (this.authUser?.id || null) !== owner) return;
-            this.downloadBackupFile(archive.payload, `MOMO_裝置保護副本_${archive.time.replace(/[:.]/g, '-')}.json`);
+            const backup = archive.reason === 'calendar_sync' ? this.calendarRecoveryBackup(archive) : archive.payload;
+            this.downloadBackupFile(backup, `MOMO_裝置保護副本_${archive.time.replace(/[:.]/g, '-')}.json`);
           } catch (_) {
             this.showToast('讀不到裝置的保護副本，請保留瀏覽器資料', 'error');
           }
+        },
+        calendarRecoveryBackup(archive) {
+          const backup = this.buildBackupData();
+          const previous = new Map(archive.previous);
+          for (const key of ['momo_orders', 'momo_customers', 'momo_prepaidLedger']) {
+            backup[key] = previous.get(key) === null ? [] : JSON.parse(previous.get(key));
+          }
+          return backup;
         },
         persistCurrentStateStrict(servicesUpdatedAt = localStorage.getItem('momo_servicesConfigUpdatedAt'), options = {}) {
           // All JSON is serialized before the first mutation. A synchronous journal then
@@ -7587,7 +7632,9 @@
           const isOffline = !navigator.onLine;
           let title = '行事曆同步失敗';
           let message = detail || error?.message || '伺服器暫時無法回應';
-          if (isOffline) {
+          if (error?.code === 'CALENDAR_LOCAL_STORAGE') {
+            title = '行事曆已讀取，但本機未存入';
+          } else if (isOffline) {
             title = '目前沒有網路連線';
             message = '恢復網路後按「重新同步」，本機資料仍會保留。';
           } else if (isTimeout) {
@@ -7607,7 +7654,7 @@
             message = '已保留本機資料，系統會在稍後自動重試一次。';
           }
           this.syncError = { title, message: String(message).slice(0, 240), status, at: new Date().toISOString() };
-          localStorage.setItem('momo_sync_error', JSON.stringify(this.syncError));
+          try { localStorage.setItem('momo_sync_error', JSON.stringify(this.syncError)); } catch (_) {}
           this.recordRuntimeAnomaly('sync', options.willRetry ? 'warning' : 'error', `${title}：${message}`, {
             syncTarget: 'google_calendar',
             error: String(error?.message || error || message).slice(0, 500),
@@ -7622,7 +7669,7 @@
         },
         clearCalendarSyncError() {
           this.syncError = null;
-          localStorage.removeItem('momo_sync_error');
+          try { localStorage.removeItem('momo_sync_error'); } catch (_) {}
         },
         retryCalendarSync() {
           if (this.syncing) return this._calendarSyncPromise || false;
@@ -7674,7 +7721,7 @@
           if (!options.silent) this.showToast('伺服器仍在啟動，畫面可先照常使用', 'info', 6500);
         },
         handleCalendarSyncFailure(error, options = {}, status = 0, detail = '') {
-          const retryable = MomoCore.shouldRetryCalendarSync({
+          const retryable = error?.code !== 'CALENDAR_LOCAL_STORAGE' && MomoCore.shouldRetryCalendarSync({
             online: navigator.onLine,
             errorName: error?.name,
             status,
@@ -7699,7 +7746,7 @@
             updatedAt: new Date().toISOString()
           };
           this.calendarAutoSyncState = next;
-          localStorage.setItem(this.calendarAutoSyncStorageKey(), JSON.stringify(next));
+          try { localStorage.setItem(this.calendarAutoSyncStorageKey(), JSON.stringify(next)); } catch (_) {}
         },
         calendarAutoSyncDecision() {
           const now = Date.now();
@@ -9286,9 +9333,9 @@
             }
           }
         },
-        queueCloudSync(delay = 1200) {
+        queueCloudSync(delay = 1200, options = {}) {
           if (this.storageRecoveryBlocked || this.cloudRestorePending) return;
-          this.markCloudPendingWrite('local_change');
+          if (!options.pendingStored) this.markCloudPendingWrite('local_change');
           if (this.cloudApplying || !this.authUser) return;
           if (this.cloudConflict || this.cloudReceiveReview || this.cloudStatus === 'loading' || this.deviceRecoveryBusy) return;
           if (!this.cloudReady) {
@@ -9847,7 +9894,9 @@
               const quarantinedOrderIds = (Array.isArray(quarantinedEvents) ? quarantinedEvents : [])
                 .map(event => String(event?.orderId || '').trim().toLocaleLowerCase('zh-TW'))
                 .filter(orderId => orderId && !acceptedOrderIds.has(orderId));
-              const report = this.washAndMergeOrders(orders, cancelledEventIds, {
+               clearTimeout(slowResponseTimer);
+               this.calendarAutoSyncMessage = '正在保存到這台裝置…';
+               const report = await this.commitCalendarSyncToDevice(orders, cancelledEventIds, {
                 silent,
                 missingDescriptionEvents,
                 quarantinedEventIds,
@@ -9868,14 +9917,14 @@
               report.skipped += report.quarantined;
               report.warnings += normalizedBackendIssues.filter(issue => issue.severity === 'warning').length;
               this.lastSyncTime = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
-              localStorage.setItem('momo_last_sync_time', this.lastSyncTime);
+               try { localStorage.setItem('momo_last_sync_time', this.lastSyncTime); } catch (_) {}
               this.syncReport = {
                 ...report,
                 diagnostics: resData.diagnostics || (resData.data && resData.data.diagnostics) || {},
                 syncedAt: new Date().toISOString(),
                 period: `${this.selectedYear}-${this.selectedMonth}`
               };
-              localStorage.setItem('momo_sync_report', JSON.stringify(this.syncReport));
+               try { localStorage.setItem('momo_sync_report', JSON.stringify(this.syncReport)); } catch (_) {}
               this.clearCalendarSyncError();
               this.markCalendarSyncSuccess(syncOptions);
               this.runIntegrityCheck(false);
@@ -9899,11 +9948,68 @@
           }
         },
 
+        async commitCalendarSyncToDevice(rawOrders, cancelledEventIds, options) {
+          let archive, original;
+          let changed = false;
+          let pending = null;
+          let report;
+          try {
+            archive = await this.prepareCalendarWriteJournal();
+            if ((this.authUser?.id || null) !== archive.owner || this.cloudReceiveReview || this.cloudRestorePending)
+              throw new Error('裝置的帳號或雲端狀態剛有變動，這次未寫入，請重新同步。');
+            // Stage only state Calendar is allowed to change. Keep the original
+            // objects untouched so a failed write restores the exact in-memory books.
+            original = { orders: this.orders, customers: this.customers, prepaidLedger: this.prepaidLedger };
+            this.orders = this.orders.map(order => ({ ...order }));
+            this.customers = this.customers.map(customer => ({ ...customer }));
+            this.prepaidLedger = [...this.prepaidLedger];
+            report = this.washAndMergeOrders(rawOrders, cancelledEventIds, {
+              ...options, silent: true,
+              persist: () => {
+                this.reconcilePrepaidLedger();
+                const entries = [
+                  ['momo_orders', JSON.stringify(this.orders)],
+                  ['momo_customers', JSON.stringify(this.customers)],
+                  ['momo_prepaidLedger', JSON.stringify(this.prepaidLedger)],
+                  ['momo_data_schema_version', String(this.dataSchemaVersion)]
+                ];
+                const before = new Map(archive.previous);
+                const updates = entries.filter(([key, value]) => before.get(key) !== value);
+                if (!updates.length) {
+                  if (archive.previous.some(([key, value]) => localStorage.getItem(key) !== value))
+                    throw new Error('這台裝置的資料剛有更新，這次未寫入，請重新同步。');
+                  return;
+                }
+                if (this.cloudLastSync && !this.cloudApplying) {
+                  pending = { at: new Date().toISOString(), reason: 'calendar_sync', ownerId: archive.owner };
+                  updates.push(['momo_cloud_pending_write', JSON.stringify(pending)]);
+                }
+                this.commitDeviceReplacement(updates, archive);
+                changed = true;
+              }
+            });
+          } catch (error) {
+            if (original) Object.assign(this, original);
+            const failure = new Error(error?.message || '本機未儲存。');
+            failure.code = 'CALENDAR_LOCAL_STORAGE';
+            throw failure;
+          } finally {
+            if (archive) this.releaseCalendarWriteJournal(archive.id);
+          }
+          if (changed) {
+            if (pending) this.cloudPendingWrite = pending;
+            this.queueCloudSync(1200, { pendingStored: Boolean(pending) });
+          } else if (original) Object.assign(this, original);
+          if (!options.silent) this.showToast(report.merged || report.updated || report.cancelled
+            ? `同步完成：新增 ${report.merged}、更新 ${report.updated}、取消 ${report.cancelled} 筆`
+            : '同步完成，行事曆資料沒有變更');
+          return report;
+        },
         washAndMergeOrders(rawOrders, cancelledEventIds = [], options = {}) {
           if (this.storageRecoveryBlocked) {
             throw new Error('資料回復尚未完成，已阻止 Calendar 改寫本機資料');
           }
-          const rollback = this.buildBackupData();
+          const rollback = options.persist ? null : this.buildBackupData();
           let mergedCount = 0;
           let updatedCount = 0;
           let unchangedCount = 0;
@@ -10317,7 +10423,7 @@
               };
               const changed = ['date', 'customerId', 'customerName', 'gender', 'serviceName', 'amount', 'paymentMethod', 'cashAmount', 'topupChannel', 'sourceEventId', 'orderId', 'calendarStart', 'calendarEnd', 'calendarDurationMinutes', 'actualDurationMinutes', 'pricingSource', 'pricingUnmatchedServices', 'serviceConfigUpdatedAt', 'syncStatus']
                 .some(key => JSON.stringify(existing[key] ?? null) !== JSON.stringify(mergedFields[key] ?? null));
-              Object.assign(existing, mergedFields);
+              if (changed) Object.assign(existing, mergedFields);
               bySourceEventId.set(sourceEventId, existing);
               byExternalOrderId.set(normalizedOrderId, existing);
               changed ? updatedCount++ : unchangedCount++;
@@ -10357,23 +10463,29 @@
                 });
                 return;
               }
+              const quarantineReason = quarantinedSet.has(sourceEventId) ? 'calendar_validation_failed' : null;
+              if (order.syncStatus === 'cancelled' && (order.syncQuarantineReason || null) === quarantineReason) return;
               if (order.syncStatus !== 'cancelled') cancelledCount++;
               order.syncStatus = 'cancelled';
-              order.syncQuarantineReason = quarantinedSet.has(sourceEventId) ? 'calendar_validation_failed' : null;
+              order.syncQuarantineReason = quarantineReason;
               order.lastSyncedAt = new Date().toISOString();
             }
           });
 
-          try {
-            this.persistCurrentStateStrict(localStorage.getItem('momo_servicesConfigUpdatedAt'));
-          } catch (error) {
-            this.replaceBusinessStateFromBackup(rollback, true);
+          if (options.persist) {
+            options.persist();
+          } else {
             try {
-              this.persistCurrentStateStrict(rollback.momo_servicesConfigUpdatedAt || null);
-            } catch (rollbackError) {
-              console.error('Calendar sync rollback failed:', rollbackError);
+              this.persistCurrentStateStrict(localStorage.getItem('momo_servicesConfigUpdatedAt'));
+            } catch (error) {
+              this.replaceBusinessStateFromBackup(rollback, true);
+              try {
+                this.persistCurrentStateStrict(rollback.momo_servicesConfigUpdatedAt || null);
+              } catch (rollbackError) {
+                console.error('Calendar sync rollback failed:', rollbackError);
+              }
+              throw new Error(`Calendar 同步無法完整儲存，已回復同步前資料：${error.message || error}`);
             }
-            throw new Error(`Calendar 同步無法完整儲存，已回復同步前資料：${error.message || error}`);
           }
           if (!options.silent) {
             if (mergedCount || updatedCount || cancelledCount) {
