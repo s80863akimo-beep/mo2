@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-service-duration-match-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-prepaid-cloud-sync-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.05-service-duration-match-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.05-prepaid-cloud-sync-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-service-duration-match-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-prepaid-cloud-sync-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -659,7 +659,7 @@
             </div>
           </section>
 
-          <section v-if="syncError" class="momo-feedback-state is-error rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <section v-if="calendarSyncProblem" class="momo-feedback-state is-error rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="min-w-0">
               <div class="text-xs font-black text-rose-700">{{ syncError.title }}</div>
               <div class="text-[10px] text-rose-600 font-semibold mt-0.5">{{ syncError.message }}</div>
@@ -3218,6 +3218,12 @@
               </div>
             </div>
             <div class="px-4 py-3 sm:px-6">
+              <dl class="grid gap-2 sm:grid-cols-3 mb-3 pb-3 border-b border-slate-100" aria-label="同步進度">
+                <div v-for="stage in syncStageRows" :key="stage.key" class="flex sm:block items-baseline justify-between gap-2 text-xs">
+                  <dt class="text-slate-500 font-bold">{{ stage.label }}</dt>
+                  <dd class="text-slate-700">{{ stage.value }}</dd>
+                </div>
+              </dl>
               <p class="text-sm font-bold text-slate-700">{{ lastCloudBackupAt ? '最近成功雲端備份：' + formatBackupTime(lastCloudBackupAt) : lastBackupAt ? '最近備份檔：' + formatBackupTime(lastBackupAt) : '尚無備份時間' }}</p>
               <p class="mt-1 text-xs text-slate-500">讀取雲端更新不用還原備份。</p>
             </div>
@@ -3528,8 +3534,8 @@
                 <div class="safety-maintenance-heading-row">
                   <span class="block text-base font-black text-slate-800">同步與價目</span>
                   <span class="safety-summary-state">
-                    <span class="momo-status-dot" :class="statusToneClasses(syncError || syncIssueSummary.errors ? 'error' : syncIssueSummary.total || priceMatchWorkbenchRows.length ? 'warn' : 'ok', 'dot')"></span>
-                    <span>{{ syncError ? '同步失敗' : syncIssueSummary.total || priceMatchWorkbenchRows.length ? '需確認' : '同步正常' }}</span>
+                    <span class="momo-status-dot" :class="statusToneClasses(calendarSyncProblem || syncIssueSummary.errors ? 'error' : syncIssueSummary.total || priceMatchWorkbenchRows.length ? 'warn' : 'ok', 'dot')"></span>
+                    <span>{{ calendarSyncProblem ? '同步失敗' : syncIssueSummary.total || priceMatchWorkbenchRows.length ? '需確認' : syncing || calendarSyncRetryTimer ? '同步處理中' : '同步正常' }}</span>
                   </span>
                 </div>
                 <span class="block text-[10px] font-bold text-slate-400 mt-0.5">
@@ -3575,7 +3581,7 @@
               </div>
             </div>
 
-            <div v-if="syncError" class="momo-feedback-state is-error safety-sync-error px-4 py-3 sm:px-6 border-t border-rose-100 bg-rose-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div v-if="calendarSyncProblem" class="momo-feedback-state is-error safety-sync-error px-4 py-3 sm:px-6 border-t border-rose-100 bg-rose-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="text-xs font-black text-rose-700">{{ syncError.title }}</div>
                 <div class="mt-0.5 text-[10px] font-bold text-rose-500 line-clamp-2">{{ syncError.message }}</div>
@@ -4201,9 +4207,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.05-service-duration-match-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.05-prepaid-cloud-sync-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.05-service-duration-match-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.05-prepaid-cloud-sync-1"></script>
 </body>
 </html>

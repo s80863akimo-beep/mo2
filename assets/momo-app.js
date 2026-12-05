@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-service-duration-match-1';
+    const APP_VERSION = '2026.12.05-prepaid-cloud-sync-1';
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
@@ -170,6 +170,8 @@
           cloudCorrectionSlipSupported: true,
           cloudVersionPollTimer: null,
           cloudVersionChecking: false,
+          cloudPullFailures: 0,
+          cloudPullIssue: '',
           authForm: {
             email: '',
             password: ''
@@ -472,14 +474,18 @@
           if (!this.online) return 'offline';
           if (this.syncing) return 'syncing';
           if (this.headerSyncFeedback === 'success') return 'success';
-          if (this.syncError) return 'error';
+          if (this.calendarSyncProblem) return 'error';
           return 'idle';
+        },
+        calendarSyncProblem() {
+          return this.syncError && !this.syncing && !(this.syncError.retrying && this.calendarSyncRetryTimer)
+            ? this.syncError : null;
         },
         headerSyncLabel() {
           return {
             offline: '離線',
             syncing: '同步中',
-            success: '已同步',
+            success: '已存此裝置',
             error: '同步失敗',
             idle: '同步'
           }[this.headerSyncState] || '同步';
@@ -747,7 +753,7 @@
           if (this.syncing) {
             return { value: '同步中', detail: this.calendarAutoSyncMessage || '正在更新行事曆資料', tone: 'info' };
           }
-          if (this.syncError || this.pwaStatus === '檢查失敗' || this.pwaStatus === '註冊失敗') {
+          if (this.calendarSyncProblem || this.pwaStatus === '檢查失敗' || this.pwaStatus === '註冊失敗') {
             const detail = this.syncError?.message || this.runtimeDiagnosticRows[0]?.message || '可在下方查看最近紀錄';
             return { value: '最近有異常', detail, tone: 'warn' };
           }
@@ -780,12 +786,21 @@
           if (this.cloudConflict || this.cloudStatus === 'conflict') return '雲端版本衝突，請確認後再同步';
           if (this.cloudStatus === 'error') return '雲端同步失敗，本機資料保留';
           if (this.cloudReceiveReview) return '本機與雲端不同，均已保留';
+          if (this.cloudPullIssue) return '讀取雲端更新卡住，本機資料仍保留';
           if (this.cloudMigrationNeeded) return '等待首次搬移';
           if (!this.online && this.cloudPendingWrite) return '離線中，本機修改尚未上傳';
           if (this.cloudSyncInFlight || this.cloudStatus === 'syncing') return '正在同步到雲端';
           if (this.cloudSyncTimer || this.cloudSyncPending) return '本機修改等待同步';
           if (this.cloudPendingWrite) return '本機有尚未上傳的修改';
           return '';
+        },
+        syncStageRows() {
+          const time = value => value ? this.formatDateTime(value) : '尚無紀錄';
+          return [
+            { key: 'calendar', label: '行事曆已讀取', value: time(this.calendarAutoSyncState?.lastReadAt || this.calendarAutoSyncState?.lastSuccessAt) },
+            { key: 'device', label: '此裝置已保存', value: time(this.calendarAutoSyncState?.lastSuccessAt) },
+            { key: 'cloud', label: '最近雲端同步', value: this.cloudPendingWrite ? '本機已存，待完成上傳' : time(this.cloudLastSync) }
+          ];
         },
         safetyPageSummary() {
           const errors = this.safetyActionRows.filter(item => item.severity === 'error').length;
@@ -798,10 +813,16 @@
             ...this.dataCorrectionItems.map(issue => ({ issue, key: 'review:' + issue.key, review: true })),
             ...this.systemHealthIssueRows.map(issue => ({ issue, key: `health:${issue.source}:${issue.code}:${issue.message}`, review: false }))
           ];
-          if (this.syncError) {
+          if (this.calendarSyncProblem) {
             rows.push({ key: 'calendar-connection', review: false, issue: {
               code: 'calendar_connection_failed', severity: 'error', title: this.syncError.title || '行事曆同步失敗',
               message: this.syncError.message, sourceLabel: '行事曆', actionLabel: '查看同步'
+            } });
+          }
+          if (this.cloudPullIssue && !this.cloudConflict && !this.cloudReceiveReview && this.cloudStatus !== 'error') {
+            rows.push({ key: 'cloud-pull-blocked', review: false, issue: {
+              code: 'cloud_pull_blocked', severity: 'error', title: '暫時無法接收雲端更新',
+              message: this.cloudPullIssue, sourceLabel: '雲端', actionLabel: '重新檢查連線'
             } });
           }
           return rows.sort((a, b) => Number(b.issue.severity === 'error') - Number(a.issue.severity === 'error'));
@@ -1639,7 +1660,7 @@
             });
           };
 
-          if (this.syncError) {
+          if (this.calendarSyncProblem) {
             add({
               key: `sync-error:${this.syncError.at || this.syncError.title}`,
               severity: 'error',
@@ -1661,6 +1682,10 @@
               action: 'safety',
               actionLabel: '安全頁'
             });
+          }
+          if (this.cloudPullIssue && !this.cloudConflict && !this.cloudReceiveReview && this.cloudStatus !== 'error') {
+            add({ key: 'cloud-pull-blocked', severity: 'error', priority: 89, title: '暫時無法接收雲端更新',
+              message: this.cloudPullIssue, action: 'safety', actionLabel: '安全頁' });
           }
 
           if (this.backupStatus === 'error') {
@@ -6592,6 +6617,7 @@
           this.showToast('已回到今日總覽', 'info');
         },
         handleHealthIssue(issue) {
+          if (issue?.code === 'cloud_pull_blocked') return this.checkRemoteVersions();
           if (!issue) return;
           if (issue.code === 'calendar_connection_failed') {
             this.goToSafetySync();
@@ -7663,9 +7689,10 @@
           if (options.willRetry && !isTimeout && status !== 401) {
             message = '已保留本機資料，系統會在稍後自動重試一次。';
           }
-          this.syncError = { title, message: String(message).slice(0, 240), status, at: new Date().toISOString() };
+          this.syncError = { title, message: String(message).slice(0, 240), status, retrying: Boolean(options.willRetry), at: new Date().toISOString() };
           try { localStorage.setItem('momo_sync_error', JSON.stringify(this.syncError)); } catch (_) {}
-          this.recordRuntimeAnomaly('sync', options.willRetry ? 'warning' : 'error', `${title}：${message}`, {
+          const logFailure = options.willRetry ? this.recordRuntimeDiagnostic : this.recordRuntimeAnomaly;
+          logFailure.call(this, 'sync', options.willRetry ? 'info' : 'error', `${title}：${message}`, {
             syncTarget: 'google_calendar',
             error: String(error?.message || error || message).slice(0, 500),
             errorName: error?.name || null,
@@ -7675,7 +7702,7 @@
             causeLabel: 'Google Calendar 同步',
             dedupeKey: `calendar:${status || error?.name || 'unknown'}:${title}`
           }, 60000);
-          if (!options.silent) this.showToast(`${title}：${message}`, options.willRetry ? 'warning' : 'error', 8000);
+          if (!options.silent && !options.willRetry) this.showToast(`${title}：${message}`, 'error', 8000);
         },
         clearCalendarSyncError() {
           this.syncError = null;
@@ -7728,7 +7755,6 @@
           this.recordRuntimeDiagnostic('sync', 'warning', '遠端回應較慢，畫面繼續使用本機資料', {
             source: options.automatic ? 'auto' : 'manual'
           });
-          if (!options.silent) this.showToast('伺服器仍在啟動，畫面可先照常使用', 'info', 6500);
         },
         handleCalendarSyncFailure(error, options = {}, status = 0, detail = '') {
           const retryable = error?.code !== 'CALENDAR_LOCAL_STORAGE' && MomoCore.shouldRetryCalendarSync({
@@ -8112,6 +8138,8 @@
           this.cloudMigrationNeeded = false;
           this.cloudReceiveReview = null;
           this.cloudStatus = 'idle';
+          this.cloudPullFailures = 0;
+          this.cloudPullIssue = '';
           this.cloudMessage = '尚未連接雲端資料';
           this.cloudBaseline = markRaw({});
           this.cloudConflict = null;
@@ -8824,9 +8852,84 @@
           if (this.cloudVersionPollTimer) clearInterval(this.cloudVersionPollTimer);
           this.cloudVersionPollTimer = setInterval(() => this.checkRemoteVersions(), 60000);
         },
+        canPullCloudChanges(owner) {
+          return Boolean(owner && this.authUser?.id === owner && this.authSession?.access_token && this.online
+            && this.cloudReady && !document.hidden && !this.storageRecoveryBlocked && !this.cloudRestorePending
+            && !this.cloudPendingWrite && !this.cloudSyncTimer && !this.cloudSyncPending && !this.cloudApplying
+            && !this.cloudSyncInFlight && !this.cloudConflict && !this.cloudReceiveReview && !this.deviceRecoveryBusy
+            && !['loading', 'syncing'].includes(this.cloudStatus) && !localStorage.getItem('momo_cloud_pending_write'));
+        },
+        cloudPrepaidLocalRow(row) {
+          return {
+            id: row.id, customerId: row.customer_id, customerNameSnapshot: row.customer_name_snapshot,
+            signedAmount: Number(row.signed_amount) || 0, amount: Math.abs(Number(row.signed_amount) || 0),
+            kind: row.kind, bucket: row.bucket, date: row.effective_date, sourceOrderId: row.source_order_id || null,
+            serviceName: row.service_name || '', paymentMethod: row.payment_method || '', note: row.note || '',
+            reversalOfEntryId: row.reversal_of_entry_id || null, transferGroupId: row.transfer_group_id || null,
+            systemManaged: Boolean(row.system_managed), createdAt: row.created_at
+          };
+        },
+        prepaidPullSignature(entry) {
+          return JSON.stringify([
+            entry.id, entry.customerId, entry.customerNameSnapshot || '', Number(entry.signedAmount),
+            entry.kind, entry.bucket, entry.date, entry.sourceOrderId || '', entry.serviceName || '',
+            entry.paymentMethod || '', entry.note || '', entry.reversalOfEntryId || '', entry.transferGroupId || '',
+            Boolean(entry.systemManaged), Date.parse(entry.createdAt) || entry.createdAt || ''
+          ]);
+        },
+        applyCloudPrepaidAppend(rows, owner) {
+          if (!this.canPullCloudChanges(owner)) return false;
+          const block = message => {
+            const error = new Error(message);
+            error.code = 'CLOUD_PULL_PROTECTED';
+            throw error;
+          };
+          const local = this.prepaidLedger;
+          const rawLocal = localStorage.getItem('momo_prepaidLedger');
+          if ((rawLocal || '[]') !== JSON.stringify(local))
+            block('本機儲值帳本可能已在另一個分頁更新。請重新開啟 App，原資料不會被覆蓋。');
+          const customers = new Set(this.customers.map(row => row.id));
+          const orders = new Set(this.orders.map(row => row.id));
+          const remote = new Map();
+          for (const row of rows) {
+            if (row.owner_id !== owner || !row.id || remote.has(row.id))
+              block('雲端儲值分錄的帳號或識別碼不一致；未改動本機資料。');
+            remote.set(row.id, this.cloudPrepaidLocalRow(row));
+          }
+          const ids = new Set(local.map(row => row.id));
+          if (ids.size !== local.length || local.some(row => !remote.has(row.id)
+            || this.prepaidPullSignature(remote.get(row.id)) !== this.prepaidPullSignature(row)))
+            block('雲端和本機的舊儲值分錄不一致；為避免覆蓋原帳，已停止接收。');
+          const additions = [...remote.values()].filter(row => !ids.has(row.id));
+          if (!additions.length) return false;
+          const detached = MomoCore.findDetachedPrepaidHistory([...remote.values()], orders);
+          const transfers = new Map();
+          for (const row of remote.values()) {
+            if (!row.transferGroupId) continue;
+            const group = transfers.get(row.transferGroupId) || [];
+            group.push(row);
+            transfers.set(row.transferGroupId, group);
+          }
+          if (additions.some(row => !customers.has(row.customerId)
+            || !MomoCore.isValidISODate(row.date) || !Number.isSafeInteger(row.signedAmount) || !row.signedAmount
+            || !['topup','debit','adjustment','reversal'].includes(row.kind) || !['topup','debit'].includes(row.bucket)
+            || (row.sourceOrderId && !orders.has(row.sourceOrderId) && !detached.has(row.id))
+            || (row.reversalOfEntryId && !remote.has(row.reversalOfEntryId))
+            || (row.transferGroupId && (transfers.get(row.transferGroupId).length !== 2
+              || transfers.get(row.transferGroupId).reduce((sum, entry) => sum + entry.signedAmount, 0) !== 0)))) {
+            const waiting = new Error('新的儲值分錄還缺少對應的顧客、訂單或分錄，請稍後重新檢查；原帳已保留。');
+            waiting.code = 'CLOUD_PULL_WAITING';
+            throw waiting;
+          }
+          const next = [...local, ...additions];
+          try { this.writeLocalStorageAtomically([['momo_prepaidLedger', JSON.stringify(next)]]); }
+          catch (_) { block('新分錄已讀到，但這台裝置無法保存。請保留現有資料，暫時不要清除瀏覽器資料。'); }
+          this.prepaidLedger = next;
+          return true;
+        },
         async checkRemoteVersions() {
-          if (this.storageRecoveryBlocked || this.cloudRestorePending || this.cloudPendingWrite || this.cloudSyncTimer
-            || !this.online || !this.cloudReady || this.cloudApplying || this.cloudSyncInFlight || this.cloudConflict || this.cloudVersionChecking || this.deviceRecoveryBusy || this.cloudStatus === 'loading' || document.hidden) return;
+          const owner = this.authUser?.id;
+          if (this.cloudVersionChecking || !this.canPullCloudChanges(owner)) return;
           this.cloudVersionChecking = true;
           try {
             const configs = this.versionedTableConfigs();
@@ -8842,23 +8945,46 @@
                 break;
               }
             }
-            if (!changed) return;
+            let ledgerChanged = false;
+            if (!changed) {
+              const identifiers = await this.fetchCloudRows('prepaid_ledger', 'select=id');
+              const seen = new Set(identifiers.map(row => row.id));
+              ledgerChanged = seen.size !== this.prepaidLedger.length || this.prepaidLedger.some(row => !seen.has(row.id));
+            }
+            if (!this.canPullCloudChanges(owner)) return;
+            if (!changed && !ledgerChanged) {
+              this.cloudPullFailures = 0;
+              this.cloudPullIssue = '';
+              return;
+            }
             if (this.hasLocalVersionedChanges()) {
               this.cloudMessage = '另一台裝置有更新；完成本機修改時會進行版本檢查';
               return;
             }
-            const snapshot = await this.fetchCloudSnapshot();
-            if (this.cloudPendingWrite || this.cloudSyncTimer || this.cloudSyncInFlight || this.cloudConflict || this.cloudRestorePending || this.deviceRecoveryBusy || this.cloudStatus === 'loading') return;
-            if (this.findCloudReceiveConflict(snapshot, true)) {
-              this.setCloudReceiveReview(snapshot);
-              return;
+            if (changed) {
+              const snapshot = await this.fetchCloudSnapshot();
+              if (!this.canPullCloudChanges(owner) || this.hasLocalVersionedChanges()) return;
+              if (this.findCloudReceiveConflict(snapshot, true)) {
+                this.setCloudReceiveReview(snapshot);
+                return;
+              }
+              this.applyCloudSnapshot(snapshot);
+            } else {
+              const ledger = await this.fetchCloudRows('prepaid_ledger');
+              if (!this.canPullCloudChanges(owner) || this.hasLocalVersionedChanges()) return;
+              if (!this.applyCloudPrepaidAppend(ledger, owner)) return;
             }
-            this.applyCloudSnapshot(snapshot);
+            this.cloudPullFailures = 0;
+            this.cloudPullIssue = '';
             this.cloudLastSync = new Date().toISOString();
-            localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
+            try { localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync); } catch (_) {}
             this.cloudMessage = `已接收其他裝置更新 · ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
-            this.showToast('已載入另一台裝置的最新資料');
           } catch (error) {
+            if (this.authUser?.id !== owner) return;
+            if (++this.cloudPullFailures >= 2 || error?.code === 'CLOUD_PULL_PROTECTED') {
+              this.cloudPullIssue = ['CLOUD_PULL_PROTECTED','CLOUD_PULL_WAITING'].includes(error?.code)
+                ? error.message : '暫時讀不到其他裝置的更新。本機帳目仍保留，請確認網路後重新檢查。';
+            }
             console.warn('Remote version check skipped:', error);
           } finally {
             this.cloudVersionChecking = false;
@@ -8912,24 +9038,7 @@
                 version: Number(row.version) || 1
               };
             });
-            this.prepaidLedger = (snapshot.prepaid_ledger || []).map(row => ({
-              id: row.id,
-              customerId: row.customer_id,
-              customerNameSnapshot: row.customer_name_snapshot,
-              signedAmount: Number(row.signed_amount) || 0,
-              amount: Math.abs(Number(row.signed_amount) || 0),
-              kind: row.kind,
-              bucket: row.bucket,
-              date: row.effective_date,
-              sourceOrderId: row.source_order_id || null,
-              serviceName: row.service_name || '',
-              paymentMethod: row.payment_method || '',
-              note: row.note || '',
-              reversalOfEntryId: row.reversal_of_entry_id || null,
-              transferGroupId: row.transfer_group_id || null,
-              systemManaged: Boolean(row.system_managed),
-              createdAt: row.created_at
-            }));
+            this.prepaidLedger = (snapshot.prepaid_ledger || []).map(this.cloudPrepaidLocalRow);
             this.expenses = (snapshot.expenses || []).map(row => ({
               id: row.id,
               date: row.expense_date,
@@ -9831,7 +9940,6 @@
           } else {
             this.calendarAutoSyncStatus = 'syncing';
             this.calendarAutoSyncMessage = '同步中…';
-            this.showToast('正在向伺服器同步資料…', 'loading', 8000);
           }
 
           // 根據當前選擇的年月份建立 Query 參數，讓同步能配合當前檢視區間
@@ -9866,7 +9974,6 @@
               return this.handleCalendarSyncFailure(e, syncOptions);
             }
             console.log('本機後端未啟動或連線超時，切換為 Render 雲端後端...');
-            if (!silent) this.showToast('連線雲端伺服器，冷啟動約需 30 秒，請稍候…', 'info', 8000);
             try {
               response = await this.fetchCalendarSyncResponse(productionApi, queryString, syncPayload, 45000);
             } catch (err) {
@@ -9905,6 +10012,7 @@
                 .map(event => String(event?.orderId || '').trim().toLocaleLowerCase('zh-TW'))
                 .filter(orderId => orderId && !acceptedOrderIds.has(orderId));
                clearTimeout(slowResponseTimer);
+               this.persistCalendarAutoSyncState({ lastReadAt: new Date().toISOString() });
                this.calendarAutoSyncMessage = '正在保存到這台裝置…';
                const report = await this.commitCalendarSyncToDevice(orders, cancelledEventIds, {
                 silent,
@@ -10010,9 +10118,6 @@
             if (pending) this.cloudPendingWrite = pending;
             this.queueCloudSync(1200, { pendingStored: Boolean(pending) });
           } else if (original) Object.assign(this, original);
-          if (!options.silent) this.showToast(report.merged || report.updated || report.cancelled
-            ? `同步完成：新增 ${report.merged}、更新 ${report.updated}、取消 ${report.cancelled} 筆`
-            : '同步完成，行事曆資料沒有變更');
           return report;
         },
         washAndMergeOrders(rawOrders, cancelledEventIds = [], options = {}) {
