@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-order-deletion-journal-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-storage-protection-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.05-order-deletion-journal-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.05-storage-protection-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-order-deletion-journal-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-storage-protection-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3639,7 +3639,7 @@
                         :aria-expanded="safetyMaintenanceView === 'system'" aria-controls="safety-maintenance-panel-system"
                         class="safety-maintenance-summary w-full text-left px-4 py-3 text-sm font-black">版本與診斷</button>
               <div v-if="safetyMaintenanceView === 'system'" id="safety-maintenance-panel-system" class="safety-system-view">
-                <p class="px-4 py-3 text-xs font-bold text-slate-600">本機儲存空間：{{ localStorageUsageText }}（約 {{ localStorageUsagePercent }}%）</p>
+                <p class="px-4 py-3 text-xs font-bold text-slate-600">本機帳目儲存空間：約 {{ localStorageUsageText }}。{{ localStorageBreakdownText }}。</p>
                 <div class="safety-system-status-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
                   <div v-for="item in systemStatusItems.filter(row => ['version', 'cloud', 'runtime', 'monitor'].includes(row.key))"
                        :key="'safety-system-' + item.key" class="safety-system-status-item">
@@ -4211,9 +4211,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.05-order-deletion-journal-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.05-storage-protection-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.05-order-deletion-journal-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.05-storage-protection-1"></script>
 </body>
 </html>

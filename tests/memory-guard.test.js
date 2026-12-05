@@ -71,6 +71,7 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   assert.equal(appMethod('cloudOrdersForPeriod').call({...cloudContext, cloudOrdersPeriod:'2026-01-'}).length,24);
   assert.equal(cloudContext.orders.length,0);
   const casCalls = [];
+  const savedReviews = [];
   const writtenCloudRow = {...localExpense,amount:400,version:4};
   const casSnapshot = {...emptyTables, expenses:[writtenCloudRow, {id:'unrelated',amount:10}]};
   const resolver = {
@@ -78,15 +79,16 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
     canResolveCloudConflict:appMethod('canResolveCloudConflict'),
     clearQueuedCloudSync(){}, generateStableId:()=> 'fixture', showToast(){},
     editableCloudBody:appMethod('editableCloudBody'),
-    writeLocalStorageAtomically(entries) { assert.equal(entries.length,1); assert.match(entries[0][1],/"amount":400/); },
+    async archiveCloudReview(id, json) { assert.match(id,/^momo_cloud_review_owner_/); assert.match(json,/"amount":400/); savedReviews.push(id); },
     cloudRequest:async (table, opt)=>{casCalls.push([table,opt]); return [{...localExpense,version:5}];},
     initializeCloudData:async()=>{}
   };
-  const resolve = appMethod('resolveSingleCloudConflict');
+  const resolve = appMethod('resolveSingleCloudConflict',{CLOUD_REVIEW_PREFIX:'momo_cloud_review_'});
   const conflict = resolver.makeVersionConflict('expenses', localExpense, writtenCloudRow, 'review').conflict;
   assert.equal(await resolve.call(resolver, conflict, 'local'),true);
   assert.equal(casCalls.length,1);
   assert.equal(casCalls[0][1].method,'PATCH');
+  assert.equal(savedReviews.length,1);
   assert.match(casCalls[0][1].query,/owner_id=eq.owner&version=eq.4&id=eq.expense-1/);
   assert.equal(casCalls[0][1].body.amount,250);
   assert.equal(await resolve.call(resolver,{...conflict,cloudRow:{...writtenCloudRow,version:3}},'local'),false);
@@ -97,11 +99,10 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
     prepaidLedger:[], inventory:[], crmNotes:{}, crmFormulas:{}, closeoutRecords:{}, servicesConfig:[],
     cloudPrepaidLocalRow:appMethod('cloudPrepaidLocalRow'),
     buildBusinessStorageEntries(){return [['expenses', JSON.stringify(this.expenses)]];},
-    writeLocalStorageAtomically(entries){assert.match(entries[0][1],/"amount":400/);},
     captureCloudBaseline:()=>assert.fail('Single pull must not reset the baseline')
   };
   const apply = appMethod('applyCloudSnapshot',{localStorage:cloudStorage,MomoCore:require('../assets/momo-core.js')});
-  apply.call(singlePull, casSnapshot, {only:conflict});
+  apply.call(singlePull, casSnapshot, {only:conflict, commit(entries){assert.match(entries[0][1],/"amount":400/);}});
   assert.equal(singlePull.expenses[0].amount,400);
   assert.equal(singlePull.expenses[1].amount,800);
   assert.equal(singlePull.orders[0].id,'must-stay');
@@ -197,6 +198,7 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   assert.match(syncLine.call({cloudSyncInFlight:true, cloudConflict:true}), /衝突/);
   const safetyReport = appMethod('buildDataSafetyReport');
   const safety = {hasMeaningfulLocalData:()=>true, runIntegrityCheck:()=>({status:'ok'}),
+    measureLocalStorage:()=>({totalBytes:0,businessBytes:0,legacyBytes:0}),
     backupReminder:{}, cloudBackupHealth:{issues:[]}, cloudReady:true, cloudPendingWrite:{}, cloudSyncInFlight:true,
     hasLocalVersionedChanges:()=>true};
   assert.equal(safetyReport.call(safety).warningCount,0);
