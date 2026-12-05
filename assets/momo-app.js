@@ -1,7 +1,7 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-verified-cloud-startup-1';
-    // Match Tailwind's lg breakpoint for the mutually exclusive ledger layouts.
-    const ordersDesktopMedia = window.matchMedia('(min-width: 1024px)');
+    const APP_VERSION = '2026.12.05-responsive-lists-1';
+    // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
+    const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
     const LEGACY_PRE_CLOUD_PREFIX = 'momo_precloud_backup_';
     const LOCAL_SNAPSHOT_STORES = ['metadata', 'payloads'];
@@ -268,7 +268,7 @@
           crmEditDrafts: {},
           crmFormulas: {},
           online: navigator.onLine,
-          ordersDesktopLayout: ordersDesktopMedia.matches,
+          desktopListLayout: desktopListMedia.matches,
           isIOSDevice,
           iosPerfMode: isIOSDevice,
           iosViewportResizeHandler: null,
@@ -3375,9 +3375,9 @@
         }
       },
       async mounted() {
-        if (ordersDesktopMedia.addEventListener) ordersDesktopMedia.addEventListener('change', this.updateOrdersLayout);
-        else ordersDesktopMedia.addListener(this.updateOrdersLayout);
-        this.updateOrdersLayout();
+        if (desktopListMedia.addEventListener) desktopListMedia.addEventListener('change', this.updateDesktopListLayout);
+        else desktopListMedia.addListener(this.updateDesktopListLayout);
+        this.updateDesktopListLayout();
         if (this.iosPerfMode) document.body.classList.add('momo-ios-perf');
         const journal = safeParse(localStorage.getItem('momo_restore_in_progress'), null);
         if (journal?.version === 2) await this.recoverInterruptedDeviceCommit(journal);
@@ -3468,8 +3468,8 @@
         }
       },
       beforeUnmount() {
-        if (ordersDesktopMedia.removeEventListener) ordersDesktopMedia.removeEventListener('change', this.updateOrdersLayout);
-        else ordersDesktopMedia.removeListener(this.updateOrdersLayout);
+        if (desktopListMedia.removeEventListener) desktopListMedia.removeEventListener('change', this.updateDesktopListLayout);
+        else desktopListMedia.removeListener(this.updateDesktopListLayout);
         this.stopRuntimeMonitoring();
         if (this.cloudVersionPollTimer) clearInterval(this.cloudVersionPollTimer);
         if (this.cloudSyncTimer) clearTimeout(this.cloudSyncTimer);
@@ -3488,8 +3488,8 @@
         document.body.classList.remove('momo-ios-perf');
       },
       methods: {
-        updateOrdersLayout() {
-          this.ordersDesktopLayout = ordersDesktopMedia.matches;
+        updateDesktopListLayout() {
+          this.desktopListLayout = desktopListMedia.matches;
         },
         applyLocalRuntimeMonitorQaRoute() {
           if (!['localhost', '127.0.0.1'].includes(window.location.hostname)) return false;

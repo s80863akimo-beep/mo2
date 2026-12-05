@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-verified-cloud-startup-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-responsive-lists-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.05-verified-cloud-startup-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.05-responsive-lists-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-verified-cloud-startup-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-responsive-lists-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1415,7 +1415,7 @@
 
                 <!-- Day's Orders (Desktop: Table, Mobile: Card List) -->
                 <!-- Mount only the currently needed detail layout. -->
-                <div v-if="!collapsedOrderDates[group.date] && ordersDesktopLayout" class="orders-table-shell overflow-x-auto rounded-2xl border border-orange-100/30">
+                <div v-if="!collapsedOrderDates[group.date] && desktopListLayout" class="orders-table-shell overflow-x-auto rounded-2xl border border-orange-100/30">
                   <table class="orders-ledger-table w-full min-w-[600px] border-collapse text-left">
                     <thead>
                       <tr class="bg-orange-50/30 text-slate-400 text-[10px] font-black border-b border-orange-100/50">
@@ -1800,7 +1800,7 @@
                 </button>
 
                 <!-- Desktop table -->
-                <div v-if="!collapsedExpenseDates[group.date]" class="expense-table-shell hidden lg:block overflow-hidden rounded-2xl border border-orange-100/50">
+                <div v-if="!collapsedExpenseDates[group.date] && desktopListLayout" class="expense-table-shell overflow-hidden rounded-2xl border border-orange-100/50">
                   <table class="expense-ledger-table w-full border-collapse text-left">
                     <thead><tr class="bg-orange-50/40 text-[10px] font-black text-slate-400"><th class="px-4 py-2 w-[140px]">分類</th><th class="px-4 py-2">備註</th><th class="px-4 py-2 w-[150px] text-right">金額</th><th class="w-12"></th></tr></thead>
                     <tbody class="divide-y divide-orange-50">
@@ -1844,7 +1844,7 @@
                 </div>
 
                 <!-- Mobile cards -->
-                <div v-if="!collapsedExpenseDates[group.date]" class="expense-mobile-list lg:hidden space-y-1.5">
+                <div v-else-if="!collapsedExpenseDates[group.date]" class="expense-mobile-list space-y-1.5">
                   <div v-for="expense in group.expenses" :key="expense.id" class="expense-mobile-card rounded-xl border border-slate-100 bg-white overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
                     <button type="button" @click="toggleExpenseEditor(expense.id)" class="expense-mobile-button w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
                       <div class="min-w-0">
@@ -2054,7 +2054,7 @@
               </div>
 
               <!-- Responsive Table -->
-              <div class="inventory-table-shell momo-surface hidden lg:block overflow-x-auto rounded-3xl border border-orange-100/50">
+              <div v-if="desktopListLayout" class="inventory-table-shell momo-surface overflow-x-auto rounded-3xl border border-orange-100/50">
                 <table class="inventory-table w-full min-w-[550px] border-collapse text-left">
                   <thead>
                     <tr class="bg-orange-50/50 text-slate-500 text-xs font-black border-b border-orange-100">
@@ -2141,7 +2141,7 @@
               </div>
 
               <!-- Mobile inventory cards -->
-              <div class="inventory-mobile-list lg:hidden">
+              <div v-else class="inventory-mobile-list">
                 <div v-if="filteredInventory.length === 0" class="inventory-empty-state momo-empty-state py-10 text-center rounded-3xl bg-orange-50/20">
                   <div class="momo-empty-content">
                     <span class="inventory-empty-icon momo-empty-icon"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-item-package"></use></svg></span>
@@ -4211,9 +4211,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.05-verified-cloud-startup-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.05-responsive-lists-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.05-verified-cloud-startup-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.05-responsive-lists-1"></script>
 </body>
 </html>
