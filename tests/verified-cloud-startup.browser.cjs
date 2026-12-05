@@ -56,10 +56,19 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false;
     });
     const page=await context.newPage();
     const ready=()=>page.waitForFunction(()=>window.__MOMO_QA_APP__?.cloudReady===true&&window.__MOMO_QA_APP__.authLoading===false);
-    const waitProof=()=>page.waitForFunction(async()=>{
-      const app=window.__MOMO_QA_APP__;
-      return app?.cloudReady && await app.cloudStartupProofStore('readonly',store=>store.get(app.cloudStartupProofId(app.authUser.id)));
-    },null,{timeout:7000});
+    const waitProof=()=>page.evaluate(async expectedRevision=>{
+      // waitForFunction treats a returned Promise as truthy, even if it resolves to an empty record.
+      const deadline=Date.now()+7000;
+      do {
+        const app=window.__MOMO_QA_APP__;
+        if(app?.cloudReady){
+          const proof=await app.cloudStartupProofStore('readonly',store=>store.get(app.cloudStartupProofId(app.authUser.id)));
+          if(proof?.marker.includes(expectedRevision)) return;
+        }
+        await new Promise(resolve=>setTimeout(resolve,25));
+      }while(Date.now()<deadline);
+      throw new Error('The expected verified startup proof was not persisted');
+    },revision);
     const businessReads=()=>reads.filter(table=>tables.includes(table));
     await page.goto('http://localhost/');
     await ready();
