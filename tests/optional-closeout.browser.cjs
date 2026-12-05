@@ -370,7 +370,7 @@ const legacyLedger = [
       await page.getByRole('combobox',{name:'原始帳戶與配方檔案'}).selectOption('cust-z');
       assert.deepEqual(await page.evaluate(() => {
         const app = window.__MOMO_QA_APP__, card = app.crmList[0];
-        return [app.crmProfileDraft(card).note, card.prepaidTimeline.length, app.orders.map(o=>o.customerId)];
+        return [app.crmProfileDraft(card).note, app.expandedCrmDetails.prepaidTimeline.length, app.orders.map(o=>o.customerId)];
       }), ['原始配方 Z',0,['cust-a','cust-z',null]]);
       await page.evaluate(() => { window.__MOMO_QA_APP__.activeTab = 'safety'; });
       if (!(await safety.getByRole('button',{name:'下載覆蓋前的保護副本'}).isVisible()))

@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-cloud-change-marker-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-local-archive-crm-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.05-cloud-change-marker-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.05-local-archive-crm-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-cloud-change-marker-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-local-archive-crm-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -2513,7 +2513,7 @@
                   <span class="crm-customer-open" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
                 </button>
 
-                <div v-if="expandedCrmCustomerName === cust.id" class="crm-profile-panel crm-profile-content border-t border-orange-100 p-3 sm:p-4 space-y-3">
+                <div v-if="expandedCrmCustomerName === cust.id && expandedCrmDetails" class="crm-profile-panel crm-profile-content border-t border-orange-100 p-3 sm:p-4 space-y-3">
                   <div class="crm-save-bar crm-profile-panel-header rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg shadow-orange-100/60">
                     <div class="crm-profile-header-main flex items-start justify-between gap-3">
                       <div class="min-w-0">
@@ -2579,9 +2579,9 @@
                             <div class="text-xs font-black text-slate-700">消費時間線</div>
                             <button @click="openCustomerOrders(cust.id)" class="min-h-[30px] px-2.5 rounded-lg bg-white border border-orange-100 text-macaron-peach-500 text-[9px] font-black">完整客史</button>
                           </div>
-                          <div v-if="!cust.orderTimeline.length" class="momo-inline-empty momo-inline-empty--dense">尚無服務紀錄</div>
+                          <div v-if="!expandedCrmDetails.orderTimeline.length" class="momo-inline-empty momo-inline-empty--dense">尚無服務紀錄</div>
                           <div v-else class="divide-y divide-orange-100/70">
-                            <div v-for="order in cust.orderTimeline" :key="'customer-timeline-' + order.id" class="px-3 py-2.5 flex justify-between gap-3">
+                            <div v-for="order in expandedCrmDetails.orderTimeline" :key="'customer-timeline-' + order.id" class="px-3 py-2.5 flex justify-between gap-3">
                               <div class="min-w-0">
                                 <div class="flex items-center gap-1.5 min-w-0">
                                   <span v-if="order.correctionSlip" class="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-700 text-[8px] font-black shrink-0">更正</span>
@@ -2604,9 +2604,9 @@
                             <div class="text-xs font-black text-slate-700">儲值歷程</div>
                             <div class="text-[9px] font-black text-emerald-700">餘額 NT$ {{ formatNumber(cust.prepaidBalance) }}</div>
                           </div>
-                          <div v-if="!cust.prepaidTimeline.length" class="momo-inline-empty momo-inline-empty--dense">尚無儲值異動</div>
+                          <div v-if="!expandedCrmDetails.prepaidTimeline.length" class="momo-inline-empty momo-inline-empty--dense">尚無儲值異動</div>
                           <div v-else class="divide-y divide-emerald-100/70">
-                            <div v-for="entry in cust.prepaidTimeline" :key="'customer-prepaid-' + entry.id" class="px-3 py-2.5 flex justify-between gap-3">
+                            <div v-for="entry in expandedCrmDetails.prepaidTimeline" :key="'customer-prepaid-' + entry.id" class="px-3 py-2.5 flex justify-between gap-3">
                               <div class="min-w-0">
                                 <div class="text-xs font-black text-slate-700 truncate">{{ entry.note }}</div>
                                 <div class="mt-0.5 text-[9px] font-bold text-slate-400">{{ entry.date }} · 異動後 NT$ {{ formatNumber(entry.balanceAfter) }}</div>
@@ -2620,9 +2620,9 @@
                       <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
                         <section class="rounded-2xl border border-sky-100 bg-sky-50/25 overflow-hidden">
                           <div class="px-3 py-2 border-b border-sky-100 bg-white/70 text-xs font-black text-slate-700">服務偏好排行</div>
-                          <div v-if="!cust.servicePreferenceRows.length" class="momo-inline-empty momo-inline-empty--dense">尚無可分析服務</div>
+                          <div v-if="!expandedCrmDetails.servicePreferenceRows.length" class="momo-inline-empty momo-inline-empty--dense">尚無可分析服務</div>
                           <div v-else class="divide-y divide-sky-100/70">
-                            <div v-for="row in cust.servicePreferenceRows" :key="'customer-service-pref-' + row.serviceName" class="px-3 py-2.5">
+                            <div v-for="row in expandedCrmDetails.servicePreferenceRows" :key="'customer-service-pref-' + row.serviceName" class="px-3 py-2.5">
                               <div class="flex items-center justify-between gap-3">
                                 <div class="min-w-0">
                                   <div class="text-xs font-black text-slate-700 truncate">{{ row.serviceName }}</div>
@@ -2639,9 +2639,9 @@
 
                         <section class="rounded-2xl border border-violet-100 bg-violet-50/25 overflow-hidden">
                           <div class="px-3 py-2 border-b border-violet-100 bg-white/70 text-xs font-black text-slate-700">配方紀錄時間線</div>
-                          <div v-if="!cust.formulaTimeline.length" class="momo-inline-empty momo-inline-empty--dense">尚無配方或染燙護服務紀錄</div>
+                          <div v-if="!expandedCrmDetails.formulaTimeline.length" class="momo-inline-empty momo-inline-empty--dense">尚無配方或染燙護服務紀錄</div>
                           <div v-else class="divide-y divide-violet-100/70">
-                            <div v-for="item in cust.formulaTimeline" :key="'customer-formula-' + item.id" class="px-3 py-2.5">
+                            <div v-for="item in expandedCrmDetails.formulaTimeline" :key="'customer-formula-' + item.id" class="px-3 py-2.5">
                               <div class="flex items-center justify-between gap-2">
                                 <div class="text-xs font-black text-slate-700 truncate">{{ item.title }}</div>
                                 <div class="text-[9px] font-bold text-slate-400 shrink-0">{{ item.date || '未填日期' }}</div>
@@ -3477,11 +3477,11 @@
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="text-sm font-black text-slate-800">{{ snapshot.reasonLabel }}</span>
                     <span class="px-2 py-0.5 rounded-full text-[9px] font-black" :class="statusToneClasses(snapshot.tone)">
-                      {{ snapshot.integrityStatus === 'ok' ? '檢查正常' : snapshot.errorCount ? `${snapshot.errorCount} 錯誤` : `${snapshot.warningCount || 0} 提醒` }}
+                      {{ snapshot.format === 'precloud-v1' ? '舊版保護副本' : snapshot.integrityStatus === 'ok' ? '檢查正常' : snapshot.errorCount ? `${snapshot.errorCount} 錯誤` : `${snapshot.warningCount || 0} 提醒` }}
                     </span>
                   </div>
                   <div class="mt-1 text-[10px] font-bold text-slate-400">
-                    {{ formatBackupTime(snapshot.createdAt) }} · {{ snapshot.totalRecords }} 筆 · {{ snapshot.sizeText }} · v{{ snapshot.appVersion }}
+                    {{ formatBackupTime(snapshot.createdAt) }} · {{ snapshot.totalRecords }} 筆 · {{ snapshot.sizeText }}<span v-if="snapshot.appVersion"> · v{{ snapshot.appVersion }}</span>
                   </div>
                   <div class="mt-1 flex flex-wrap gap-1.5 text-[9px] font-black text-slate-400">
                     <span>顧客 {{ snapshot.counts.customers || 0 }}</span>
@@ -4211,9 +4211,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.05-cloud-change-marker-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.05-local-archive-crm-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.05-cloud-change-marker-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.05-local-archive-crm-1"></script>
 </body>
 </html>
