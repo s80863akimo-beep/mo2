@@ -214,7 +214,10 @@ const legacyLedger = [
       await nav.getByRole('button', { name: /更多/ }).click();
       await page.getByRole('button', { name: /打烊對帳/ }).click();
       const sheet = page.getByRole('dialog', {name: '每日打烊對帳'});
-      await sheet.locator('input[type=date]').fill(date);
+      const closeoutDate = sheet.locator('input[type=date]');
+      await closeoutDate.fill(date);
+      // WebKit may commit the native date input's change only when focus leaves it.
+      await closeoutDate.blur();
       await sheet.getByText(/已鎖帳；/).waitFor();
       assert.equal(await sheet.locator('input[type=text]').inputValue(), record.note);
       await sheet.getByRole('button', {name:'關閉每日打烊'}).click();
