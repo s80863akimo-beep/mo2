@@ -55,6 +55,9 @@ class PostgresIntegrityIntegrationTests(unittest.TestCase):
               if not exists (select 1 from pg_roles where rolname = 'authenticated') then
                 execute 'create role authenticated nologin';
               end if;
+              if not exists (select 1 from pg_roles where rolname = 'service_role') then
+                execute 'create role service_role nologin';
+              end if;
             end
             $$;
 
@@ -89,6 +92,70 @@ class PostgresIntegrityIntegrationTests(unittest.TestCase):
         cls.connection.execute(cash_migration_sql)
         cls.connection.execute(migration_sql)
         cls.connection.execute(migration_sql)
+        marker_sql = (ROOT / "supabase/migrations/20261205100356_cloud_sync_markers.sql").read_text(encoding="utf-8")
+        cls.connection.execute(marker_sql)
+        cls.connection.execute(marker_sql)
+
+    def test_cloud_markers_cover_writes_and_are_read_only_by_owner(self):
+        conn = self.connection
+        other_owner = uuid.uuid4()
+        conn.execute("insert into auth.users (id) values (%s)", (other_owner,))
+        tables = {"closeouts", "crm_profiles", "customers", "expenses", "inventory", "orders", "prepaid_ledger", "service_configs"}
+        triggers = conn.execute(
+            """select event_object_table, event_manipulation from information_schema.triggers
+               where event_object_schema = 'public' and trigger_name like 'momo_mark_cloud_%'"""
+        ).fetchall()
+        self.assertEqual(set(triggers), {(table, event) for table in tables for event in ("INSERT", "UPDATE", "DELETE")})
+        customer = self.insert_customer("marker")
+        other_customer = self.customer_id("marker-other")
+        conn.execute("insert into public.customers (id, owner_id, name) values (%s, %s, 'Other')", (other_customer, other_owner))
+
+        def marker(table):
+            row = conn.execute(
+                "select revision from public.momo_cloud_sync_markers where owner_id = %s and table_name = %s",
+                (self.owner_id, table),
+            ).fetchone()
+            return row[0] if row else None
+
+        original = marker("customers")
+        self.assertIsNotNone(original)
+        order = self.insert_order("marker", customer)
+        self.assertIsNotNone(order)
+        self.assertIsNotNone(marker("orders"))
+        self.assertEqual(marker("customers"), original)
+        conn.execute("update public.customers set name = 'Updated' where id = %s", (customer,))
+        changed = marker("customers")
+        self.assertNotEqual(changed, original)
+        with conn.transaction(force_rollback=True):
+            conn.execute("update public.customers set name = 'Temporary' where id = %s", (customer,))
+            self.assertNotEqual(marker("customers"), changed)
+        self.assertEqual(marker("customers"), changed)
+        order_marker = marker("orders")
+        conn.execute("delete from public.orders where id = %s", (order,))
+        self.assertNotEqual(marker("orders"), order_marker)
+        conn.execute(
+            """insert into public.prepaid_ledger
+                 (id, owner_id, customer_id, signed_amount, kind, bucket, effective_date, customer_name_snapshot)
+               values (%s, %s, %s, 500, 'adjustment', 'topup', '2026-07-04', 'Updated')""",
+            (self.ledger_id("marker"), self.owner_id, customer),
+        )
+        self.assertIsNotNone(marker("prepaid_ledger"))
+        self.assertEqual(marker("customers"), changed)
+        self.assertEqual(conn.execute(
+            """select has_table_privilege('anon', 'public.momo_cloud_sync_markers', 'SELECT'),
+                      has_table_privilege('authenticated', 'public.momo_cloud_sync_markers', 'INSERT'),
+                      has_table_privilege('authenticated', 'public.momo_cloud_sync_markers', 'UPDATE'),
+                      has_table_privilege('authenticated', 'public.momo_cloud_sync_markers', 'DELETE'),
+                      has_function_privilege('authenticated', 'momo_sync_private.record_cloud_sync_change()', 'EXECUTE')"""
+        ).fetchone(), (False, False, False, False, False))
+        with conn.transaction():
+            conn.execute("select set_config('request.jwt.claim.sub', %s, true)", (str(self.owner_id),))
+            conn.execute("set local role authenticated")
+            self.assertEqual(conn.execute(
+                "select distinct owner_id from public.momo_cloud_sync_markers"
+            ).fetchall(), [(self.owner_id,)])
+            conn.execute("update public.customers set name = 'Owner changed' where id = %s", (customer,))
+            self.assertNotEqual(marker("customers"), changed)
 
     @classmethod
     def tearDownClass(cls):

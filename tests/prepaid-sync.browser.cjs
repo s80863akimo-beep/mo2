@@ -12,6 +12,7 @@ const first = {
 };
 const reversal = { ...first, id:'reversal-1', signed_amount:-500, kind:'reversal',
   effective_date:'2026-11-02', reversal_of_entry_id:first.id, created_at:'2026-11-02T01:00:00Z' };
+const revisions = ['00000000-0000-4000-a000-000000000001','00000000-0000-4000-a000-000000000002'];
 
 async function device(browser, viewport) {
   const context = await browser.newContext({ viewport, serviceWorkers:'block' });
@@ -28,7 +29,7 @@ async function device(browser, viewport) {
   const page = await context.newPage();
   await page.goto('http://localhost/');
   await page.waitForFunction(() => window.__MOMO_QA_APP__?.calendarSyncConfigured === false);
-  await page.evaluate(initial => {
+  await page.evaluate(({initial,revision}) => {
     const app = window.__MOMO_QA_APP__;
     app.authUser = {id:'test-owner'};
     app.authSession = {access_token:'test-only'};
@@ -47,6 +48,8 @@ async function device(browser, viewport) {
     window.initialOrders = localStorage.getItem('momo_orders');
     window.initialCustomers = localStorage.getItem('momo_customers');
     window.attemptedCloudWrites = [];
+    window.cloudReads = [];
+    window.marker = [{owner_id:'test-owner',table_name:'prepaid_ledger',revision}];
     window.syncToasts = [];
     app.showToast = (...args) => window.syncToasts.push(args);
     app.cloudRequest = async (table, options={}) => {
@@ -58,12 +61,17 @@ async function device(browser, viewport) {
       if (table === 'data_backups') return [];
       const query = new URLSearchParams(options.query);
       if (query.get('owner_id') !== 'eq.test-owner') throw Error('Unscoped cloud read');
+      window.cloudReads.push(table);
+      if (table === 'momo_cloud_sync_markers') {
+        if (window.noMarkerTable) throw Error('fixture project has not run the marker migration');
+        return window.marker;
+      }
       const offset = Number(query.get('offset'));
       const fields = query.get('select');
       const rows = (window.fixtureCloud[table] || []).slice(offset,offset+1000);
       return fields === '*' ? rows : rows.map(row => Object.fromEntries(fields.split(',').map(key => [key,row[key] ?? 1])));
     };
-  },first);
+  },{initial:first,revision:revisions[0]});
   return {context,page};
 }
 
@@ -72,6 +80,20 @@ async function device(browser, viewport) {
   try {
     const desktop = await device(browser,{width:1280,height:850});
     const mobile = await device(browser,{width:390,height:850});
+    const poll = await mobile.page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      await app.checkRemoteVersions();
+      const first=window.cloudReads.length;
+      window.cloudReads=[];
+      await app.checkRemoteVersions();
+      const idle=window.cloudReads.slice();
+      window.cloudReads=[];
+      app.cloudMarkerCheckpoint.checkedAt -= 16*60000;
+      await app.checkRemoteVersions();
+      return {first,idle,periodic:window.cloudReads.length};
+    });
+    assert.ok(poll.first>8 && poll.periodic===poll.first);
+    assert.deepEqual(poll.idle,['momo_cloud_sync_markers']);
     await desktop.page.evaluate(row => {
       const app = window.__MOMO_QA_APP__;
       // Simulate the desktop having already saved and uploaded the reversal, with no order changes.
@@ -79,7 +101,10 @@ async function device(browser, viewport) {
       localStorage.setItem('momo_prepaidLedger',JSON.stringify(app.prepaidLedger));
     },reversal);
     const newRows = await desktop.page.evaluate(r => [...window.fixtureCloud.prepaid_ledger,r],reversal);
-    await mobile.page.evaluate(rows => { window.fixtureCloud.prepaid_ledger = rows; },newRows);
+    await mobile.page.evaluate(({rows,revision}) => {
+      window.fixtureCloud.prepaid_ledger = rows;
+      window.marker[0].revision=revision;
+    },{rows:newRows,revision:revisions[1]});
     const received = await mobile.page.evaluate(async()=>{
       const app=window.__MOMO_QA_APP__;
       const before=app.prepaidTotalsByCustomer['customer-1'].balance;
@@ -90,6 +115,19 @@ async function device(browser, viewport) {
         wroteCloud:window.attemptedCloudWrites, notices:window.syncToasts, issue:app.cloudPullIssue};
     });
     assert.deepEqual(received,{before:500,after:0,ledger:['credit-1','reversal-1'],ordersSame:true,customersSame:true,wroteCloud:[],notices:[],issue:''});
+    const fallback = await mobile.page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      window.noMarkerTable=true;
+      window.cloudReads=[];
+      await app.checkRemoteVersions();
+      const switched=window.cloudReads.includes('prepaid_ledger')&&app.cloudPullIssue==='';
+      window.cloudReads=[];
+      await app.checkRemoteVersions();
+      const stillReads=window.cloudReads.includes('prepaid_ledger')&&!window.cloudReads.includes('momo_cloud_sync_markers');
+      window.noMarkerTable=false;
+      return {switched,stillReads};
+    });
+    assert.deepEqual(fallback,{switched:true,stillReads:true});
     const fault = await mobile.page.evaluate(async()=>{
       const app=window.__MOMO_QA_APP__;
       window.failRead=true;
@@ -118,6 +156,6 @@ async function device(browser, viewport) {
     await mobile.page.getByText('最近雲端同步',{exact:true}).waitFor();
     await desktop.context.close();
     await mobile.context.close();
-    console.log('Two-device prepaid refresh, quiet retries, pending protection and immutable history passed in '+browserName);
+    console.log('One-request idle poll, reconciliation fallback, prepaid refresh and history protection passed in '+browserName);
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
