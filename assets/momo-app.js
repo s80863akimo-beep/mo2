@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-local-archive-crm-1';
+    const APP_VERSION = '2026.12.05-manual-order-journal-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive ledger layouts.
     const ordersDesktopMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -11,6 +11,7 @@
     let localSnapshotQueue = Promise.resolve();
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
+    const MANUAL_ORDER_WRITE_KEYS = [...CALENDAR_WRITE_KEYS, 'momo_operation_logs'];
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -4126,8 +4127,8 @@
           this.recordRuntimeDiagnostic('startup', 'info', '已匯出系統診斷報告', { cause: 'manual_export', causeLabel: '手動匯出診斷' });
           this.showToast('系統診斷報告已下載；不包含業績明細、顧客清單或登入資料');
         },
-        recordOperation(action, label, detail = '', meta = {}) {
-          const log = {
+        makeOperationLog(action, label, detail = '', meta = {}) {
+          return {
             id: this.generateStableId('log'),
             at: new Date().toISOString(),
             action,
@@ -4135,6 +4136,9 @@
             detail: String(detail || ''),
             meta
           };
+        },
+        recordOperation(action, label, detail = '', meta = {}) {
+          const log = this.makeOperationLog(action, label, detail, meta);
           this.operationLogs = [log, ...(Array.isArray(this.operationLogs) ? this.operationLogs : [])].slice(0, 300);
           localStorage.setItem('momo_operation_logs', JSON.stringify(this.operationLogs));
           this.maybeCreateAutoSnapshotForOperation(log);
@@ -6048,7 +6052,9 @@
             this.closeoutCashCount = todayRecord.countedCash;
             this.closeoutNote = todayRecord.note || '';
           }
-          if (recovery.blocked) return;
+          // This startup already restored a verified, current manual-entry snapshot.
+          // Do not reserialize it through the legacy, space-hungry journal again.
+          if (recovery.blocked || this.storageRecoveryNotice?.reason === 'manual_order_write_interrupted') return;
           this.migrateLegacyCalendarActualDurations(storedSchemaVersion);
 
           // 一次性移除舊版內建範例；只比對固定範例 ID／原始內容，不碰正式資料
@@ -6246,15 +6252,21 @@
             throw new Error('保護副本存入後無法完整讀回');
           return { id: archived.id, owner, time, previous };
         },
-        async prepareCalendarWriteJournal() {
+        prepareCalendarWriteJournal() {
+          return this.prepareTemporaryWriteJournal('calendar_sync', CALENDAR_WRITE_KEYS, 'calendar', '同步前');
+        },
+        prepareManualOrderWriteJournal() {
+          return this.prepareTemporaryWriteJournal('manual_order_entry', MANUAL_ORDER_WRITE_KEYS, 'manual_order', '新增業績前');
+        },
+        async prepareTemporaryWriteJournal(reason, keys, idPrefix, title) {
           if (this.storageRecoveryBlocked || localStorage.getItem('momo_restore_in_progress'))
             throw new Error('有尚未完成的本機資料回復，請關掉再重開 App，不要清除瀏覽器資料。');
           const owner = this.authUser?.id || null;
           const time = new Date().toISOString();
           const archive = {
-            id: `${time}|${owner || 'local'}|${this.generateStableId('calendar')}`,
-            owner, time, reason: 'calendar_sync',
-            previous: CALENDAR_WRITE_KEYS.map(key => [key, localStorage.getItem(key)])
+            id: `${time}|${owner || 'local'}|${this.generateStableId(idPrefix)}`,
+            owner, time, reason,
+            previous: keys.map(key => [key, localStorage.getItem(key)])
           };
           try {
             await this.deviceRecoveryStore('readwrite', store => store.add(archive));
@@ -6264,12 +6276,12 @@
               throw new Error('無法完整讀回保護副本');
             return archive;
           } catch (error) {
-            this.releaseCalendarWriteJournal(archive.id);
-            throw new Error(`無法保存同步前的回復副本；這次沒有更動本機帳目（${error?.message || '瀏覽器儲存不可用'}）。`);
+            this.releaseTemporaryWriteJournal(archive.id);
+            throw new Error(`無法保存${title}的回復副本；這次沒有更動本機帳目（${error?.message || '瀏覽器儲存不可用'}）。`);
           }
         },
-        releaseCalendarWriteJournal(id) {
-          // Delete only this sync's temporary copy, never a user's backup.
+        releaseTemporaryWriteJournal(id) {
+          // Delete only this write's temporary copy, never a user's backup.
           try {
             if (safeParse(localStorage.getItem('momo_restore_in_progress'), null)?.id === id) return;
             this.deviceRecoveryStore('readwrite', store => store.delete(id)).catch(() => {});
@@ -6333,8 +6345,10 @@
         async recoverInterruptedDeviceCommit(journal) {
           try {
             const archive = await this.deviceRecoveryStore('readonly', store => store.get(journal.id));
-            const calendarJournal = archive?.reason === 'calendar_sync';
-            const allowed = new Set(calendarJournal ? CALENDAR_WRITE_KEYS : this.deviceRecoveryKeys(archive?.owner));
+            const manualOrderJournal = archive?.reason === 'manual_order_entry';
+            const temporaryKeys = archive?.reason === 'calendar_sync' ? CALENDAR_WRITE_KEYS
+              : manualOrderJournal ? MANUAL_ORDER_WRITE_KEYS : null;
+            const allowed = new Set(temporaryKeys || this.deviceRecoveryKeys(archive?.owner));
             if (!archive || !Array.isArray(archive.previous) || archive.previous.length !== allowed.size
                || archive.previous.some(row => !Array.isArray(row) || row.length !== 2)
               || new Set(archive.previous.map(row => row[0])).size !== allowed.size
@@ -6347,8 +6361,10 @@
             this.cloudLastSync = localStorage.getItem('momo_cloud_last_sync');
             this.cloudPendingWrite = safeParse(localStorage.getItem('momo_cloud_pending_write'), null);
             this.cloudRestorePending = safeParse(localStorage.getItem('momo_cloud_restore_pending'), null);
-            this.storageRecoveryNotice = { recoveredAt: new Date().toISOString(), reason: 'device_write_interrupted' };
-            if (calendarJournal) this.releaseCalendarWriteJournal(archive.id);
+            if (manualOrderJournal) this.operationLogs = safeParse(localStorage.getItem('momo_operation_logs'), []);
+            this.storageRecoveryNotice = { recoveredAt: new Date().toISOString(),
+              reason: manualOrderJournal ? 'manual_order_write_interrupted' : 'device_write_interrupted' };
+            if (temporaryKeys) this.releaseTemporaryWriteJournal(archive.id);
           } catch (_) {
             this.storageRecoveryBlocked = { detectedAt: new Date().toISOString(), reason: 'device_commit_rollback', archiveId: journal.id };
           }
@@ -6360,22 +6376,26 @@
             const keys = interrupted ? [] : await this.deviceRecoveryStore('readonly', store => store.getAllKeys());
             const key = interrupted || keys.filter(key => {
               const [, account, id] = String(key).split('|');
-              return account === (owner || 'local') && !id?.startsWith('calendar_');
+              return account === (owner || 'local') && !/^(calendar|manual_order)_/.test(id || '');
             }).sort().pop();
             if (!key) return this.showToast('本機還沒有覆蓋／還原前的保護副本', 'info');
             const archive = await this.deviceRecoveryStore('readonly', store => store.get(key));
             if (!archive || (!interrupted && archive.owner !== owner) || (this.authUser?.id || null) !== owner) return;
-            const backup = archive.reason === 'calendar_sync' ? this.calendarRecoveryBackup(archive) : archive.payload;
+            const backup = ['calendar_sync', 'manual_order_entry'].includes(archive.reason)
+              ? this.temporaryJournalRecoveryBackup(archive) : archive.payload;
             this.downloadBackupFile(backup, `MOMO_裝置保護副本_${archive.time.replace(/[:.]/g, '-')}.json`);
           } catch (_) {
             this.showToast('讀不到裝置的保護副本，請保留瀏覽器資料', 'error');
           }
         },
-        calendarRecoveryBackup(archive) {
+        temporaryJournalRecoveryBackup(archive) {
           const backup = this.buildBackupData();
           const previous = new Map(archive.previous);
           for (const key of ['momo_orders', 'momo_customers', 'momo_prepaidLedger']) {
             backup[key] = previous.get(key) === null ? [] : JSON.parse(previous.get(key));
+          }
+          if (previous.has('momo_operation_logs')) {
+            backup.momo_operationLogs = previous.get('momo_operation_logs') === null ? [] : JSON.parse(previous.get('momo_operation_logs'));
           }
           return backup;
         },
@@ -10347,7 +10367,7 @@
             failure.code = 'CALENDAR_LOCAL_STORAGE';
             throw failure;
           } finally {
-            if (archive) this.releaseCalendarWriteJournal(archive.id);
+            if (archive) this.releaseTemporaryWriteJournal(archive.id);
           }
           if (changed) {
             if (pending) this.cloudPendingWrite = pending;
@@ -10966,6 +10986,7 @@
           });
         },
         requestCloseOrderForm() {
+          if (this.formActionBusy.order) return;
           if (!this.newOrderDraftDirty) {
             this.showMobileAddOrderForm = false;
             return;
@@ -11397,6 +11418,7 @@
 
         // --- Tab 2: Orders CRUD ---
         addOrder() {
+          if (this.formActionBusy.order) return false;
           if (!this.assertDateUnlocked(this.newOrder.date)) return;
           if (!/^\d{4}-\d{2}-\d{2}$/.test(String(this.newOrder.date || '')) || this.newOrder.date > this.todayDate) {
             this.showToast('業績日期不可晚於今天；未完成預約不會提前入帳', 'error', 6000);
@@ -11439,7 +11461,7 @@
             });
             return;
           }
-          this.createOrderFromForm();
+          return this.createOrderFromForm();
         },
         collectNewOrderWarnings(customer, totalAmount, cashAmount, serviceName) {
           const warnings = [];
@@ -11473,66 +11495,81 @@
           return warnings;
         },
         async createOrderFromForm() {
-          if (this.formActionBusy.order) return;
+          if (this.formActionBusy.order) return false;
           this.formActionBusy.order = true;
-          await this.$nextTick();
+          const draft = { ...this.newOrder };
+          let archive, original;
           try {
-          const totalAmount = Number(this.newOrder.amount) || 0;
-          const cashAmount = Number(this.newOrder.cashAmount) || 0;
-          const selectedCustomer = this.customerMap[this.newOrder.customerId];
-          const directPayment = MomoCore.isDirectPayment(this.newOrder.paymentMethod);
-          const directMatches = directPayment ? this.findCustomersByName(this.newOrder.customerName) : [];
-          const customer = directPayment
-            ? (directMatches.length === 1 ? directMatches[0]
-              : directMatches.length === 0 && MomoCore.customerTitleKey(this.newOrder.customerName)
-                ? this.findOrCreateCustomer(MomoCore.customerTitle(this.newOrder.customerName), this.newOrder.gender) : null)
-            : (selectedCustomer || this.findOrCreateCustomer(
-            this.newOrder.customerName,
-            this.newOrder.gender
-          ));
-          if (!customer && !(MomoCore.isDirectPayment(this.newOrder.paymentMethod) && this.newOrder.customerName.trim())) {
-            this.showToast('請輸入有效的顧客姓名', 'error');
-            return;
-          }
-          const id = 'ord_' + Math.random().toString(36).substr(2, 9);
-          const order = {
-            id,
-            date: this.newOrder.date,
-            customerId: customer?.id || null,
-            customerName: customer?.name || this.newOrder.customerName.trim(),
-            gender: customer?.gender || this.newOrder.gender,
-            serviceName: this.newOrder.serviceName.trim(),
-            amount: totalAmount,
-            paymentMethod: this.newOrder.paymentMethod,
-            cashAmount: this.newOrder.paymentMethod === '現金＋儲值扣款' ? cashAmount : null,
-            topupChannel: this.newOrder.paymentMethod === '儲值進帳' ? this.newOrder.topupChannel : null
-          };
-          this.orders.push(order);
+            await this.$nextTick();
+            if (this.deviceRecoveryBusy) throw new Error('這台裝置正在還原，請稍後再新增');
+            archive = await this.prepareManualOrderWriteJournal();
+            if ((this.authUser?.id || null) !== archive.owner || this.deviceRecoveryBusy
+              || Object.keys(draft).some(key => draft[key] !== this.newOrder[key])) {
+              throw new Error('裝置、登入或草稿剛有變動，這次未寫入，請確認後重按新增');
+            }
+            if (!this.assertDateUnlocked(draft.date)) return false;
 
-          this.saveOrders();
-          this.recordOperation('order_create', '新增業績', `${order.date} ${order.customerName} ${order.serviceName} · NT$ ${this.formatNumber(order.amount)}`, { orderId: id });
-          this.showToast('業績新增成功');
-
-          // Reset inputs except date
-          this.newOrder.customerId = '';
-          this.newOrder.customerName = '';
-          this.newOrder.serviceName = '';
-          this.newOrder.amount = null;
-          this.newOrder.paymentMethod = '現金';
-          this.newOrder.cashAmount = null;
-          this.newOrder.topupChannel = '現金';
-
-          // 新增完成後：可選擇連續新增，減少手機反覆開啟表單
-          if (this.continueAddingOrders) {
-            this.showMobileAddOrderForm = true;
-            this.$nextTick(() => {
-              if (this.$refs.customerNameInput) this.$refs.customerNameInput.focus();
-            });
-          } else {
-            this.showMobileAddOrderForm = false;
-          }
-          this.activeTab = 'orders';
+            // Customer and prepaid reconciliation may update rows in place. Stage copies
+            // so the live books can be put back exactly if any part of this save fails.
+            original = { orders: this.orders, customers: this.customers, prepaidLedger: this.prepaidLedger };
+            this.orders = this.orders.map(order => ({ ...order }));
+            this.customers = this.customers.map(customer => ({ ...customer }));
+            this.prepaidLedger = [...this.prepaidLedger];
+            const selectedCustomer = this.customerMap[draft.customerId];
+            const directPayment = MomoCore.isDirectPayment(draft.paymentMethod);
+            const directMatches = directPayment ? this.findCustomersByName(draft.customerName) : [];
+            const customer = directPayment
+              ? (directMatches.length === 1 ? directMatches[0]
+                : directMatches.length === 0 && MomoCore.customerTitleKey(draft.customerName)
+                  ? this.findOrCreateCustomer(MomoCore.customerTitle(draft.customerName), draft.gender) : null)
+              : (selectedCustomer || this.findOrCreateCustomer(draft.customerName, draft.gender));
+            if (!customer && !(directPayment && draft.customerName.trim())) throw new Error('請輸入有效的顧客姓名');
+            const id = 'ord_' + Math.random().toString(36).substr(2, 9);
+            const order = {
+              id, date: draft.date, customerId: customer?.id || null,
+              customerName: customer?.name || draft.customerName.trim(), gender: customer?.gender || draft.gender,
+              serviceName: draft.serviceName.trim(), amount: Number(draft.amount) || 0, paymentMethod: draft.paymentMethod,
+              cashAmount: draft.paymentMethod === '現金＋儲值扣款' ? (Number(draft.cashAmount) || 0) : null,
+              topupChannel: draft.paymentMethod === '儲值進帳' ? draft.topupChannel : null
+            };
+            this.orders.push(order);
+            this.reconcilePrepaidLedger();
+            const log = this.makeOperationLog('order_create', '新增業績',
+              `${order.date} ${order.customerName} ${order.serviceName} · NT$ ${this.formatNumber(order.amount)}`, { orderId: id });
+            const operationLogs = [log, ...(Array.isArray(this.operationLogs) ? this.operationLogs : [])].slice(0, 300);
+            const entries = [
+              ['momo_orders', JSON.stringify(this.orders)],
+              ['momo_customers', JSON.stringify(this.customers)],
+              ['momo_prepaidLedger', JSON.stringify(this.prepaidLedger)],
+              ['momo_data_schema_version', String(this.dataSchemaVersion)],
+              ['momo_operation_logs', JSON.stringify(operationLogs)]
+            ];
+            const pending = this.cloudLastSync && !this.cloudApplying && !this.cloudRestorePending
+              ? { at: new Date().toISOString(), reason: 'local_change', ownerId: archive.owner } : null;
+            if (pending) entries.push(['momo_cloud_pending_write', JSON.stringify(pending)]);
+            this.commitDeviceReplacement(entries, archive);
+            original = null; // From here on the entire local transaction has committed.
+            this.operationLogs = operationLogs;
+            if (pending) this.cloudPendingWrite = pending;
+            Object.assign(this.newOrder, { customerId: '', customerName: '', serviceName: '', amount: null,
+              paymentMethod: '現金', cashAmount: null, topupChannel: '現金' });
+            this.showMobileAddOrderForm = this.continueAddingOrders;
+            if (this.continueAddingOrders) this.$nextTick(() => this.$refs.customerNameInput?.focus());
+            this.activeTab = 'orders';
+            try {
+              this.queueCloudSync(1200, { pendingStored: Boolean(pending) });
+              this.showToast('業績新增成功');
+            } catch (error) {
+              console.warn('Manual order saved; could not start cloud sync:', error);
+              this.showToast('業績已存到這台裝置；雲端同步稍後再確認', 'warning', 7500);
+            }
+            return true;
+          } catch (error) {
+            if (original) Object.assign(this, original);
+            this.showToast(`業績未新增：${error?.message || '未完成，請稍後再試'}`, 'error', 9000);
+            return false;
           } finally {
+            if (archive) this.releaseTemporaryWriteJournal(archive.id);
             this.formActionBusy.order = false;
           }
         },
