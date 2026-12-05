@@ -1,10 +1,12 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-cloud-backup-queue-1';
+    const APP_VERSION = '2026.12.05-cloud-change-marker-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive ledger layouts.
     const ordersDesktopMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
     const LOCAL_SNAPSHOT_STORES = ['metadata', 'payloads'];
     const CLOUD_BACKUP_RETRY_DELAYS = [15000, 60000, 300000, 900000];
+    const CLOUD_MARKER_FULL_CHECK_MS = 15 * 60 * 1000;
+    const CLOUD_MARKER_FALLBACK_MS = 5 * 60 * 1000;
     let localSnapshotQueue = Promise.resolve();
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
@@ -176,6 +178,8 @@
           cloudCorrectionSlipSupported: true,
           cloudVersionPollTimer: null,
           cloudVersionChecking: false,
+          cloudMarkerCheckpoint: null,
+          cloudMarkerProbeLater: null,
           cloudPullFailures: 0,
           cloudPullIssue: '',
           authForm: {
@@ -8264,6 +8268,8 @@
           this.cloudPullIssue = '';
           this.cloudMessage = '尚未連接雲端資料';
           this.cloudBaseline = markRaw({});
+          this.cloudMarkerCheckpoint = null;
+          this.cloudMarkerProbeLater = null;
           this.cloudConflict = null;
           this.cloudBackups = [];
           this.cloudBackupStatus = 'idle';
@@ -8419,7 +8425,7 @@
             console.warn('Pre-cloud backup skipped:', error);
           }
         },
-        async cloudRequest(table, { method = 'GET', query = '', body = null, prefer = '', range = '' } = {}) {
+        async cloudRequest(table, { method = 'GET', query = '', body = null, prefer = '', range = '', timeout = 20000, cache } = {}) {
           if (!this.authConfig.configured || !this.authSession?.access_token) {
             throw new Error('尚未登入 Supabase');
           }
@@ -8433,9 +8439,10 @@
               {
                 method,
                 headers,
+                cache,
                 body: requestBody === null ? undefined : JSON.stringify(requestBody)
               },
-              20000
+              timeout
             );
           };
 
@@ -9052,12 +9059,55 @@
           this.prepaidLedger = next;
           return true;
         },
+        async readCloudChangeMarker(owner, tables) {
+          if (this.cloudMarkerProbeLater?.owner === owner && Date.now() < this.cloudMarkerProbeLater.until) return null;
+          try {
+            const rows = await this.cloudRequest('momo_cloud_sync_markers', {
+              query: `select=owner_id,table_name,revision&owner_id=eq.${encodeURIComponent(owner)}&order=table_name.asc&limit=9`,
+              timeout: 4000,
+              cache: 'no-store'
+            });
+            if (this.authUser?.id !== owner) return null;
+            const allowed = new Set(tables);
+            const revisions = new Map();
+            if (!Array.isArray(rows) || rows.length > allowed.size) throw new Error('Invalid cloud marker');
+            for (const row of rows) {
+              if (row?.owner_id !== owner || !allowed.has(row.table_name) || revisions.has(row.table_name)
+                || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.revision))
+                throw new Error('Invalid cloud marker');
+              revisions.set(row.table_name, row.revision);
+            }
+            this.cloudMarkerProbeLater = null;
+            return JSON.stringify([...revisions.entries()].sort(([a], [b]) => a.localeCompare(b)));
+          } catch (_) {
+            // Older projects, unavailable grants or temporary errors still use the existing comparison.
+            if (this.authUser?.id === owner) {
+              this.cloudMarkerCheckpoint = null;
+              this.cloudMarkerProbeLater = { owner, until: Date.now() + CLOUD_MARKER_FALLBACK_MS };
+            }
+            return null;
+          }
+        },
         async checkRemoteVersions() {
           const owner = this.authUser?.id;
           if (this.cloudVersionChecking || !this.canPullCloudChanges(owner)) return;
           this.cloudVersionChecking = true;
           try {
             const configs = this.versionedTableConfigs();
+            const marker = await this.readCloudChangeMarker(owner, [...Object.keys(configs), 'prepaid_ledger']);
+            if (!this.canPullCloudChanges(owner)) return;
+            const checkpoint = this.cloudMarkerCheckpoint;
+            const checkpointAge = Date.now() - (checkpoint?.checkedAt || 0);
+            if (marker !== null && checkpoint?.owner === owner && checkpoint.marker === marker
+              && !this.cloudPullIssue && checkpointAge >= 0 && checkpointAge < CLOUD_MARKER_FULL_CHECK_MS) {
+              this.cloudPullFailures = 0;
+              return;
+            }
+            // Record only the marker read BEFORE reconciliation. Changes arriving during the
+            // scan will necessarily have a different marker at the next poll.
+            const rememberMarker = () => {
+              this.cloudMarkerCheckpoint = marker === null ? null : { owner, marker, checkedAt: Date.now() };
+            };
             let changed = false;
             for (const [table, config] of Object.entries(configs)) {
               const fields = [...config.keys, 'version'].join(',');
@@ -9078,6 +9128,7 @@
             }
             if (!this.canPullCloudChanges(owner)) return;
             if (!changed && !ledgerChanged) {
+              rememberMarker();
               this.cloudPullFailures = 0;
               this.cloudPullIssue = '';
               return;
@@ -9093,12 +9144,13 @@
                 this.setCloudReceiveReview(snapshot);
                 return;
               }
-              this.applyCloudSnapshot(snapshot);
+              if (!this.applyCloudSnapshot(snapshot)) return;
             } else {
               const ledger = await this.fetchCloudRows('prepaid_ledger');
               if (!this.canPullCloudChanges(owner) || this.hasLocalVersionedChanges()) return;
               if (!this.applyCloudPrepaidAppend(ledger, owner)) return;
             }
+            rememberMarker();
             this.cloudPullFailures = 0;
             this.cloudPullIssue = '';
             this.cloudLastSync = new Date().toISOString();

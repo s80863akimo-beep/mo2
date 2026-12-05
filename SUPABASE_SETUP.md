@@ -8,7 +8,7 @@
 4. 在 Render 設定 `SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY`、`ALLOWED_ORIGINS` 與 `ENABLE_DOCS=false`。
 5. 首次驗證時可暫設 `REQUIRE_AUTH=false`；確認前端登入與同步正常後，改成 `REQUIRE_AUTH=true` 並重新部署。
 
-全新專案不需要再執行個別 migration，主 schema 已包含目前所有欄位、索引、RLS 與資料完整性規則。
+全新專案使用主 schema 建立帳目資料後，再套用 `supabase/migrations/20261205100356_cloud_sync_markers.sql` 開啟輕量同步檢查。不安裝這個附加 migration 也能同步，但前端會沿用逐表檢查。
 
 ## 已有資料的舊專案
 
@@ -20,7 +20,8 @@
 4. `supabase_backup_migration.sql`
 5. `supabase_order_correction_slip_migration.sql`
 6. `supabase_cash_closeout_csv_safety_migration.sql`
-7. **最後執行** `supabase_integrity_hardening_migration.sql`
+7. 執行 `supabase_integrity_hardening_migration.sql` 完成舊版資料庫規則升級。
+8. 套用 `supabase/migrations/20261205100356_cloud_sync_markers.sql`。只新增每個帳號的變更標記與追蹤觸發器，不回填、不修改歷史帳目。
 
 `supabase_closeout_counts_migration.sql` 的欄位已包含在 closeout summary migration；只有早期已執行 summary、但仍缺少兩個筆數欄位的專案才需要補跑。
 
