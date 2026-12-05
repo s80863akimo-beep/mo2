@@ -1,8 +1,9 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-cloud-change-marker-1';
+    const APP_VERSION = '2026.12.05-local-archive-crm-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive ledger layouts.
     const ordersDesktopMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
+    const LEGACY_PRE_CLOUD_PREFIX = 'momo_precloud_backup_';
     const LOCAL_SNAPSHOT_STORES = ['metadata', 'payloads'];
     const CLOUD_BACKUP_RETRY_DELAYS = [15000, 60000, 300000, 900000];
     const CLOUD_MARKER_FULL_CHECK_MS = 15 * 60 * 1000;
@@ -2279,26 +2280,10 @@
             .slice(0, 3);
         },
 
-        crmPrepaidTimelineByCustomer() {
-          const grouped = MomoCore.groupRecentRowsByCustomer(
-            this.prepaidLedgerEntries,
-            customerId => this.resolveMergedCustomerId(customerId),
-            6
-          );
-          const timelines = Object.create(null);
-          Object.entries(grouped).forEach(([customerId, entries]) => {
-            timelines[customerId] = entries.map(entry => ({
-              id: entry.id,
-              date: entry.date,
-              signedAmount: Number(entry.signedAmount) || 0,
-              amount: Math.abs(Number(entry.signedAmount) || 0),
-              type: Number(entry.signedAmount) >= 0 ? 'in' : 'out',
-              bucket: entry.bucket,
-              note: entry.note || entry.serviceName || (entry.bucket === 'topup' ? '儲值進帳' : '儲值扣款'),
-              balanceAfter: Number(entry.balanceAfter) || 0
-            }));
-          });
-          return timelines;
+        expandedCrmDetails() {
+          if (this.activeTab !== 'crm' || this.crmViewMode !== 'customers' || !this.expandedCrmCustomerName) return null;
+          const cust = this.visibleCrmList.find(row => row.id === this.expandedCrmCustomerName);
+          return cust ? this.buildCrmCustomerDetails(cust) : null;
         },
 
         // CRM Aggregation & Grid
@@ -2397,7 +2382,6 @@
                   actualMinutes,
                   basisMinutes,
                   timeSource: effective.source,
-                  yieldPerHour: basisMinutes ? Math.round(amount / (basisMinutes / 60)) : 0,
                   correctionSlip: false
                 };
                 record.recentOrders.push(recentOrder);
@@ -2413,7 +2397,7 @@
           return ranked.map((cust, index) => {
             const prepaidTotals = this.prepaidTotalsByCustomer[cust.profileId] || { balance: 0, prepaidIn: 0, prepaidOut: 0 };
             const prepaidBalance = prepaidTotals.balance;
-            const recentOrders = [...cust.recentOrders].sort((a, b) => b.date.localeCompare(a.date));
+            const recentOrders = cust.recentOrders;
             const primaryService = Object.entries(cust.serviceMap).sort((a, b) => b[1] - a[1])[0]?.[0] || '尚無服務';
             const lastService = recentOrders[0]?.serviceName || '';
             const avgTicket = cust.count > 0 ? Math.round(cust.totalSpent / cust.count) : 0;
@@ -2452,35 +2436,6 @@
                 : fallbackTimeCount
                   ? (fallbackTimeCount === cust.count ? '標準工時' : '部分標準工時')
                   : '無工時';
-            const servicePreferenceRows = Object.keys(cust.serviceMap)
-              .map(serviceName => {
-                const count = cust.serviceMap[serviceName] || 0;
-                const totalAmount = cust.serviceAmountMap[serviceName] || 0;
-                const minutes = cust.serviceEffectiveMinutesMap[serviceName] || 0;
-                const timedAmount = cust.serviceTimedAmountMap[serviceName] || 0;
-                const actualCount = cust.serviceActualCountMap[serviceName] || 0;
-                const standardCount = cust.serviceStandardCountMap[serviceName] || 0;
-                return {
-                  serviceName,
-                  count,
-                  totalAmount,
-                  avgAmount: count ? Math.round(totalAmount / count) : 0,
-                  minutes,
-                  timeLabel: minutes ? this.formatMinutesCompact(minutes) : '未設定',
-                  basisLabel: actualCount && standardCount ? '混合' : actualCount ? '實際' : standardCount ? '標準' : '無工時',
-                  yieldPerHour: minutes ? Math.round(timedAmount / (minutes / 60)) : 0
-                };
-              })
-              .sort((a, b) => b.count - a.count || b.totalAmount - a.totalAmount)
-              .slice(0, 4);
-            const orderTimeline = recentOrders.slice(0, 8).map(order => ({
-              ...order,
-              timeLabel: order.basisMinutes
-                ? `${order.actualMinutes ? '實際' : '標準'} ${this.formatMinutesCompact(order.basisMinutes)}`
-                : '工時未設定'
-            }));
-            const prepaidTimeline = this.crmPrepaidTimelineByCustomer[cust.profileId] || [];
-            const formulaTimeline = this.buildCustomerFormulaTimeline({ ...cust, id: cust.profileId }, formula, recentOrders);
             const serviceObservations = MomoCore.buildCrmServiceObservations(
               Object.keys(cust.serviceMap).map(serviceName => ({
                 serviceName,
@@ -2565,11 +2520,6 @@
               spendTrend,
               visitPaceTrend,
               serviceObservations,
-              servicePreferenceRows,
-              orderTimeline,
-              prepaidTimeline,
-              formulaTimeline,
-              recentOrders: recentOrders.slice(0, 3),
               statusLabel,
               statusClass
             };
@@ -4202,6 +4152,7 @@
             backup_import: '匯入還原',
             pre_restore: '還原前保護',
             pre_cloud_replace: '雲端覆蓋前保護',
+            pre_cloud_connect: '連接雲端前保護',
             service_config: '價目表更新',
             cloud_restore: '雲端備份還原'
           };
@@ -4274,6 +4225,61 @@
             throw new Error('完整快照讀回驗證未通過');
           return metadata;
         },
+        normalizeLegacyPreCloudBackup(legacy) {
+          if (!legacy || typeof legacy !== 'object' || !Number.isFinite(Date.parse(legacy.createdAt))
+            || !['orders', 'expenses', 'inventory', 'customers', 'prepaidLedger'].every(key => Array.isArray(legacy[key]))
+            || !legacy.crmNotes || typeof legacy.crmNotes !== 'object' || Array.isArray(legacy.crmNotes)) {
+            throw new Error('舊版雲端連線副本無法辨識，已保留原檔');
+          }
+          const { schemaVersion, createdAt, orders, expenses, inventory, customers, prepaidLedger,
+            crmNotes, crmFormulas, closeoutRecords, servicesConfig, ...other } = legacy;
+          return {
+            ...other, schemaVersion, createdAt,
+            momo_orders: orders, momo_expenses: expenses, momo_inventory: inventory, momo_customers: customers,
+            momo_prepaidLedger: prepaidLedger, momo_crmNotes: crmNotes,
+            momo_crmFormulas: crmFormulas, momo_closeoutRecords: closeoutRecords, momo_servicesConfig: servicesConfig
+          };
+        },
+        legacyPreCloudSnapshot(key, raw) {
+          const payload = safeParse(raw, null);
+          const normalized = this.normalizeLegacyPreCloudBackup(payload);
+          const createdAt = payload.createdAt;
+          return {
+            id: `precloud:${key}:${createdAt}`,
+            reason: 'pre_cloud_connect', format: 'precloud-v1', sourceKey: key,
+            createdAt, createdDate: String(createdAt).slice(0, 10), schemaVersion: payload.schemaVersion,
+            counts: this.backupComparableCounts(normalized), sizeBytes: new Blob([raw]).size, payload
+          };
+        },
+        async migratePreCloudBackups() {
+          const keys = [];
+          for (let index = 0; index < localStorage.length; index++) {
+            const key = localStorage.key(index);
+            if (key?.startsWith(LEGACY_PRE_CLOUD_PREFIX)) keys.push(key);
+          }
+          const rows = [];
+          let incomplete = false;
+          for (const key of keys) {
+            const raw = localStorage.getItem(key);
+            if (raw === null) continue;
+            let snapshot = null;
+            try {
+              snapshot = this.legacyPreCloudSnapshot(key, raw);
+              const saved = await this.saveVerifiedLocalSnapshot(snapshot, raw);
+              rows.push(saved);
+              const latest = localStorage.getItem(key);
+              if (latest === raw) localStorage.removeItem(key);
+              else if (latest !== null) incomplete = true;
+            } catch (_) {
+              incomplete = true;
+              if (snapshot) {
+                const { payload, ...metadata } = snapshot;
+                rows.push({ ...metadata, legacyLocal: true });
+              }
+            }
+          }
+          return { rows, incomplete };
+        },
         refreshLocalBackupSnapshots() {
           return this.runLocalSnapshotTask(async () => {
             const raw = localStorage.getItem(LEGACY_LOCAL_SNAPSHOTS_KEY);
@@ -4306,6 +4312,10 @@
             }
             const byId = new Map(rows.map(row => [row.id, row]));
             if (preserveLegacy) for (const { payload, ...row } of valid) byId.set(row.id, { ...row, legacyLocal: true });
+            const moved = await this.migratePreCloudBackups();
+            for (const row of moved.rows) byId.set(row.id, row);
+            if (moved.incomplete)
+              this.localSnapshotIssue = '尚有舊版雲端連線副本未搬移，原檔已保留，可重新檢查。';
             this.backupSnapshots = markRaw([...byId.values()]);
             return !this.localSnapshotIssue;
           }).catch(error => {
@@ -4317,14 +4327,23 @@
         async readLocalSnapshotPayload(snapshot) {
           if (!snapshot?.id) throw new Error('找不到快照');
           if (snapshot.legacyLocal) {
-            const legacy = safeParse(localStorage.getItem(LEGACY_LOCAL_SNAPSHOTS_KEY), []);
-            const match = Array.isArray(legacy) ? legacy.find(row => row?.id === snapshot.id) : null;
-            if (this.validLocalSnapshot(match)) return match.payload;
+            if (snapshot.format === 'precloud-v1' && snapshot.sourceKey?.startsWith(LEGACY_PRE_CLOUD_PREFIX)) {
+              const raw = localStorage.getItem(snapshot.sourceKey);
+              if (raw !== null) {
+                const source = this.legacyPreCloudSnapshot(snapshot.sourceKey, raw);
+                if (source.id !== snapshot.id) throw new Error('原副本已變更，請先重新檢查');
+                return this.normalizeLegacyPreCloudBackup(source.payload);
+              }
+            } else {
+              const legacy = safeParse(localStorage.getItem(LEGACY_LOCAL_SNAPSHOTS_KEY), []);
+              const match = Array.isArray(legacy) ? legacy.find(row => row?.id === snapshot.id) : null;
+              if (this.validLocalSnapshot(match)) return match.payload;
+            }
           }
           const record = await this.localSnapshotStore('readonly', (_, data) => data.get(snapshot.id));
           const payload = safeParse(record?.json, null);
           if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('找不到可讀的快照內容');
-          return payload;
+          return snapshot.format === 'precloud-v1' ? this.normalizeLegacyPreCloudBackup(payload) : payload;
         },
         async createLocalBackupSnapshot(reason = 'manual', { silent = false, force = true, sourceLogId = null } = {}) {
           if (!force && this.backupSnapshotRows[0]?.createdDate === new Date().toLocaleDateString('sv-SE')) return this.backupSnapshotRows[0];
@@ -7614,6 +7633,55 @@
             serviceConfigUpdatedAt: localStorage.getItem('momo_servicesConfigUpdatedAt') || null
           };
         },
+        buildCrmCustomerDetails(cust) {
+          const accountEntries = [];
+          this.prepaidLedger.forEach((entry, index) => {
+            if (this.resolveMergedCustomerId(entry.customerId) === cust.profileId) accountEntries.push({ entry, index });
+          });
+          accountEntries.sort((a, b) => String(a.entry.date).localeCompare(String(b.entry.date))
+            || String(a.entry.createdAt).localeCompare(String(b.entry.createdAt)) || a.index - b.index);
+          const prepaidTimeline = [];
+          let balance = 0;
+          accountEntries.forEach(({ entry }, index) => {
+            const signedAmount = Number(entry.signedAmount) || 0;
+            balance += signedAmount;
+            if (index < accountEntries.length - 6) return;
+            prepaidTimeline.push({
+              id: entry.id, date: entry.date, signedAmount, amount: Math.abs(signedAmount),
+              type: signedAmount >= 0 ? 'in' : 'out', bucket: entry.bucket,
+              note: entry.note || entry.serviceName || (entry.bucket === 'topup' ? '儲值進帳' : '儲值扣款'),
+              balanceAfter: balance
+            });
+          });
+          prepaidTimeline.reverse();
+          const servicePreferenceRows = Object.keys(cust.serviceMap).map(serviceName => {
+            const count = cust.serviceMap[serviceName] || 0;
+            const totalAmount = cust.serviceAmountMap[serviceName] || 0;
+            const minutes = cust.serviceEffectiveMinutesMap[serviceName] || 0;
+            const timedAmount = cust.serviceTimedAmountMap[serviceName] || 0;
+            const actualCount = cust.serviceActualCountMap[serviceName] || 0;
+            const standardCount = cust.serviceStandardCountMap[serviceName] || 0;
+            return {
+              serviceName, count, totalAmount, avgAmount: count ? Math.round(totalAmount / count) : 0, minutes,
+              timeLabel: minutes ? this.formatMinutesCompact(minutes) : '未設定',
+              basisLabel: actualCount && standardCount ? '混合' : actualCount ? '實際' : standardCount ? '標準' : '無工時',
+              yieldPerHour: minutes ? Math.round(timedAmount / (minutes / 60)) : 0
+            };
+          }).sort((a, b) => b.count - a.count || b.totalAmount - a.totalAmount).slice(0, 4);
+          return {
+            orderTimeline: cust.recentOrders.map(order => ({
+              ...order,
+              yieldPerHour: order.basisMinutes ? Math.round(order.amount / (order.basisMinutes / 60)) : 0,
+              timeLabel: order.basisMinutes
+                ? `${order.actualMinutes ? '實際' : '標準'} ${this.formatMinutesCompact(order.basisMinutes)}`
+                : '工時未設定'
+            })),
+            prepaidTimeline,
+            formulaTimeline: this.buildCustomerFormulaTimeline({ id: cust.profileId, lastDate: cust.lastDate },
+              this.crmFormulas[cust.profileId] || {}, cust.recentOrders),
+            servicePreferenceRows
+          };
+        },
         buildCustomerFormulaTimeline(cust = {}, formula = {}, recentOrders = []) {
           const items = [];
           const summary = this.compactFormulaSummary(formula, this.crmNotes[cust.id]);
@@ -8396,33 +8464,17 @@
             || Object.keys(this.crmFormulas || {}).length > 0
             || Object.keys(this.closeoutRecords || {}).length > 0;
         },
-        createPreCloudBackup() {
+        async createPreCloudBackup() {
           if (!this.hasMeaningfulLocalData()) return;
-          try {
-            const backup = {
-              schemaVersion: this.dataSchemaVersion,
-              createdAt: new Date().toISOString(),
-              orders: this.orders,
-              expenses: this.expenses,
-              inventory: this.inventory,
-              customers: this.customers,
-              prepaidLedger: this.prepaidLedger,
-              crmNotes: this.crmNotes,
-              crmFormulas: this.crmFormulas,
-              closeoutRecords: this.closeoutRecords,
-              servicesConfig: this.servicesConfig
-            };
-            const existingKeys = [];
-            for (let index = 0; index < localStorage.length; index += 1) {
-              const key = localStorage.key(index);
-              if (key?.startsWith('momo_precloud_backup_')) existingKeys.push(key);
-            }
-            existingKeys.sort().reverse();
-            const targetKey = existingKeys[0] || 'momo_precloud_backup_latest';
-            localStorage.setItem(targetKey, JSON.stringify(backup));
-            existingKeys.slice(1).forEach(key => localStorage.removeItem(key));
-          } catch (error) {
-            console.warn('Pre-cloud backup skipped:', error);
+          const owner = this.authUser?.id;
+          const before = this.buildBusinessStorageEntries();
+          const storage = before.map(([key]) => localStorage.getItem(key));
+          const saved = await this.createLocalBackupSnapshot('pre_cloud_connect', { silent: true });
+          if (!saved) throw new Error('無法保存連接雲端前的保護副本，未更動本機帳目');
+          const after = this.buildBusinessStorageEntries();
+          if (this.authUser?.id !== owner || this.storageRecoveryBlocked || this.cloudRestorePending
+            || before.some(([key, value], index) => after[index]?.[1] !== value || localStorage.getItem(key) !== storage[index])) {
+            throw new Error('備份期間本機或登入帳號已變更，未載入雲端覆蓋');
           }
         },
         async cloudRequest(table, { method = 'GET', query = '', body = null, prefer = '', range = '', timeout = 20000, cache } = {}) {
@@ -9343,7 +9395,7 @@
             }
             this.cloudReceiveReview = null;
             if (cloudHasData) {
-              if (!localStorage.getItem(this.cloudMigrationKey())) this.createPreCloudBackup();
+              if (!migratedHere && this.hasMeaningfulLocalData()) await this.createPreCloudBackup();
               this.applyCloudSnapshot(snapshot);
               this.clearCloudPendingWrite();
               localStorage.setItem(this.cloudMigrationKey(), '1');
@@ -9898,7 +9950,7 @@
               this.showToast('兩邊資料都已保留，請到資料安全查看雲端明細', 'info');
               return false;
             }
-            this.createPreCloudBackup();
+            if (this.hasMeaningfulLocalData()) await this.createPreCloudBackup();
             this.applyCloudSnapshot(snapshot);
             this.clearCloudPendingWrite();
             this.startCloudVersionPolling();
