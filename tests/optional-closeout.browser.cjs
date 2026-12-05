@@ -172,7 +172,16 @@ const legacyLedger = [
       const tables = orderPage.locator('.orders-table-shell');
       const cards = orderPage.locator('.orders-mobile-list');
       const assertLedgerLayout = async desktop => {
-        await (desktop ? tables : cards).first().waitFor();
+        await (desktop ? tables : cards).first().waitFor({timeout:8000}).catch(async error => {
+          console.error('Orders layout state:', await page.evaluate(() => ({
+            viewport:window.innerWidth, client:document.documentElement.clientWidth,
+            media:window.matchMedia('(min-width: 1024px)').matches,
+            app:window.__MOMO_QA_APP__.ordersDesktopLayout,
+            panels:[...document.querySelectorAll('.orders-table-shell, .orders-mobile-list')]
+              .slice(0,2).map(node=>[node.className,getComputedStyle(node).display])
+          })));
+          throw error;
+        });
         await (desktop ? cards : tables).first().waitFor({state:'detached'});
         assert.equal(await (desktop ? tables : cards).count(),17);
         assert.equal(await orderPage.locator(desktop ? '.orders-table-row' : '.orders-mobile-card').count(),18);

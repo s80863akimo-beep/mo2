@@ -1415,7 +1415,7 @@
 
                 <!-- Day's Orders (Desktop: Table, Mobile: Card List) -->
                 <!-- Mount only the currently needed detail layout. -->
-                <div v-if="!collapsedOrderDates[group.date] && ordersDesktopLayout" class="orders-table-shell hidden lg:block overflow-x-auto rounded-2xl border border-orange-100/30">
+                <div v-if="!collapsedOrderDates[group.date] && ordersDesktopLayout" class="orders-table-shell overflow-x-auto rounded-2xl border border-orange-100/30">
                   <table class="orders-ledger-table w-full min-w-[600px] border-collapse text-left">
                     <thead>
                       <tr class="bg-orange-50/30 text-slate-400 text-[10px] font-black border-b border-orange-100/50">
@@ -1500,7 +1500,7 @@
                 </div>
 
                 <!-- Mobile Card List (Visible on mobile/tablet) -->
-                <div v-else-if="!collapsedOrderDates[group.date]" class="orders-mobile-list lg:hidden space-y-1.5">
+                <div v-else-if="!collapsedOrderDates[group.date]" class="orders-mobile-list space-y-1.5">
                   <div v-for="order in group.orders" :key="order.id" class="orders-mobile-card bg-white rounded-xl border border-slate-100 overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
                     <button type="button" @click="toggleOrderEditor(order.id)" :aria-expanded="expandedOrderId === order.id" class="orders-mobile-button w-full px-3 py-2.5 text-left">
                       <div class="orders-mobile-summary-row">
