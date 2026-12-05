@@ -176,7 +176,7 @@ const legacyLedger = [
           console.error('Orders layout state:', await page.evaluate(() => ({
             viewport:window.innerWidth, client:document.documentElement.clientWidth,
             media:window.matchMedia('(min-width: 1024px)').matches,
-            app:window.__MOMO_QA_APP__.ordersDesktopLayout,
+            app:window.__MOMO_QA_APP__.desktopListLayout,
             panels:[...document.querySelectorAll('.orders-table-shell, .orders-mobile-list')]
               .slice(0,2).map(node=>[node.className,getComputedStyle(node).display])
           })));
