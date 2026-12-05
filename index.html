@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-prepaid-cloud-sync-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-responsive-orders-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.05-prepaid-cloud-sync-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.05-responsive-orders-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-prepaid-cloud-sync-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-responsive-orders-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1414,8 +1414,8 @@
                 </button>
 
                 <!-- Day's Orders (Desktop: Table, Mobile: Card List) -->
-                <!-- Desktop Table (Visible on lg screens) -->
-                <div v-if="!collapsedOrderDates[group.date]" class="orders-table-shell hidden lg:block overflow-x-auto rounded-2xl border border-orange-100/30">
+                <!-- Mount only the currently needed detail layout. -->
+                <div v-if="!collapsedOrderDates[group.date] && ordersDesktopLayout" class="orders-table-shell hidden lg:block overflow-x-auto rounded-2xl border border-orange-100/30">
                   <table class="orders-ledger-table w-full min-w-[600px] border-collapse text-left">
                     <thead>
                       <tr class="bg-orange-50/30 text-slate-400 text-[10px] font-black border-b border-orange-100/50">
@@ -1500,7 +1500,7 @@
                 </div>
 
                 <!-- Mobile Card List (Visible on mobile/tablet) -->
-                <div v-if="!collapsedOrderDates[group.date]" class="orders-mobile-list lg:hidden space-y-1.5">
+                <div v-else-if="!collapsedOrderDates[group.date]" class="orders-mobile-list lg:hidden space-y-1.5">
                   <div v-for="order in group.orders" :key="order.id" class="orders-mobile-card bg-white rounded-xl border border-slate-100 overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
                     <button type="button" @click="toggleOrderEditor(order.id)" :aria-expanded="expandedOrderId === order.id" class="orders-mobile-button w-full px-3 py-2.5 text-left">
                       <div class="orders-mobile-summary-row">
@@ -4207,9 +4207,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.05-prepaid-cloud-sync-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.05-responsive-orders-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.05-prepaid-cloud-sync-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.05-responsive-orders-1"></script>
 </body>
 </html>
