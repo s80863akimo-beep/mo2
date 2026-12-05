@@ -1,9 +1,10 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-local-snapshots-1';
+    const APP_VERSION = '2026.12.05-cloud-backup-queue-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive ledger layouts.
     const ordersDesktopMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
     const LOCAL_SNAPSHOT_STORES = ['metadata', 'payloads'];
+    const CLOUD_BACKUP_RETRY_DELAYS = [15000, 60000, 300000, 900000];
     let localSnapshotQueue = Promise.resolve();
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
@@ -195,6 +196,9 @@
           calendarAutoSyncStatus: 'idle',
           calendarAutoSyncMessage: '',
           backupStatus: 'idle',
+          cloudBackupWork: null,
+          cloudBackupTimer: null,
+          cloudBackupActive: false,
           lastBackupAt: localStorage.getItem('momo_last_backup_at') || null,
           lastCloudBackupAt: localStorage.getItem('momo_last_cloud_backup_at') || null,
           backupSnapshots: markRaw([]),
@@ -418,6 +422,8 @@
         },
         backupSummaryText() {
           if (this.backupStatus === 'saving') return '雲端備份中';
+          if (this.backupStatus === 'queued') return '雲端備份排程中';
+          if (this.backupStatus === 'retrying') return '雲端備份將自動重試';
           if (this.backupStatus === 'error') return '雲端備份失敗';
           if (this.lastCloudBackupAt) return `最近雲端備份 ${this.formatBackupTime(this.lastCloudBackupAt)}`;
           if (!this.lastBackupAt) return '尚無正式備份';
@@ -432,9 +438,10 @@
           const days = validLast ? Math.floor((now - validLast) / 86400000) : null;
           const lastDate = validLast ? validLast.toLocaleDateString('sv-SE') : '';
           const cloudMode = Boolean(this.cloudReady && this.authUser);
-          const due = this.backupStatus === 'error'
+          const working = ['queued', 'saving', 'retrying'].includes(this.backupStatus);
+          const due = !working && (this.backupStatus === 'error'
             || days === null
-            || (cloudMode ? lastDate !== today : days >= 7);
+            || (cloudMode ? lastDate !== today : days >= 7));
           const okMessage = cloudMode
             ? `今天已建立雲端備份 · ${this.formatDateTime(lastBackup)}`
             : `距離上次備份 ${days} 天。建議每 7 天至少備份一次，月底結算前也要備份。`;
@@ -442,8 +449,8 @@
             due,
             days,
             tone: this.backupStatus === 'error' ? 'error' : due ? 'warn' : 'ok',
-            title: this.backupStatus === 'error' ? '備份失敗，需要重新建立' : due ? '今天尚未完成正式備份' : '正式備份正常',
-            message: days === null
+            title: this.backupStatus === 'error' ? '備份多次未完成，將另行重試' : working ? this.backupSummaryText : due ? '今天尚未完成正式備份' : '正式備份正常',
+            message: this.backupStatus === 'error' ? '備份不會重送帳目，也可以到資料安全立即重試。' : days === null
               ? '尚未留下可追蹤的備份時間。建議先建立一次雲端備份或下載 JSON。'
               : due && cloudMode
                 ? '今天尚未留下雲端正式備份，開啟系統後會自動嘗試建立，也可以手動補建。'
@@ -807,7 +814,11 @@
           return [
             { key: 'calendar', label: '行事曆已讀取', value: time(this.calendarAutoSyncState?.lastReadAt || this.calendarAutoSyncState?.lastSuccessAt) },
             { key: 'device', label: '此裝置已保存', value: time(this.calendarAutoSyncState?.lastSuccessAt) },
-            { key: 'cloud', label: '最近雲端同步', value: this.cloudPendingWrite ? '本機已存，待完成上傳' : time(this.cloudLastSync) }
+            { key: 'cloud', label: '最近雲端同步', value: this.cloudPendingWrite || this.cloudSyncInFlight
+              ? '本機已存，待完成上傳' : this.cloudLastSync && this.cloudStatus === 'synced'
+                ? `已同步 · ${time(this.cloudLastSync)}` : time(this.cloudLastSync) },
+            { key: 'backup', label: '雲端備份', value: this.backupStatus === 'error' ? '尚未完成，將另行重試'
+              : ['queued', 'saving', 'retrying'].includes(this.backupStatus) ? this.backupSummaryText : time(this.lastCloudBackupAt) }
           ];
         },
         safetyPageSummary() {
@@ -3457,6 +3468,7 @@
           if (this.storageRecoveryBlocked) return;
           if (this.cloudReady && this.cloudPendingWrite) this.queueCloudSync(500);
           else this.checkRemoteVersions();
+          this.scheduleCloudBackupWork();
           if (this.calendarSyncFallbackActive && !this.calendarSyncRetryTimer) {
             this.scheduleCalendarSyncRetry({ automatic: true, silent: true, retryAttempt: 0 }, 1500, '網路連線已恢復');
           } else {
@@ -3505,6 +3517,7 @@
         this.stopRuntimeMonitoring();
         if (this.cloudVersionPollTimer) clearInterval(this.cloudVersionPollTimer);
         if (this.cloudSyncTimer) clearTimeout(this.cloudSyncTimer);
+        if (this.cloudBackupTimer) clearTimeout(this.cloudBackupTimer);
         if (this.calendarAutoSyncTimer) clearTimeout(this.calendarAutoSyncTimer);
         if (this.calendarSyncRetryTimer) clearTimeout(this.calendarSyncRetryTimer);
         if (this.headerSyncFeedbackTimer) clearTimeout(this.headerSyncFeedbackTimer);
@@ -4042,6 +4055,7 @@
             if (!document.hidden) {
               this.persistRuntimeSession({ closedCleanly: false });
               this.checkRemoteVersions();
+              this.scheduleCloudBackupWork();
             }
           };
           this.runtimePageHideHandler = () => this.closeRuntimeSession('pagehide');
@@ -4216,9 +4230,7 @@
             'cloud_backup_restore'
           ]);
           if (!criticalActions.has(log.action)) return false;
-          if (!this.cloudReady || !this.authUser || !this.authSession?.access_token || this.backupStatus === 'saving') return false;
-          setTimeout(() => this.createAutomaticBackup({ force: true, silent: true }), 500);
-          return true;
+          return this.queueCloudBackup();
         },
         runLocalSnapshotTask(work) {
           const run = localSnapshotQueue.then(async () => {
@@ -8238,6 +8250,10 @@
           localStorage.removeItem('momo_auth_session');
           if (this.cloudSyncTimer) clearTimeout(this.cloudSyncTimer);
           if (this.cloudVersionPollTimer) clearInterval(this.cloudVersionPollTimer);
+          if (this.cloudBackupTimer) clearTimeout(this.cloudBackupTimer);
+          this.cloudBackupTimer = null;
+          this.cloudBackupWork = null;
+          this.backupStatus = 'idle';
           this.authSession = null;
           this.authUser = null;
           this.cloudReady = false;
@@ -8956,7 +8972,10 @@
         },
         startCloudVersionPolling() {
           if (this.cloudVersionPollTimer) clearInterval(this.cloudVersionPollTimer);
-          this.cloudVersionPollTimer = setInterval(() => this.checkRemoteVersions(), 60000);
+          this.cloudVersionPollTimer = setInterval(() => {
+            this.checkRemoteVersions();
+            this.scheduleCloudBackupWork();
+          }, 60000);
         },
         canPullCloudChanges(owner) {
           return Boolean(owner && this.authUser?.id === owner && this.authSession?.access_token && this.online
@@ -9283,7 +9302,7 @@
               localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
               this.cloudMessage = `雲端資料已載入 · ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
               this.runIntegrityCheck(false);
-              await this.runStartupCloudBackup();
+              this.runStartupCloudBackup();
               this.startCloudVersionPolling();
               return;
             }
@@ -9491,6 +9510,7 @@
         },
         async pushCloudSnapshot(initialMigration = false) {
           if (!this.authUser || !this.authSession?.access_token) return false;
+          const owner = this.authUser.id;
           if (this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return false;
           if (!initialMigration && (!this.cloudReady || this.cloudApplying)) return false;
           if (!initialMigration && this.cloudConflict) return false;
@@ -9521,16 +9541,22 @@
             } else {
               await this.syncVersionedChanges(payloads);
             }
+            if (this.authUser?.id !== owner) return false;
             this.cloudReady = true;
             this.cloudMigrationNeeded = false;
             this.cloudStatus = 'synced';
             this.cloudLastSync = new Date().toISOString();
-            localStorage.setItem(this.cloudMigrationKey(), '1');
-            localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
+            try {
+              localStorage.setItem(this.cloudMigrationKey(), '1');
+              localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
+            } catch (_) {}
             this.cloudMessage = `雲端已同步 · ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
-            this.runIntegrityCheck(false);
-            await this.createAutomaticBackup({ force: true, silent: true });
-            if (this.cloudPendingWrite === pendingAtStart) this.clearCloudPendingWrite();
+            // A confirmed backup is not part of acknowledging the accounting write.
+            if (this.cloudPendingWrite === pendingAtStart) {
+              try { this.clearCloudPendingWrite(); }
+              catch (_) { console.warn('Cloud upload confirmed; pending marker could not be cleared'); }
+            }
+            this.queueCloudBackup({ afterUpload: true });
             return true;
           } catch (error) {
             console.error('Cloud sync failed:', error);
@@ -9556,6 +9582,7 @@
               this.cloudSyncPending = false;
               if (shouldRetry) this.queueCloudSync(300);
             }
+            this.scheduleCloudBackupWork();
           }
         },
         queueCloudSync(delay = 1200, options = {}) {
@@ -9832,7 +9859,7 @@
             localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
             this.cloudMessage = `雲端資料已重新載入 · ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
             this.runIntegrityCheck(false);
-            await this.createAutomaticBackup({ silent: true });
+            this.runStartupCloudBackup();
             this.showToast('已重新載入 Supabase 資料');
             return true;
           } catch (error) {
@@ -10152,8 +10179,6 @@
               this.clearCalendarSyncError();
               this.markCalendarSyncSuccess(syncOptions);
               this.runIntegrityCheck(false);
-              this.createAutomaticBackup({ force: true, silent: true })
-                .catch(error => this.recordCloudSyncFailure('建立雲端備份', error));
               return true;
             } else {
               throw new Error('伺服器回傳之資料格式有誤');
@@ -12037,11 +12062,13 @@
           });
         },
         async pruneCloudBackups({ silent = true } = {}) {
-          if (!this.authUser || !this.authSession?.access_token) return { deleted: 0, kept: this.cloudBackupRows.length };
+          const owner = this.authUser?.id;
+          if (!owner || !this.authSession?.access_token) return { deleted: 0, kept: this.cloudBackupRows.length };
           const retentionDays = this.cloudBackupRetentionDays();
           const today = new Date().toLocaleDateString('sv-SE');
           try {
             const rows = await this.fetchCloudBackupMetadata(365);
+            if (this.authUser?.id !== owner) return { deleted: 0, kept: 0 };
             const normalized = (Array.isArray(rows) ? rows : [])
               .map(row => this.normalizeCloudBackupRow(row))
               .filter(row => row.id);
@@ -12070,11 +12097,12 @@
 
             const deleteRows = normalized.filter(row => !keepIds.has(row.id));
             for (let index = 0; index < deleteRows.length; index += 25) {
+              if (this.authUser?.id !== owner) return { deleted: index, kept: 0 };
               const ids = deleteRows.slice(index, index + 25).map(row => encodeURIComponent(row.id)).join(',');
               if (!ids) continue;
               await this.cloudRequest('data_backups', {
                 method: 'DELETE',
-                query: `owner_id=eq.${encodeURIComponent(this.authUser.id)}&id=in.(${ids})`,
+                query: `owner_id=eq.${encodeURIComponent(owner)}&id=in.(${ids})`,
                 prefer: 'return=minimal'
               });
             }
@@ -12091,81 +12119,163 @@
             return { deleted: 0, kept: this.cloudBackupRows.length, error };
           }
         },
-        cleanupStartupBackupMarkers(today = new Date().toLocaleDateString('sv-SE')) {
-          if (!this.authUser?.id) return;
-          const prefix = `momo_cloud_startup_backup_${this.authUser.id}_`;
-          Object.keys(localStorage).forEach(key => {
-            if (key.startsWith(prefix) && key !== `${prefix}${today}`) localStorage.removeItem(key);
-          });
+        readCloudBackupWork(owner = this.authUser?.id) {
+          if (!owner) return null;
+          if (this.cloudBackupWork?.owner === owner) return this.cloudBackupWork;
+          try {
+            const saved = safeParse(localStorage.getItem(`momo_cloud_backup_work_${owner}`), null);
+            return saved?.owner === owner && typeof saved.id === 'string' && Number.isFinite(saved.dueAt)
+              && Number.isInteger(saved.attempts) && saved.attempts >= 0 ? saved : null;
+          } catch (_) { return null; }
         },
-        async runStartupCloudBackup() {
-          if (!this.cloudReady || !this.authUser || !this.authSession?.access_token) return false;
-          const today = new Date().toLocaleDateString('sv-SE');
-          const markerKey = `momo_cloud_startup_backup_${this.authUser.id}_${today}`;
-          this.cleanupStartupBackupMarkers(today);
-          if (localStorage.getItem(markerKey) === '1' && this.lastCloudBackupAt && new Date(this.lastCloudBackupAt).toLocaleDateString('sv-SE') === today) {
-            if (this.cloudBackupStatus === 'idle') await this.fetchCloudBackupList({ silent: true });
-            return true;
+        persistCloudBackupWork(owner, work, completedId = null) {
+          if (!owner || this.authUser?.id !== owner) return;
+          this.cloudBackupWork = work;
+          const key = `momo_cloud_backup_work_${owner}`;
+          try {
+            if (work) localStorage.setItem(key, JSON.stringify(work));
+            else if (safeParse(localStorage.getItem(key), null)?.id === completedId) localStorage.removeItem(key);
+          } catch (_) { /* Keep the retry in memory if only metadata cannot be saved. */ }
+        },
+        queueCloudBackup({ afterUpload = false } = {}) {
+          const owner = this.authUser?.id;
+          if (!owner || !this.cloudReady || !this.authSession?.access_token) return false;
+          const existing = this.readCloudBackupWork(owner);
+          if (!existing || (afterUpload && existing.attempts > 0)) {
+            this.persistCloudBackupWork(owner, {
+              owner, id: this.generateStableId('cloudbackup'), attempts: 0, dueAt: Math.max(Date.now() + 2000, existing?.dueAt || 0)
+            });
           }
-          const ok = await this.createAutomaticBackup({ silent: true });
-          if (ok) localStorage.setItem(markerKey, '1');
+          this.scheduleCloudBackupWork();
+          return true;
+        },
+        canStartCloudBackup(owner) {
+          return Boolean(owner && this.authUser?.id === owner && this.authSession?.access_token && this.cloudReady
+            && this.online && !document.hidden && !this.cloudBackupActive && !this.cloudSyncInFlight
+            && !this.cloudPendingWrite && !this.cloudSyncTimer && !this.cloudSyncPending && !this.cloudApplying
+            && !this.cloudConflict && !this.cloudReceiveReview && this.cloudStatus !== 'loading'
+            && !this.storageRecoveryBlocked && !this.cloudRestorePending && !this.deviceRecoveryBusy
+            && this.cloudBackupStatus !== 'restoring');
+        },
+        scheduleCloudBackupWork() {
+          const owner = this.authUser?.id;
+          const job = this.readCloudBackupWork(owner);
+          if (!job) return;
+          if (!this.cloudBackupActive)
+            this.backupStatus = job.attempts >= 3 ? 'error' : job.attempts ? 'retrying' : 'queued';
+          if (this.cloudBackupTimer || !this.canStartCloudBackup(owner)) return;
+          this.cloudBackupTimer = setTimeout(() => {
+            this.cloudBackupTimer = null;
+            if (this.authUser?.id === owner) this.runQueuedCloudBackup();
+          }, Math.max(0, job.dueAt - Date.now()));
+        },
+        async runQueuedCloudBackup({ now = false, silent = true } = {}) {
+          const owner = this.authUser?.id;
+          const job = this.readCloudBackupWork(owner);
+          if (!job || !this.canStartCloudBackup(owner)) return false;
+          if (!now && job.dueAt > Date.now()) {
+            this.scheduleCloudBackupWork();
+            return false;
+          }
+          if (this.cloudBackupTimer) clearTimeout(this.cloudBackupTimer);
+          this.cloudBackupTimer = null;
+          const attempt = { ...job, attempts: job.attempts + 1 };
+          this.persistCloudBackupWork(owner, attempt);
+          const ok = await this.createCloudBackupForWork(attempt, { silent });
+          if (this.authUser?.id !== owner) return false;
+          if (this.readCloudBackupWork(owner)?.id === attempt.id) {
+            if (ok) this.persistCloudBackupWork(owner, null, attempt.id);
+            else {
+              const delay = CLOUD_BACKUP_RETRY_DELAYS[Math.min(attempt.attempts - 1, CLOUD_BACKUP_RETRY_DELAYS.length - 1)];
+              this.persistCloudBackupWork(owner, { ...attempt, dueAt: Date.now() + delay });
+            }
+          }
+          this.scheduleCloudBackupWork();
           return ok;
         },
-        async createAutomaticBackup({ force = false, silent = true } = {}) {
-          if (!this.cloudReady || !this.authUser || !this.authSession?.access_token) return false;
+        runStartupCloudBackup() {
+          if (!this.cloudReady || !this.authUser || !this.authSession?.access_token) return;
           const today = new Date().toLocaleDateString('sv-SE');
-          const previousDate = this.lastCloudBackupAt ? new Date(this.lastCloudBackupAt).toLocaleDateString('sv-SE') : '';
-          if (!force && previousDate === today) {
+          if (this.readCloudBackupWork()) this.scheduleCloudBackupWork();
+          else if (this.lastCloudBackupAt && new Date(this.lastCloudBackupAt).toLocaleDateString('sv-SE') === today) {
             if (this.cloudBackupStatus === 'idle') this.fetchCloudBackupList({ silent: true });
-            return true;
+          } else {
+            this.queueCloudBackup();
           }
-
+        },
+        async createCloudBackupForWork(job, { silent = true } = {}) {
+          const owner = job.owner;
+          if (!this.canStartCloudBackup(owner)) return false;
+          this.cloudBackupActive = true;
           this.backupStatus = 'saving';
           try {
-            const payload = this.buildBackupData();
-            const integrity = this.runIntegrityCheck(false);
-            const createdAt = new Date().toISOString();
-            const createdRows = await this.cloudRequest('data_backups', {
-              method: 'POST',
-              body: [{
-                owner_id: this.authUser.id,
-                backup_date: today,
-                schema_version: this.dataSchemaVersion,
-                payload,
-                record_counts: integrity.counts,
-                integrity,
-                created_at: createdAt
-              }],
-              prefer: 'return=representation'
-            });
-            if (!Array.isArray(createdRows) || !createdRows[0]?.id || !createdRows[0]?.payload) {
-              throw new Error('雲端未回傳可驗證的備份內容');
+            let confirmed = null;
+            if (job.attempts > 1) {
+              // The previous request may have committed before its response was lost.
+              const matches = await this.cloudRequest('data_backups', { query: new URLSearchParams({
+                select: 'id,created_at', owner_id: `eq.${owner}`,
+                'integrity->>backup_request_id': `eq.${job.id}`, limit: '1'
+              }).toString() });
+              if (this.authUser?.id !== owner) return false;
+              if (!Array.isArray(matches)) throw new Error('無法確認上一次備份結果');
+              confirmed = matches[0] || null;
+              if (!confirmed && (this.cloudPendingWrite || this.cloudSyncInFlight || this.cloudSyncTimer
+                || this.cloudRestorePending || this.cloudConflict || this.cloudReceiveReview || this.deviceRecoveryBusy)) return false;
             }
-            await this.pruneCloudBackups({ silent: true });
+            if (!confirmed) {
+              const payload = this.buildBackupData();
+              const integrity = { ...this.runIntegrityCheck(false), backup_request_id: job.id };
+              const createdAt = new Date().toISOString();
+              const rows = await this.cloudRequest('data_backups', {
+                method: 'POST', body: [{
+                  owner_id: owner, backup_date: new Date().toLocaleDateString('sv-SE'),
+                  schema_version: this.dataSchemaVersion, payload, record_counts: integrity.counts,
+                  integrity, created_at: createdAt
+                }], prefer: 'return=representation'
+              });
+              if (!Array.isArray(rows) || !rows[0]?.id || !rows[0]?.payload)
+                throw new Error('雲端未回傳可驗證的備份內容');
+              confirmed = { created_at: createdAt };
+            }
+            if (this.authUser?.id !== owner) return false;
+            const createdAt = confirmed.created_at || new Date().toISOString();
             this.lastBackupAt = createdAt;
             this.lastCloudBackupAt = createdAt;
-            localStorage.setItem('momo_last_backup_at', createdAt);
-            localStorage.setItem('momo_last_cloud_backup_at', createdAt);
-            this.backupStatus = 'ready';
-            this.runDataSafetyCheck(false);
             try {
-              await this.fetchCloudBackupList({ silent: true, refreshSafety: false });
+              localStorage.setItem('momo_last_backup_at', createdAt);
+              localStorage.setItem('momo_last_cloud_backup_at', createdAt);
+            } catch (_) {}
+            this.backupStatus = 'ready';
+            if (!silent) this.showToast('雲端備份已建立');
+            try {
+              // The backup is already confirmed; maintenance cannot turn it into a failed write.
+              await this.pruneCloudBackups({ silent: true });
+              if (this.authUser?.id === owner) {
+                this.runDataSafetyCheck(false);
+                await this.fetchCloudBackupList({ silent: true, refreshSafety: false });
+              }
             } catch (error) {
-              console.warn('Cloud backup list refresh skipped:', error);
+              console.warn('Cloud backup maintenance skipped:', error);
             }
-            if (!silent) this.showToast(`雲端備份已建立，${this.cloudBackupRetentionMessage || '保留近 14 天與每月最後一份'}`);
             return true;
           } catch (error) {
-            console.error('Automatic backup failed:', error);
-            this.backupStatus = 'error';
-            this.recordCloudSyncFailure('建立雲端備份', error);
-            if (!silent) this.showToast(`雲端備份失敗：${error.message}`, 'error', 8000);
+            if (this.authUser?.id !== owner) return false;
+            this.backupStatus = job.attempts >= 3 ? 'error' : 'retrying';
+            this.recordRuntimeDiagnostic('backup', 'info', '雲端備份未完成，將另外重試', { attempt: job.attempts });
+            if (!silent) this.showToast('雲端備份尚未完成，將自動重試；帳目同步不受影響。', 'warning', 8000);
             return false;
+          } finally {
+            this.cloudBackupActive = false;
           }
         },
         async handleBackupReminderAction() {
           if (this.cloudReady && this.authUser) {
-            await this.createAutomaticBackup({ force: true, silent: false });
+            if (!this.queueCloudBackup()) return;
+            if (!this.canStartCloudBackup(this.authUser.id)) {
+              this.showToast('備份已排程，等帳目同步完成或網路恢復後再執行', 'info');
+              return;
+            }
+            await this.runQueuedCloudBackup({ now: true, silent: false });
             return;
           }
           this.exportBackup();

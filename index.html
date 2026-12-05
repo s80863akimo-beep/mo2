@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-local-snapshots-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-cloud-backup-queue-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.05-local-snapshots-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.05-cloud-backup-queue-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-local-snapshots-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-cloud-backup-queue-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3335,11 +3335,11 @@
                   {{ cloudBackupStatus === 'loading' ? '讀取中…' : '刷新清單' }}
                 </button>
                 <button v-if="cloudReady"
-                        @click="createAutomaticBackup({ force: true, silent: false })"
+                        @click="handleBackupReminderAction"
                         :disabled="backupStatus === 'saving' || cloudBackupStatus === 'restoring'"
                         :aria-busy="backupStatus === 'saving' ? 'true' : 'false'"
                         class="momo-state-button min-h-[38px] rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-[11px] font-black disabled:opacity-40">
-                  {{ backupStatus === 'saving' ? '建立中…' : '建立雲端備份' }}
+                  {{ backupStatus === 'saving' ? '建立中…' : ['retrying', 'error'].includes(backupStatus) ? '重試備份' : '建立雲端備份' }}
                 </button>
                 <button v-else-if="cloudRestorePending"
                         @click="reloadCloudData(true)"
@@ -4211,9 +4211,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.05-local-snapshots-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.05-cloud-backup-queue-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.05-local-snapshots-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.05-cloud-backup-queue-1"></script>
 </body>
 </html>

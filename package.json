@@ -4,7 +4,7 @@
     "check:js": "node --check assets/momo-core.js && node --check assets/momo-app.js && node --check service-worker.js",
     "test:js": "node tests/momo-core.test.js && node tests/memory-guard.test.js && node tests/order-identity.test.js",
     "test:py": "python -m unittest discover -s tests -p \"test*.py\" -v",
-    "test:browser": "node tests/optional-closeout.browser.cjs && node tests/calendar-storage.browser.cjs && node tests/prepaid-sync.browser.cjs && node tests/local-snapshots.browser.cjs",
+    "test:browser": "node tests/optional-closeout.browser.cjs && node tests/calendar-storage.browser.cjs && node tests/prepaid-sync.browser.cjs && node tests/local-snapshots.browser.cjs && node tests/cloud-backup-queue.browser.cjs",
     "test": "npm run check:js && npm run test:js && npm run test:py"
   },
   "devDependencies": {
