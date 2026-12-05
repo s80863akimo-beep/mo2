@@ -199,6 +199,9 @@ const legacyLedger = [
         await page.setViewportSize({width:1023,height:850});
         await assertLedgerLayout(false);
         await page.setViewportSize({width:1024,height:850});
+        // WebKit can exclude the vertical scrollbar from the media-query width.
+        await assertLedgerLayout(await page.evaluate(() => window.matchMedia('(min-width: 1024px)').matches));
+        await page.setViewportSize({width:1060,height:850});
         await assertLedgerLayout(true);
         await page.setViewportSize({width,height:850});
         await assertLedgerLayout(false);

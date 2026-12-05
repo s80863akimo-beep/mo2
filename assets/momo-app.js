@@ -3405,8 +3405,6 @@
       async mounted() {
         if (ordersDesktopMedia.addEventListener) ordersDesktopMedia.addEventListener('change', this.updateOrdersLayout);
         else ordersDesktopMedia.addListener(this.updateOrdersLayout);
-        // Some Safari viewports report a resize before notifying the media-query listener.
-        window.addEventListener('resize', this.updateOrdersLayout, { passive: true });
         this.updateOrdersLayout();
         if (this.iosPerfMode) document.body.classList.add('momo-ios-perf');
         const journal = safeParse(localStorage.getItem('momo_restore_in_progress'), null);
@@ -3498,7 +3496,6 @@
       beforeUnmount() {
         if (ordersDesktopMedia.removeEventListener) ordersDesktopMedia.removeEventListener('change', this.updateOrdersLayout);
         else ordersDesktopMedia.removeListener(this.updateOrdersLayout);
-        window.removeEventListener('resize', this.updateOrdersLayout);
         this.stopRuntimeMonitoring();
         if (this.cloudVersionPollTimer) clearInterval(this.cloudVersionPollTimer);
         if (this.cloudSyncTimer) clearTimeout(this.cloudSyncTimer);
