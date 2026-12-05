@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-calendar-storage-1';
+    const APP_VERSION = '2026.12.05-service-yield-clarity-1';
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
@@ -1961,7 +1961,7 @@
         },
         // Top 5 for overview.
         serviceYieldAnalysis() {
-          return this.serviceYieldRows.slice(0, 5);
+          return this.serviceYieldRows.filter(item => item.timedCount > 0).slice(0, 5);
         },
         yieldSummary() {
           const serviceOrders = this.periodOrders.filter(o => o.paymentMethod !== '儲值進帳' && !this.isCorrectionSlip(o));
@@ -1978,10 +1978,10 @@
         },
         reportYieldMinCountOptions() {
           return [
-            { value: 1, label: '全部服務' },
-            { value: 2, label: '至少 2 筆' },
-            { value: 3, label: '至少 3 筆' },
-            { value: 5, label: '至少 5 筆' }
+            { value: 1, label: '全部可計算服務' },
+            { value: 2, label: '至少 2 筆有工時' },
+            { value: 3, label: '至少 3 筆有工時' },
+            { value: 5, label: '至少 5 筆有工時' }
           ];
         },
         reportAnnualServiceOrders() {
@@ -2003,7 +2003,7 @@
         reportServiceYieldRows() {
           const minCount = Math.max(1, Number(this.reportYieldMinCount) || 1);
           const rows = this.reportAnnualServiceYieldRows
-            .filter(item => (Number(item.count) || 0) >= minCount)
+            .filter(item => item.timedCount >= minCount)
             .map(item => ({ ...item }));
           const sorters = {
             yield_desc: (a, b) => b.yieldPerHour - a.yieldPerHour || b.totalAmount - a.totalAmount,
@@ -7355,6 +7355,7 @@
                 totalHours: standardHours,
                 actualHours,
                 effectiveHours,
+                timedCount: effective.coveredCount,
                 effectiveAmount: effective.coveredAmount,
                 effectiveCoverage: Math.round(effective.coverageRate * 100),
                 standardYieldPerHour,
@@ -7374,31 +7375,37 @@
         },
         buildYieldSummary(items = [], serviceOrders = []) {
           const eligibleOrders = (serviceOrders || []).filter(order => this.isOrderActive(order) && !this.isCorrectionSlip(order) && order.paymentMethod !== '儲值進帳');
-          const effective = MomoCore.calculateEffectiveTimeYield(eligibleOrders.map(order => ({
+          const timedOrders = eligibleOrders.map(order => ({
+            serviceName: order.serviceName,
             amount: Number(order.amount) || 0,
             actualMinutes: this.getOrderActualMinutes(order),
             standardMinutes: this.getServiceMinutes(order.serviceName)
-          })));
+          }));
+          const effective = MomoCore.calculateEffectiveTimeYield(timedOrders);
           const totalAmount = eligibleOrders.reduce((sum, order) => sum + (Number(order.amount) || 0), 0);
           const standardHours = items.reduce((sum, item) => sum + (Number(item.totalHours) || 0), 0);
           const actualHours = items.reduce((sum, item) => sum + (Number(item.actualHours) || 0), 0);
           const serviceRevenue = totalAmount;
-          const actualAmount = eligibleOrders
-            .filter(order => this.getOrderActualMinutes(order))
-            .reduce((sum, order) => sum + (Number(order.amount) || 0), 0);
+          const actualAmount = timedOrders.reduce((sum, order) => sum + (order.actualMinutes ? order.amount : 0), 0);
           const actualAverage = actualHours > 0 ? Math.round(actualAmount / actualHours) : 0;
-          const standardAmount = eligibleOrders
-            .filter(order => this.getServiceMinutes(order.serviceName))
-            .reduce((sum, order) => sum + (Number(order.amount) || 0), 0);
+          const standardAmount = timedOrders.reduce((sum, order) => sum + (order.standardMinutes ? order.amount : 0), 0);
           const standardAverage = standardHours > 0 ? Math.round(standardAmount / standardHours) : 0;
-          const unmatched = [...new Set(eligibleOrders
-            .filter(o => !this.getServiceMinutes(o.serviceName))
-            .map(o => o.serviceName)
-            .filter(Boolean))];
-          const actualMissing = [...new Set(eligibleOrders
-            .filter(o => !this.getOrderActualMinutes(o))
-            .map(o => o.serviceName)
-            .filter(Boolean))];
+          const unmatched = new Map();
+          for (const order of timedOrders) {
+            if (order.standardMinutes) continue;
+            const name = MomoCore.normalizeServiceName(order.serviceName) || '未填服務';
+            if (!unmatched.has(name)) {
+              const missingParts = name.includes('+')
+                ? [...new Set(name.split('+').filter(part => part && !this.getServiceMinutes(part)))]
+                : [];
+              unmatched.set(name, { name, missingParts, missingCount: 0, actualCount: 0 });
+            }
+            const row = unmatched.get(name);
+            if (order.actualMinutes) row.actualCount++;
+            else row.missingCount++;
+          }
+          const missingStandardRows = Array.from(unmatched.values()).sort((a, b) =>
+            b.missingCount - a.missingCount || b.actualCount - a.actualCount || a.name.localeCompare(b.name, 'zh-TW'));
           const timeBasisLabel = effective.mode === 'actual'
             ? '實際工時'
             : effective.mode === 'mixed'
@@ -7419,8 +7426,11 @@
             timeBasisLabel,
             actualAmount,
             actualCoverage: effective.totalCount ? Math.round(effective.actualCount / effective.totalCount * 100) : 0,
-            unmatched,
-            actualMissing,
+            totalCount: effective.totalCount,
+            actualCount: effective.actualCount,
+            estimatedCount: effective.standardCount,
+            missingCount: effective.missingCount,
+            missingStandardRows,
             highEfficiency: items.filter(item => item.level === '高效').length,
             serviceCount: items.length,
             topService: items[0] || null

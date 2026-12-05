@@ -56,6 +56,46 @@ const legacyLedger = [
       await daily.getByText('今日營收').waitFor();
       await home.getByRole('button', { name: /查看月報/ }).click();
       await page.locator('.momo-report-page').getByRole('heading', { name: /^本月營運/ }).waitFor();
+      const originalYieldStorage = await page.evaluate(() => [localStorage.getItem('momo_orders'),localStorage.getItem('momo_servicesConfig')]);
+      await page.evaluate(() => {
+        const app = window.__MOMO_QA_APP__;
+        window.__originalYieldFixture = { orders: app.orders, servicesConfig: app.servicesConfig };
+        app.servicesConfig = [{name:'剪髮',duration:30,price:600}];
+        const base = {date:'2026-07-03',customerName:'測試工時',amount:600,paymentMethod:'現金'};
+        app.orders = [
+          {...base,id:'time-actual',serviceName:'剪髮',actualDurationMinutes:20},
+          {...base,id:'time-standard',serviceName:'剪髮'},
+          {...base,id:'time-missing-1',serviceName:'剪髮 ＋ 熱療',calendarDurationMinutes:70},
+          {...base,id:'time-missing-2',serviceName:'剪髮+熱療'},
+          {...base,id:'time-combo-actual',serviceName:'剪髮+熱療',actualDurationMinutes:40},
+          {...base,id:'time-missing-3',serviceName:'未知單做'},
+          {...base,id:'time-topup',serviceName:'儲值進帳',paymentMethod:'儲值進帳'}
+        ];
+        app.selectedYear = '2026';
+        app.reportViewMode = 'annual';
+        app.reportYieldMinCount = 2;
+      });
+      const durationPanel = page.locator('.report-yield-panel');
+      await durationPanel.getByRole('heading',{name:'服務產值明細'}).waitFor();
+      await durationPanel.getByText('實際記錄 2 筆 · 標準估算 1 筆 · 未納入 3 筆',{exact:true}).waitFor();
+      await durationPanel.getByText(/營業額照算/).waitFor();
+      const standardList = durationPanel.locator('.report-missing-standard');
+      assert.equal(await standardList.getAttribute('open'),null);
+      await standardList.locator('summary').click();
+      await standardList.getByText('組合缺少：熱療',{exact:true}).waitFor();
+      assert.deepEqual(await standardList.locator('li > div > p:first-child').allTextContents(),['剪髮+熱療','未知單做']);
+      await standardList.getByRole('button',{name:'查看價目表'}).click();
+      await page.getByRole('dialog',{name:/服務價目表/}).waitFor();
+      await page.getByRole('button',{name:'關閉服務價目表'}).click();
+      await durationPanel.getByRole('button',{name:'查看排行',exact:true}).click();
+      assert.equal(await durationPanel.locator('.report-yield-row').count(),1);
+      await durationPanel.getByRole('combobox',{name:'排行最少有工時筆數'}).selectOption('1');
+      assert.equal(await durationPanel.locator('.report-yield-row').count(),2);
+      assert.deepEqual(await page.evaluate(() => [localStorage.getItem('momo_orders'),localStorage.getItem('momo_servicesConfig')]),originalYieldStorage);
+      await page.evaluate(() => {
+        Object.assign(window.__MOMO_QA_APP__,window.__originalYieldFixture,{ reportViewMode:'monthly',reportYieldMinCount:2 });
+        window.__originalYieldFixture = null;
+      });
       const nav = page.locator(width < 640 ? '.mobile-primary-nav' : '.desktop-full-nav');
       await page.evaluate(() => {
         Object.assign(window.__MOMO_QA_APP__, {activeTab:'expenses', selectedYear:'2026', selectedMonth:'07'});
