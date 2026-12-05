@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-responsive-lists-1';
+    const APP_VERSION = '2026.12.05-order-deletion-journal-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -12,7 +12,7 @@
     let localSnapshotQueue = Promise.resolve();
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
-    const MANUAL_ORDER_WRITE_KEYS = [...CALENDAR_WRITE_KEYS, 'momo_operation_logs'];
+    const ORDER_WRITE_KEYS = [...CALENDAR_WRITE_KEYS, 'momo_operation_logs'];
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -5028,6 +5028,7 @@
         },
         createLockedOrderDeleteCorrection(order) {
           if (!order?.id) return false;
+          const owner = this.authUser?.id || null;
           const correctionDate = new Date().toLocaleDateString('sv-SE');
           if (this.isDateLocked(correctionDate)) {
             this.showToast(`${correctionDate} 已打烊鎖帳，無法在今日新增刪除沖銷更正單`, 'error', 7000);
@@ -5046,7 +5047,10 @@
             .join('\n');
           this.showConfirm(
             `${before.date} 已鎖帳，不能刪除原始明細。\n\n系統會在 ${correctionDate} 建立刪除沖銷更正單：\n${linePreview}\n\n確定建立嗎？`,
-            () => {
+            () => this.commitOrderDeletion(before, owner, current => {
+              if (!this.isDateLocked(current.date) || this.isDateLocked(correctionDate)
+                || correctionDate !== new Date().toLocaleDateString('sv-SE'))
+                throw new Error('鎖帳狀態或沖銷日期已變更，請重新確認');
               const now = new Date().toISOString();
               const correctionOrders = lines.map(line => ({
                 id: this.generateStableId('corr'),
@@ -5070,15 +5074,12 @@
                 updatedAt: now
               }));
               this.orders.push(...correctionOrders);
-              if (this.expandedOrderId === before.id) this.expandedOrderId = null;
-              this.clearOrderDraft(before.id);
-              this.saveOrders();
-              this.recordOperation('locked_order_delete_correction_slip', '建立鎖帳刪除沖銷更正單', detail, {
+              const log = this.makeOperationLog('locked_order_delete_correction_slip', '建立鎖帳刪除沖銷更正單', detail, {
                 orderId: before.id,
                 correctionOrderIds: correctionOrders.map(item => item.id)
               });
-              this.showToast(`已建立 ${correctionOrders.length} 筆刪除沖銷更正單`);
-            },
+              return { log, message: `已建立 ${correctionOrders.length} 筆刪除沖銷更正單` };
+            }),
             { title: '建立刪除沖銷', subtitle: `${before.date} 原始帳目保持不變`, tone: 'danger', confirmLabel: '建立沖銷單', loadingLabel: '建立中…' }
           );
           return false;
@@ -6053,9 +6054,9 @@
             this.closeoutCashCount = todayRecord.countedCash;
             this.closeoutNote = todayRecord.note || '';
           }
-          // This startup already restored a verified, current manual-entry snapshot.
+          // This startup already restored a verified, current order snapshot.
           // Do not reserialize it through the legacy, space-hungry journal again.
-          if (recovery.blocked || this.storageRecoveryNotice?.reason === 'manual_order_write_interrupted') return;
+          if (recovery.blocked || ['manual_order_write_interrupted', 'order_delete_interrupted'].includes(this.storageRecoveryNotice?.reason)) return;
           this.migrateLegacyCalendarActualDurations(storedSchemaVersion);
 
           // 一次性移除舊版內建範例；只比對固定範例 ID／原始內容，不碰正式資料
@@ -6257,7 +6258,10 @@
           return this.prepareTemporaryWriteJournal('calendar_sync', CALENDAR_WRITE_KEYS, 'calendar', '同步前');
         },
         prepareManualOrderWriteJournal() {
-          return this.prepareTemporaryWriteJournal('manual_order_entry', MANUAL_ORDER_WRITE_KEYS, 'manual_order', '新增業績前');
+          return this.prepareTemporaryWriteJournal('manual_order_entry', ORDER_WRITE_KEYS, 'manual_order', '新增業績前');
+        },
+        prepareOrderDeletionWriteJournal() {
+          return this.prepareTemporaryWriteJournal('order_delete', ORDER_WRITE_KEYS, 'order_delete', '刪除業績前');
         },
         async prepareTemporaryWriteJournal(reason, keys, idPrefix, title) {
           if (this.storageRecoveryBlocked || localStorage.getItem('momo_restore_in_progress'))
@@ -6346,9 +6350,9 @@
         async recoverInterruptedDeviceCommit(journal) {
           try {
             const archive = await this.deviceRecoveryStore('readonly', store => store.get(journal.id));
-            const manualOrderJournal = archive?.reason === 'manual_order_entry';
+            const orderJournal = ['manual_order_entry', 'order_delete'].includes(archive?.reason);
             const temporaryKeys = archive?.reason === 'calendar_sync' ? CALENDAR_WRITE_KEYS
-              : manualOrderJournal ? MANUAL_ORDER_WRITE_KEYS : null;
+              : orderJournal ? ORDER_WRITE_KEYS : null;
             const allowed = new Set(temporaryKeys || this.deviceRecoveryKeys(archive?.owner));
             if (!archive || !Array.isArray(archive.previous) || archive.previous.length !== allowed.size
                || archive.previous.some(row => !Array.isArray(row) || row.length !== 2)
@@ -6362,9 +6366,10 @@
             this.cloudLastSync = localStorage.getItem('momo_cloud_last_sync');
             this.cloudPendingWrite = safeParse(localStorage.getItem('momo_cloud_pending_write'), null);
             this.cloudRestorePending = safeParse(localStorage.getItem('momo_cloud_restore_pending'), null);
-            if (manualOrderJournal) this.operationLogs = safeParse(localStorage.getItem('momo_operation_logs'), []);
+            if (orderJournal) this.operationLogs = safeParse(localStorage.getItem('momo_operation_logs'), []);
             this.storageRecoveryNotice = { recoveredAt: new Date().toISOString(),
-              reason: manualOrderJournal ? 'manual_order_write_interrupted' : 'device_write_interrupted' };
+              reason: archive.reason === 'order_delete' ? 'order_delete_interrupted'
+                : orderJournal ? 'manual_order_write_interrupted' : 'device_write_interrupted' };
             if (temporaryKeys) this.releaseTemporaryWriteJournal(archive.id);
           } catch (_) {
             this.storageRecoveryBlocked = { detectedAt: new Date().toISOString(), reason: 'device_commit_rollback', archiveId: journal.id };
@@ -6377,12 +6382,12 @@
             const keys = interrupted ? [] : await this.deviceRecoveryStore('readonly', store => store.getAllKeys());
             const key = interrupted || keys.filter(key => {
               const [, account, id] = String(key).split('|');
-              return account === (owner || 'local') && !/^(calendar|manual_order)_/.test(id || '');
+              return account === (owner || 'local') && !/^(calendar|manual_order|order_delete)_/.test(id || '');
             }).sort().pop();
             if (!key) return this.showToast('本機還沒有覆蓋／還原前的保護副本', 'info');
             const archive = await this.deviceRecoveryStore('readonly', store => store.get(key));
             if (!archive || (!interrupted && archive.owner !== owner) || (this.authUser?.id || null) !== owner) return;
-            const backup = ['calendar_sync', 'manual_order_entry'].includes(archive.reason)
+            const backup = ['calendar_sync', 'manual_order_entry', 'order_delete'].includes(archive.reason)
               ? this.temporaryJournalRecoveryBackup(archive) : archive.payload;
             this.downloadBackupFile(backup, `MOMO_裝置保護副本_${archive.time.replace(/[:.]/g, '-')}.json`);
           } catch (_) {
@@ -11679,22 +11684,83 @@
             this.formActionBusy.order = false;
           }
         },
+        async commitOrderDeletion(before, owner, applyDeletion) {
+          if (this.formActionBusy.order || this.deviceRecoveryBusy) throw new Error('正在儲存或還原，請稍後再試');
+          if ((this.authUser?.id || null) !== owner) throw new Error('登入帳號已變更，請重新確認');
+          this.formActionBusy.order = true;
+          let archive, original;
+          try {
+            archive = await this.prepareOrderDeletionWriteJournal();
+            const current = this.orders.find(order => order.id === before.id);
+            if ((this.authUser?.id || null) !== owner || archive.owner !== owner || this.deviceRecoveryBusy
+              || !current || current.syncStatus === 'cancelled' || JSON.stringify(current) !== JSON.stringify(before))
+              throw new Error('帳目或登入狀態已變更，這次沒有刪除，請重新確認');
+            const entriesFor = logs => [
+              ['momo_orders', this.orders], ['momo_customers', this.customers],
+              ['momo_prepaidLedger', this.prepaidLedger], ['momo_operation_logs', logs]
+            ];
+            const saved = new Map(archive.previous);
+            if (entriesFor(this.operationLogs).some(([key, rows]) => JSON.stringify(rows) !== (saved.get(key) ?? '[]')))
+              throw new Error('這台裝置的本機帳目有變更，這次沒有刪除，請重新開啟後再試');
+
+            // Reconciliation may update rows in place; keep the live objects intact until commit.
+            original = { orders: this.orders, customers: this.customers, prepaidLedger: this.prepaidLedger };
+            this.orders = this.orders.map(order => ({ ...order }));
+            this.customers = this.customers.map(customer => ({ ...customer }));
+            this.prepaidLedger = [...this.prepaidLedger];
+            const { log, message } = applyDeletion(this.orders.find(order => order.id === before.id));
+            this.reconcilePrepaidLedger();
+            const operationLogs = [log, ...this.operationLogs].slice(0, 300);
+            const entries = entriesFor(operationLogs).map(([key, rows]) => [key, JSON.stringify(rows)]);
+            entries.push(['momo_data_schema_version', String(this.dataSchemaVersion)]);
+            const pending = this.cloudLastSync && !this.cloudApplying && !this.cloudRestorePending
+              ? { at: new Date().toISOString(), reason: 'local_change', ownerId: archive.owner } : null;
+            if (pending) entries.push(['momo_cloud_pending_write', JSON.stringify(pending)]);
+            this.commitDeviceReplacement(entries, archive);
+            original = null;
+            this.operationLogs = operationLogs;
+            if (pending) this.cloudPendingWrite = pending;
+            if (this.expandedOrderId === before.id) this.expandedOrderId = null;
+            this.clearOrderDraft(before.id);
+            try {
+              this.queueCloudSync(1200, { pendingStored: Boolean(pending) });
+              this.maybeCreateAutoSnapshotForOperation(log);
+              this.maybeCreateCloudBackupForOperation(log);
+              this.showToast(message);
+            } catch (error) {
+              console.warn('Order deletion saved; could not start follow-up work:', error);
+              this.showToast('操作已存到這台裝置；雲端同步或備份稍後再確認', 'warning', 7500);
+            }
+          } catch (error) {
+            if (original) Object.assign(this, original);
+            throw error;
+          } finally {
+            if (archive) this.releaseTemporaryWriteJournal(archive.id);
+            this.formActionBusy.order = false;
+          }
+        },
         deleteOrder(id) {
           const order = this.orders.find(o => o.id === id);
+          if (!order || this.formActionBusy.order) return;
           if (this.isDateLocked(order?.date)) {
             this.createLockedOrderDeleteCorrection(order);
             return;
           }
           if (!this.assertDateUnlocked(order?.date)) return;
-          this.showConfirm('確定要刪除這筆業績紀錄嗎？系統會保留稽核資料並自動沖回相關儲值分錄。', () => {
-            order.syncStatus = 'cancelled';
-            order.deletedAt = new Date().toISOString();
-            order.updatedAt = order.deletedAt;
-            if (this.expandedOrderId === id) this.expandedOrderId = null;
-            this.saveOrders();
-            this.recordOperation('order_delete', '刪除業績（保留稽核）', `${order?.date || ''} ${order?.customerName || ''} ${order?.serviceName || ''} · NT$ ${this.formatNumber(order?.amount || 0)}`, { orderId: id });
-            this.showToast('業績已刪除');
-          }, { title: '刪除業績紀錄', subtitle: `${order?.date || ''} ${order?.customerName || ''} · 原資料保留供稽核`.trim(), tone: 'danger', confirmLabel: '刪除業績' });
+          const before = MomoCore.cloneJsonValue(order);
+          const owner = this.authUser?.id || null;
+          this.showConfirm('確定要刪除這筆業績紀錄嗎？系統會保留稽核資料並自動沖回相關儲值分錄。',
+            () => this.commitOrderDeletion(before, owner, current => {
+              if (this.isDateLocked(current.date)) throw new Error('此日期剛被鎖帳，請重新操作以建立沖銷單');
+              current.syncStatus = 'cancelled';
+              current.deletedAt = new Date().toISOString();
+              current.updatedAt = current.deletedAt;
+              const log = this.makeOperationLog('order_delete', '刪除業績（保留稽核）',
+                `${before.date || ''} ${before.customerName || ''} ${before.serviceName || ''} · NT$ ${this.formatNumber(before.amount || 0)}`, { orderId: id });
+              return { log, message: '業績已刪除' };
+            }),
+            { title: '刪除業績紀錄', subtitle: `${order.date || ''} ${order.customerName || ''} · 原資料保留供稽核`.trim(),
+              tone: 'danger', confirmLabel: '刪除業績', loadingLabel: '刪除中…' });
         },
         openOrdersAddForm() {
           this.showMobileAddOrderForm = true;
