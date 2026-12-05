@@ -1,5 +1,7 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-prepaid-cloud-sync-1';
+    const APP_VERSION = '2026.12.05-responsive-orders-1';
+    // Match Tailwind's lg breakpoint for the mutually exclusive ledger layouts.
+    const ordersDesktopMedia = window.matchMedia('(min-width: 1024px)');
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
@@ -250,6 +252,7 @@
           crmEditDrafts: {},
           crmFormulas: {},
           online: navigator.onLine,
+          ordersDesktopLayout: ordersDesktopMedia.matches,
           isIOSDevice,
           iosPerfMode: isIOSDevice,
           iosViewportResizeHandler: null,
@@ -3400,6 +3403,9 @@
         }
       },
       async mounted() {
+        if (ordersDesktopMedia.addEventListener) ordersDesktopMedia.addEventListener('change', this.updateOrdersLayout);
+        else ordersDesktopMedia.addListener(this.updateOrdersLayout);
+        this.updateOrdersLayout();
         if (this.iosPerfMode) document.body.classList.add('momo-ios-perf');
         const journal = safeParse(localStorage.getItem('momo_restore_in_progress'), null);
         if (journal?.version === 2) await this.recoverInterruptedDeviceCommit(journal);
@@ -3488,6 +3494,8 @@
         }
       },
       beforeUnmount() {
+        if (ordersDesktopMedia.removeEventListener) ordersDesktopMedia.removeEventListener('change', this.updateOrdersLayout);
+        else ordersDesktopMedia.removeListener(this.updateOrdersLayout);
         this.stopRuntimeMonitoring();
         if (this.cloudVersionPollTimer) clearInterval(this.cloudVersionPollTimer);
         if (this.cloudSyncTimer) clearTimeout(this.cloudSyncTimer);
@@ -3505,6 +3513,9 @@
         document.body.classList.remove('momo-ios-perf');
       },
       methods: {
+        updateOrdersLayout() {
+          this.ordersDesktopLayout = ordersDesktopMedia.matches;
+        },
         applyLocalRuntimeMonitorQaRoute() {
           if (!['localhost', '127.0.0.1'].includes(window.location.hostname)) return false;
           const params = new URLSearchParams(window.location.search);

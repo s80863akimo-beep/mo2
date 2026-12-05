@@ -124,7 +124,8 @@ const legacyLedger = [
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_expenses')), originalExpenses);
       await nav.getByRole('button', { name: '業績', exact: false }).first().click();
       const orderPage = page.locator('.momo-orders-page');
-      const originalOrderStorage = await page.evaluate(() => localStorage.getItem('momo_orders'));
+      const accountingKeys = ['momo_orders','momo_customers','momo_prepaidLedger','momo_expenses'];
+      const originalOrderStorage = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), accountingKeys);
       await page.evaluate(() => {
         const app = window.__MOMO_QA_APP__;
         window.__originalOrdersForLayoutTest = app.orders;
@@ -168,7 +169,44 @@ const legacyLedger = [
       await orderPage.getByRole('button',{name:'清除篩選',exact:true}).click();
       await orderPage.getByRole('button',{name:'顯示更早的明細'}).click();
       assert.equal(await dayGroups.count(),17);
-      assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')), originalOrderStorage);
+      const tables = orderPage.locator('.orders-table-shell');
+      const cards = orderPage.locator('.orders-mobile-list');
+      const assertLedgerLayout = async desktop => {
+        await (desktop ? tables : cards).first().waitFor({timeout:8000}).catch(async error => {
+          console.error('Orders layout state:', await page.evaluate(() => ({
+            viewport:window.innerWidth, client:document.documentElement.clientWidth,
+            media:window.matchMedia('(min-width: 1024px)').matches,
+            app:window.__MOMO_QA_APP__.ordersDesktopLayout,
+            panels:[...document.querySelectorAll('.orders-table-shell, .orders-mobile-list')]
+              .slice(0,2).map(node=>[node.className,getComputedStyle(node).display])
+          })));
+          throw error;
+        });
+        await (desktop ? cards : tables).first().waitFor({state:'detached'});
+        assert.equal(await (desktop ? tables : cards).count(),17);
+        assert.equal(await orderPage.locator(desktop ? '.orders-table-row' : '.orders-mobile-card').count(),18);
+        await overview.getByText('NT$ 2,200',{exact:true}).waitFor();
+        await overview.getByText('17 筆服務 · 來自 2 位顧客',{exact:true}).waitFor();
+        const dailyAmounts = await orderPage.locator('.orders-day-total').allTextContents();
+        assert.equal(dailyAmounts.reduce((total,value) => total+Number(value.replace(/[^\d]/g,'')),0),2700);
+      };
+      await assertLedgerLayout(width >= 1024);
+      const firstDay = dayGroups.first();
+      await firstDay.locator('.orders-day-header').click();
+      assert.equal(await firstDay.locator('.orders-table-shell, .orders-mobile-list').count(),0);
+      await firstDay.locator('.orders-day-header').click();
+      if (width === 390) {
+        await page.setViewportSize({width:1023,height:850});
+        await assertLedgerLayout(false);
+        await page.setViewportSize({width:1024,height:850});
+        // WebKit can exclude the vertical scrollbar from the media-query width.
+        await assertLedgerLayout(await page.evaluate(() => window.matchMedia('(min-width: 1024px)').matches));
+        await page.setViewportSize({width:1060,height:850});
+        await assertLedgerLayout(true);
+        await page.setViewportSize({width,height:850});
+        await assertLedgerLayout(false);
+      }
+      assert.deepEqual(await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), accountingKeys), originalOrderStorage);
       await page.evaluate(() => {
         window.__MOMO_QA_APP__.orders = window.__originalOrdersForLayoutTest;
         window.__originalOrdersForLayoutTest = null;
