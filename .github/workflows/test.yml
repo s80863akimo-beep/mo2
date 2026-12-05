@@ -38,3 +38,22 @@ jobs:
       - run: npm run build:css
       - run: git diff --exit-code -- assets/tailwind.css
       - run: npm test
+
+  mobile-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    env:
+      MOMO_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps "${MOMO_BROWSER}"
+      - run: npm run test:browser

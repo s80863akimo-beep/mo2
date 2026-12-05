@@ -1,6 +1,7 @@
 // Run with playwright-core and Chromium available (or point the two environment
 // variables below at local installations). All requests stay in this fixture.
-const { chromium } = require(process.env.MOMO_PLAYWRIGHT || 'playwright-core');
+const browserName = process.env.MOMO_BROWSER || 'chromium';
+const engine = require(process.env.MOMO_PLAYWRIGHT || 'playwright-core')[browserName];
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
@@ -14,7 +15,7 @@ const legacyLedger = [
 ];
 
 (async () => {
-  const browser = await chromium.launch({executablePath: process.env.MOMO_CHROMIUM, headless: true});
+  const browser = await engine.launch({ executablePath: browserName === 'chromium' ? process.env.MOMO_CHROMIUM : undefined, headless: true });
   try {
     for (const width of [320, 390, 1280]) {
       const ctx = await browser.newContext({ viewport: { width, height: 850 }, serviceWorkers: 'block' });

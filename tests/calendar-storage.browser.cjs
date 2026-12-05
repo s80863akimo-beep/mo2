@@ -1,10 +1,11 @@
 // Isolated browser test. No real Calendar calls, Supabase writes or user data.
-const { chromium } = require(process.env.MOMO_PLAYWRIGHT || 'playwright-core');
+const browserName = process.env.MOMO_BROWSER || 'chromium';
+const engine = require(process.env.MOMO_PLAYWRIGHT || 'playwright-core')[browserName];
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: process.env.MOMO_CHROMIUM, headless: true });
+  const browser = await engine.launch({ executablePath: browserName === 'chromium' ? process.env.MOMO_CHROMIUM : undefined, headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 850 }, serviceWorkers: 'block' });
     await context.route('**/*', route => {

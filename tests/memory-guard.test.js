@@ -94,6 +94,7 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   const singlePull = {
     customers:[],orders:[{id:'must-stay'}],expenses:[{id:'expense-1',amount:250},{id:'other-local',amount:800}],
     prepaidLedger:[], inventory:[], crmNotes:{}, crmFormulas:{}, closeoutRecords:{}, servicesConfig:[],
+    cloudPrepaidLocalRow:appMethod('cloudPrepaidLocalRow'),
     buildBusinessStorageEntries(){return [['expenses', JSON.stringify(this.expenses)]];},
     writeLocalStorageAtomically(entries){assert.match(entries[0][1],/"amount":400/);},
     captureCloudBaseline:()=>assert.fail('Single pull must not reset the baseline')
