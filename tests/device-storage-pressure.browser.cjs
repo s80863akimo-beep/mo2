@@ -148,7 +148,14 @@ const review=JSON.stringify({table:'orders',key:'test',localRow:{amount:300},clo
     assert.equal(interrupted.expense,325);
     await page.reload();
     await ready();
-    await page.waitForFunction(async id=>!(await window.__MOMO_QA_APP__.deviceRecoveryStore('readonly',s=>s.get(id))),interrupted.id);
+    await page.evaluate(async id=>{
+      const deadline=Date.now()+7000;
+      do {
+        if(!await window.__MOMO_QA_APP__.deviceRecoveryStore('readonly',s=>s.get(id))) return;
+        await new Promise(resolve=>setTimeout(resolve,25));
+      }while(Date.now()<deadline);
+      throw new Error('The verified journal was not released after recovery');
+    },interrupted.id);
     assert.deepEqual(await snapshot(),confirmed);
     assert.equal(await page.evaluate(()=>window.legacyWrites),0);
     assert.equal(await page.evaluate(()=>!!window.__MOMO_QA_APP__.storageRecoveryBlocked),false);
