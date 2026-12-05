@@ -43,6 +43,7 @@ const {
   prepaidEntryReversed,
   prepaidKindForTarget,
   resolveServiceMetric,
+  resolveConfiguredServiceDuration,
   resolveEffectiveMinutes,
   shouldRetryCalendarSync,
   sanitizeCsvCellValue,
@@ -524,6 +525,20 @@ function emptyBackup(overrides = {}) {
   assert.equal(normalizeServiceName(' 洗 ＋ 剪 '), '洗+剪');
   assert.equal(resolveServiceMetric('洗＋剪', durationDictionary), 90);
   assert.equal(resolveServiceMetric('染 + 護', durationDictionary), 165);
+  const configured = buildServiceMetricDictionary([
+    { name:'剪髮', duration:30 }, { name:'中長染髮', duration:150 },
+    { name:'洗', duration:25 }, { name:'剪', duration:35 },
+    { name:'洗 + 剪', duration:70 }, { name:'頭皮健康髮浴', duration:60 }
+  ]);
+  assert.equal(resolveConfiguredServiceDuration('剪髮 中長染髮', configured),180);
+  assert.equal(resolveConfiguredServiceDuration('剪髮　洗 ＋ 剪 中長染髮', configured),250);
+  assert.equal(resolveConfiguredServiceDuration('頭皮健康髮浴 + 剪髮', configured),90);
+  assert.equal(resolveConfiguredServiceDuration('剪髮 未設定 中長染髮', configured),null);
+  assert.equal(resolveConfiguredServiceDuration('加長中長染髮', configured),null);
+  assert.equal(resolveConfiguredServiceDuration('剪髮 中長染髮', { ...configured, '剪髮 中長染髮': 160 }),160);
+  assert.equal(resolveConfiguredServiceDuration('甲 乙 丙', {'甲 乙':90,'丙':10,'甲':20,'乙 丙':95}),null);
+  assert.equal(resolveConfiguredServiceDuration('甲 乙 丙', {'甲 乙':90,'丙':10,'甲':20,'乙 丙':80}),100);
+  assert.equal(resolveServiceMetric('剪髮 中長染髮', {'剪髮':600,'中長染髮':2500}, { allowZero:true }),null);
 
   const kpis = calculatePeriodKpis([
     baseOrder({ id: 'ord_service', amount: 1000 }),

@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-service-yield-clarity-1';
+    const APP_VERSION = '2026.12.05-service-duration-match-1';
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
@@ -7439,7 +7439,7 @@
 
         // Helper to match service duration
         getServiceMinutes(name) {
-          return MomoCore.resolveServiceMetric(name, this.serviceDictionary);
+          return MomoCore.resolveConfiguredServiceDuration(name, this.serviceDictionary);
         },
 
         // Helper to match service price
