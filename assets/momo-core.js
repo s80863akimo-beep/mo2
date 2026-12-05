@@ -292,6 +292,37 @@
     return total;
   }
 
+  function resolveConfiguredServiceDuration(name, dictionary = {}) {
+    const normalized = normalizeServiceName(name);
+    const exactOrPlus = resolveServiceMetric(normalized, dictionary);
+    if (exactOrPlus !== null) return exactOrPlus;
+
+    // Older Calendar labels concatenate complete services with spaces (e.g.
+    // "剪髮 洗+剪 中長染髮"). Keep configured packages intact and require an
+    // unambiguous full match; never infer a duration from a partial substring.
+    const parts = normalized.split(' ');
+    if (parts.length < 2 || parts.length > 32) return null;
+    const ambiguous = Symbol('ambiguous service duration');
+    const totals = Array(parts.length + 1).fill(null);
+    totals[parts.length] = 0;
+    for (let start = parts.length - 1; start >= 0; start--) {
+      let candidate = '';
+      for (let end = start; end < parts.length; end++) {
+        candidate += (end === start ? '' : ' ') + parts[end];
+        const tail = totals[end + 1];
+        if (tail === null) continue;
+        const minutes = resolveServiceMetric(candidate, dictionary);
+        if (minutes === null) continue;
+        if (tail === ambiguous || (totals[start] !== null && totals[start] !== minutes + tail)) {
+          totals[start] = ambiguous;
+          break;
+        }
+        totals[start] = minutes + tail;
+      }
+    }
+    return typeof totals[0] === 'number' && Number.isFinite(totals[0]) ? totals[0] : null;
+  }
+
   function calculatePeriodKpis(orders = [], expenses = []) {
     const serviceOrders = (Array.isArray(orders) ? orders : [])
       .filter(order => isOrderActive(order) && order?.paymentMethod !== PAYMENT.PREPAID_TOPUP);
@@ -1649,6 +1680,7 @@
     buildDataCorrectionQueue,
     buildServiceMetricDictionary,
     resolveServiceMetric,
+    resolveConfiguredServiceDuration,
     calculatePeriodKpis,
     isOrderActive,
     isCorrectionSlip,
