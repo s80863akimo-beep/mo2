@@ -45,7 +45,8 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
     versionedTableConfigs:appMethod('versionedTableConfigs'),
     cloudMigrationKey:()=> 'marker', applyCloudSnapshot:()=>assert.fail('Must not overwrite local data'),
     recordCloudSyncFailure:(_, error)=>{throw error;}, upsertCloudRows:async()=>assert.fail('Must not overwrite cloud data'),
-    fetchCloudSnapshot:async()=>cloud, initializeCloudData:appMethod('initializeCloudData',{localStorage:cloudStorage})
+    fetchCloudSnapshot:async()=>cloud, initializeCloudData:appMethod('initializeCloudData',{localStorage:cloudStorage}),
+    scheduleCloudBackupWork:()=>{}
   };
   assert.equal(cloudContext.canReceiveExistingCloud(cloud),true);
   const changed = {...cloud, expenses:[{...localExpense,amount:999}]};

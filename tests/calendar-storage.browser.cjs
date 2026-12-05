@@ -43,7 +43,6 @@ const path = require('node:path');
       app.selectedYear = '2026';
       app.selectedMonth = '11';
       app.cloudLastSync = '2026-11-01T00:00:00Z';
-      app.createAutomaticBackup = async () => true;
       window.queueCalls = 0;
       app.queueCloudSync = (_, options) => {
         if (!options?.pendingStored) throw new Error('Queued before durable pending marker');
