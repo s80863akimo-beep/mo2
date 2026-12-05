@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-manual-order-journal-1';
+    const APP_VERSION = '2026.12.05-verified-cloud-startup-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive ledger layouts.
     const ordersDesktopMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -8,6 +8,7 @@
     const CLOUD_BACKUP_RETRY_DELAYS = [15000, 60000, 300000, 900000];
     const CLOUD_MARKER_FULL_CHECK_MS = 15 * 60 * 1000;
     const CLOUD_MARKER_FALLBACK_MS = 5 * 60 * 1000;
+    const CLOUD_STARTUP_PROOF_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
     let localSnapshotQueue = Promise.resolve();
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
@@ -6195,12 +6196,12 @@
           return this.withDeviceStores('momohair-device-recovery', ['archives'], mode,
             tx => operation(tx.objectStore('archives')));
         },
-        async withDeviceStores(databaseName, storeNames, mode, operation) {
+        async withDeviceStores(databaseName, storeNames, mode, operation, { openMs = 8000, transactionMs = 10000 } = {}) {
           const db = await new Promise((resolve, reject) => {
             if (!window.indexedDB) return reject(new Error('此瀏覽器不允許保存獨立保護副本'));
             const request = window.indexedDB.open(databaseName, 1);
             let expired = false;
-            const timeout = setTimeout(() => { expired = true; reject(new Error('開啟保護空間逾時')); }, 8000);
+            const timeout = setTimeout(() => { expired = true; reject(new Error('開啟保護空間逾時')); }, openMs);
             request.onupgradeneeded = () => {
               for (const name of storeNames) request.result.createObjectStore(name, { keyPath: 'id' });
             };
@@ -6218,7 +6219,7 @@
               const timer = setTimeout(() => {
                 reject(new Error('保護副本儲存逾時'));
                 try { tx.abort(); } catch (_) {}
-              }, 10000);
+              }, transactionMs);
               tx.onerror = event => { requestError = event.target.error; };
               tx.onabort = () => { clearTimeout(timer); reject(tx.error || requestError || new Error('無法存取保護副本')); };
               try {
@@ -8168,7 +8169,7 @@
           if (this.authSession?.access_token) {
             try {
               if (await this.restoreSupabaseSession()) {
-                await this.initializeCloudData();
+                await this.initializeCloudData(null, { allowVerifiedStartup: true });
                 return;
               }
             } catch (error) {
@@ -8313,7 +8314,7 @@
             this.persistAuthSession(result);
             this.authForm.password = '';
             this.showAuthSheet = false;
-            await this.initializeCloudData();
+            await this.initializeCloudData(null, { seedStartupProof: true });
             this.scheduleInitialCalendarAutoSync();
             this.showToast(this.cloudReceiveReview ? '登入成功；本機與雲端均已保留，可在安全頁查看雲端資料'
               : this.cloudMigrationNeeded ? '登入成功；雲端尚無資料' : '雲端登入成功');
@@ -9160,6 +9161,87 @@
             return null;
           }
         },
+        canUseCloudStartupProof(owner) {
+          return Boolean(owner && this.authUser?.id === owner && this.authSession?.access_token && this.online
+            && !this.storageRecoveryBlocked && !this.cloudRestorePending && !this.cloudPendingWrite
+            && !this.cloudConflict && !this.cloudReceiveReview && !this.cloudMigrationNeeded
+            && !this.cloudApplying && !this.cloudSyncInFlight && !this.cloudSyncPending && !this.cloudSyncTimer
+            && !this.deviceRecoveryBusy && !this.formActionBusy?.order
+            && !localStorage.getItem('momo_restore_in_progress') && !localStorage.getItem('momo_cloud_restore_pending')
+            && !localStorage.getItem('momo_cloud_pending_write'));
+        },
+        cloudStartupProofId(owner) {
+          return JSON.stringify([this.authConfig.supabaseUrl, owner]);
+        },
+        cloudStartupProofStore(mode, operation) {
+          return this.withDeviceStores('momohair-cloud-startup', ['proofs'], mode,
+            tx => operation(tx.objectStore('proofs')), { openMs: 900, transactionMs: 1500 });
+        },
+        cloudStartupProofEntries() {
+          return this.buildBusinessStorageEntries().filter(([key]) => key !== 'momo_operation_logs');
+        },
+        cloudStartupEntriesStillMatch(entries) {
+          return entries.every(([key, value]) => localStorage.getItem(key) === value);
+        },
+        async cloudStartupDigest(entries) {
+          if (!window.crypto?.subtle || typeof TextEncoder === 'undefined') return null;
+          const encoder = new TextEncoder();
+          const hashes = [];
+          for (const [key, value] of entries) {
+            const bytes = encoder.encode(`${key}\0${value === null ? 'missing' : 'value:' + value}`);
+            const hash = await window.crypto.subtle.digest('SHA-256', bytes);
+            hashes.push(Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join(''));
+          }
+          return hashes.join('.');
+        },
+        validCloudStartupBaseline(baseline) {
+          const configs = this.versionedTableConfigs();
+          if (!baseline || Object.keys(baseline).length !== Object.keys(configs).length) return false;
+          return Object.entries(configs).every(([table, config]) => {
+            const rows = baseline[table];
+            return rows && typeof rows === 'object' && !Array.isArray(rows)
+              && Object.entries(rows).every(([key, row]) => Number.isSafeInteger(row?.version) && row.version >= 1
+                && typeof row.fingerprint === 'string' && (row.localFingerprint === null || typeof row.localFingerprint === 'string')
+                && config.keys.every(field => typeof row.keyPayload?.[field] === 'string' && row.keyPayload[field])
+                && this.cloudRowKey(table, row.keyPayload) === key);
+          });
+        },
+        async saveCloudStartupProof(owner, marker) {
+          try {
+            if (marker === null || !this.cloudReady || !this.canUseCloudStartupProof(owner)
+              || !this.cloudLastSync || this.hasLocalVersionedChanges()) return;
+            const id = this.cloudStartupProofId(owner);
+            const baseline = this.cloudBaseline;
+            const entries = this.cloudStartupProofEntries();
+            if (!this.cloudStartupEntriesStillMatch(entries)) return;
+            const digest = await this.cloudStartupDigest(entries);
+            if (!digest || !this.canUseCloudStartupProof(owner) || this.cloudStartupProofId(owner) !== id
+              || this.cloudBaseline !== baseline || !this.cloudStartupEntriesStillMatch(entries)) return;
+            await this.cloudStartupProofStore('readwrite', store => store.put({
+              id, version: this.appVersion, marker, digest, checkedAt: Date.now(), baseline
+            }));
+          } catch (_) { /* Optional checkpoint failure must never affect sync. */ }
+        },
+        async tryVerifiedCloudStartup(owner, marker) {
+          try {
+            if (marker === null || !this.canUseCloudStartupProof(owner)
+              || localStorage.getItem(this.cloudMigrationKey()) !== '1' || !this.cloudLastSync) return false;
+            const id = this.cloudStartupProofId(owner);
+            const proof = await this.cloudStartupProofStore('readonly', store => store.get(id));
+            const age = Date.now() - proof?.checkedAt;
+            if (!proof || proof.id !== id || proof.version !== this.appVersion
+              || !(age >= 0 && age < CLOUD_STARTUP_PROOF_MAX_AGE) || !this.validCloudStartupBaseline(proof.baseline)) return false;
+            const entries = this.cloudStartupProofEntries();
+            if (!this.cloudStartupEntriesStillMatch(entries)) return 'review_local';
+            const digest = await this.cloudStartupDigest(entries);
+            if (!digest || !this.canUseCloudStartupProof(owner) || this.cloudStartupProofId(owner) !== id) return false;
+            if (digest !== proof.digest || !this.cloudStartupEntriesStillMatch(entries)) return 'review_local';
+            if (proof.marker !== marker) return false;
+            this.cloudBaseline = markRaw(proof.baseline);
+            this.cloudMarkerCheckpoint = { owner, marker, checkedAt: proof.checkedAt };
+            return true;
+          } catch (_) { return false; }
+        },
         async checkRemoteVersions() {
           const owner = this.authUser?.id;
           if (this.cloudVersionChecking || !this.canPullCloudChanges(owner)) return;
@@ -9179,6 +9261,7 @@
             // scan will necessarily have a different marker at the next poll.
             const rememberMarker = () => {
               this.cloudMarkerCheckpoint = marker === null ? null : { owner, marker, checkedAt: Date.now() };
+              if (marker !== null) this.saveCloudStartupProof(owner, marker);
             };
             let changed = false;
             for (const [table, config] of Object.entries(configs)) {
@@ -9388,7 +9471,7 @@
             this.cloudApplying = false;
           }
         },
-        async initializeCloudData(checkedSnapshot = null) {
+        async initializeCloudData(checkedSnapshot = null, { allowVerifiedStartup = false, seedStartupProof = false } = {}) {
           if (!this.authUser || !this.authSession?.access_token || this.deviceRecoveryBusy) return;
           if (this.storageRecoveryBlocked) {
             this.cloudReady = false;
@@ -9406,10 +9489,29 @@
           this.cloudStatus = 'loading';
           this.cloudMessage = '正在檢查 Supabase 資料…';
           try {
+            const owner = this.authUser.id;
+            const marker = !checkedSnapshot && (allowVerifiedStartup || seedStartupProof) && this.canUseCloudStartupProof(owner)
+              ? await this.readCloudChangeMarker(owner, [...Object.keys(this.versionedTableConfigs()), 'prepaid_ledger'])
+              : null;
+            if (this.authUser?.id !== owner) return;
+            const startup = allowVerifiedStartup && !checkedSnapshot && marker !== null
+              ? await this.tryVerifiedCloudStartup(owner, marker) : false;
+            if (startup === true && this.canUseCloudStartupProof(owner)) {
+              this.cloudReady = true;
+              this.cloudMigrationNeeded = false;
+              this.cloudStatus = 'synced';
+              this.cloudMessage = '已確認雲端無新變更';
+              this.runStartupCloudBackup();
+              this.startCloudVersionPolling();
+              return;
+            }
+            if (this.authUser?.id !== owner || this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return;
             const snapshot = checkedSnapshot || await this.fetchCloudSnapshot();
+            if (this.authUser?.id !== owner || this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return;
             const cloudHasData = this.cloudSnapshotHasData(snapshot);
             const migratedHere = localStorage.getItem(this.cloudMigrationKey()) === '1';
-            if (cloudHasData && this.findCloudReceiveConflict(snapshot, migratedHere && !this.cloudPendingWrite)) {
+            if (cloudHasData && this.findCloudReceiveConflict(snapshot, migratedHere && !this.cloudPendingWrite
+              && startup !== 'review_local' && !localStorage.getItem('momo_cloud_pending_write'))) {
               this.setCloudReceiveReview(snapshot);
               return;
             }
@@ -9428,6 +9530,10 @@
               this.runIntegrityCheck(false);
               this.runStartupCloudBackup();
               this.startCloudVersionPolling();
+              if (marker !== null) {
+                this.cloudMarkerCheckpoint = { owner, marker, checkedAt: Date.now() };
+                this.saveCloudStartupProof(owner, marker);
+              }
               return;
             }
 
