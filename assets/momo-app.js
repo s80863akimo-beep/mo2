@@ -1,7 +1,10 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.05-responsive-orders-1';
+    const APP_VERSION = '2026.12.05-local-snapshots-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive ledger layouts.
     const ordersDesktopMedia = window.matchMedia('(min-width: 1024px)');
+    const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
+    const LOCAL_SNAPSHOT_STORES = ['metadata', 'payloads'];
+    let localSnapshotQueue = Promise.resolve();
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
@@ -194,7 +197,9 @@
           backupStatus: 'idle',
           lastBackupAt: localStorage.getItem('momo_last_backup_at') || null,
           lastCloudBackupAt: localStorage.getItem('momo_last_cloud_backup_at') || null,
-          backupSnapshots: markRaw(safeParse(localStorage.getItem('momo_backup_snapshots'), [])),
+          backupSnapshots: markRaw([]),
+          localSnapshotBusy: false,
+          localSnapshotIssue: '',
           cloudBackups: safeParse(localStorage.getItem('momo_cloud_backups'), []),
           cloudBackupStatus: 'idle',
           cloudBackupError: '',
@@ -218,7 +223,7 @@
           correctionReviews: safeParse(localStorage.getItem('momohair.review-marks.v1'), {}) || {},
           dataCorrectionScanning: false,
           safetyShowAllCloudBackups: false,
-          safetyShowAllLocalSnapshots: false,
+          safetyLocalSnapshotLimit: 5,
           pendingActionStartDate: '2026-07-01',
           operationLogs: safeParse(localStorage.getItem('momo_operation_logs'), []),
           runtimeDiagnostics: safeParse(localStorage.getItem('momo_runtime_diagnostics'), []),
@@ -911,7 +916,7 @@
             .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
         },
         visibleBackupSnapshotRows() {
-          return this.backupSnapshotRows.slice(0, this.safetyShowAllLocalSnapshots ? 50 : 5);
+          return this.backupSnapshotRows.slice(0, this.safetyLocalSnapshotLimit);
         },
         backupSnapshotSummary() {
           const latest = this.backupSnapshotRows[0] || null;
@@ -3362,7 +3367,7 @@
             this.safetyMaintenanceView = 'backup';
             this.safetyShowAllIssues = false;
             this.safetyShowAllCloudBackups = false;
-            this.safetyShowAllLocalSnapshots = false;
+            this.safetyLocalSnapshotLimit = 5;
             this.runtimeDiagnosticsExpanded = false;
           }
           if (newVal !== 'report') {
@@ -3410,6 +3415,7 @@
         const journal = safeParse(localStorage.getItem('momo_restore_in_progress'), null);
         if (journal?.version === 2) await this.recoverInterruptedDeviceCommit(journal);
         this.loadFromLocalStorage();
+        this.refreshLocalBackupSnapshots();
         this.startRuntimeMonitoring();
         this.applyLocalRuntimeMonitorQaRoute();
         const startupTone = this.storageRecoveryBlocked ? 'error' : this.storageRecoveryNotice ? 'warning' : 'ok';
@@ -4214,84 +4220,149 @@
           setTimeout(() => this.createAutomaticBackup({ force: true, silent: true }), 500);
           return true;
         },
-        persistBackupSnapshots(snapshots = []) {
-          const normalized = snapshots
-            .filter(snapshot => snapshot?.id && snapshot?.createdAt && snapshot?.payload)
-            .slice(0, 3);
-          let lastError = null;
-          for (let keep = normalized.length; keep >= 1; keep -= 1) {
-            const candidate = normalized.slice(0, keep);
+        runLocalSnapshotTask(work) {
+          const run = localSnapshotQueue.then(async () => {
+            this.localSnapshotBusy = true;
+            try { return await work(); }
+            finally { this.localSnapshotBusy = false; }
+          });
+          localSnapshotQueue = run.catch(() => {});
+          return run;
+        },
+        localSnapshotStore(mode, operation) {
+          return this.withDeviceStores('momohair-local-snapshots', LOCAL_SNAPSHOT_STORES, mode,
+            tx => operation(tx.objectStore('metadata'), tx.objectStore('payloads')));
+        },
+        validLocalSnapshot(snapshot) {
+          return typeof snapshot?.id === 'string' && snapshot.id && typeof snapshot.createdAt === 'string'
+            && snapshot.createdAt && snapshot.payload && typeof snapshot.payload === 'object' && !Array.isArray(snapshot.payload);
+        },
+        async saveVerifiedLocalSnapshot(snapshot, payloadJson = undefined) {
+          if (!this.validLocalSnapshot(snapshot)) throw new Error('快照格式不完整');
+          const { payload, ...metadata } = snapshot;
+          const json = payloadJson ?? JSON.stringify(payload);
+          const [storedMetadata, storedPayload] = await this.localSnapshotStore('readonly',
+            (meta, data) => [meta.get(snapshot.id), data.get(snapshot.id)]);
+          if (!storedMetadata && !storedPayload) {
             try {
-              localStorage.setItem('momo_backup_snapshots', JSON.stringify(candidate));
-              this.backupSnapshots = markRaw(candidate);
-              return candidate;
+              await this.localSnapshotStore('readwrite', (meta, data) =>
+                [meta.add(metadata), data.add({ id: snapshot.id, json })]);
             } catch (error) {
-              lastError = error;
+              // A second tab may already have committed the very same migration.
+              if (error?.name !== 'ConstraintError') throw error;
             }
           }
-          if (!normalized.length) {
-            localStorage.setItem('momo_backup_snapshots', '[]');
-            this.backupSnapshots = markRaw([]);
-            return [];
-          }
-          throw lastError || new Error('本機快照容量不足');
+          const [verifiedMeta, verifiedPayload] = await this.localSnapshotStore('readonly',
+            (meta, data) => [meta.get(snapshot.id), data.get(snapshot.id)]);
+          if (JSON.stringify(verifiedMeta) !== JSON.stringify(metadata) || verifiedPayload?.json !== json)
+            throw new Error('完整快照讀回驗證未通過');
+          return metadata;
         },
-        createLocalBackupSnapshot(reason = 'manual', { silent = false, force = true, sourceLogId = null } = {}) {
+        refreshLocalBackupSnapshots() {
+          return this.runLocalSnapshotTask(async () => {
+            const raw = localStorage.getItem(LEGACY_LOCAL_SNAPSHOTS_KEY);
+            const parsed = safeParse(raw, null);
+            const legacy = Array.isArray(parsed) ? parsed : [];
+            const valid = legacy.filter(snapshot => this.validLocalSnapshot(snapshot));
+            let rows = this.backupSnapshots.filter(row => !row.legacyLocal);
+            let preserveLegacy = Boolean(raw);
+            try {
+              rows = await this.localSnapshotStore('readonly', meta => meta.getAll());
+              if (raw !== null) {
+                if (!Array.isArray(parsed) || valid.length !== legacy.length || new Set(valid.map(row => row.id)).size !== valid.length)
+                  throw new Error('仍有舊快照格式無法驗證');
+                for (const snapshot of valid) await this.saveVerifiedLocalSnapshot(snapshot);
+                rows = await this.localSnapshotStore('readonly', meta => meta.getAll());
+                if (localStorage.getItem(LEGACY_LOCAL_SNAPSHOTS_KEY) === raw) {
+                  // Only the now-redundant old storage copy is removed, never the backup itself.
+                  localStorage.removeItem(LEGACY_LOCAL_SNAPSHOTS_KEY);
+                  preserveLegacy = false;
+                } else if (localStorage.getItem(LEGACY_LOCAL_SNAPSHOTS_KEY) !== null) {
+                  throw new Error('另一個分頁有變更，保留全部舊快照');
+                } else preserveLegacy = false;
+              }
+              this.localSnapshotIssue = '';
+            } catch (error) {
+              console.warn('Local snapshot migration skipped:', error);
+              this.localSnapshotIssue = raw
+                ? '舊快照仍已保留。獨立備份空間尚未完成驗證，可下載原快照或重新檢查。'
+                : '暫時無法讀取本機快照。既有備份未刪除，可重新檢查。';
+            }
+            const byId = new Map(rows.map(row => [row.id, row]));
+            if (preserveLegacy) for (const { payload, ...row } of valid) byId.set(row.id, { ...row, legacyLocal: true });
+            this.backupSnapshots = markRaw([...byId.values()]);
+            return !this.localSnapshotIssue;
+          }).catch(error => {
+            console.warn('Local snapshot list unavailable:', error);
+            this.localSnapshotIssue = '暫時無法讀取本機快照，既有備份未刪除。';
+            return false;
+          });
+        },
+        async readLocalSnapshotPayload(snapshot) {
+          if (!snapshot?.id) throw new Error('找不到快照');
+          if (snapshot.legacyLocal) {
+            const legacy = safeParse(localStorage.getItem(LEGACY_LOCAL_SNAPSHOTS_KEY), []);
+            const match = Array.isArray(legacy) ? legacy.find(row => row?.id === snapshot.id) : null;
+            if (this.validLocalSnapshot(match)) return match.payload;
+          }
+          const record = await this.localSnapshotStore('readonly', (_, data) => data.get(snapshot.id));
+          const payload = safeParse(record?.json, null);
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('找不到可讀的快照內容');
+          return payload;
+        },
+        async createLocalBackupSnapshot(reason = 'manual', { silent = false, force = true, sourceLogId = null } = {}) {
           if (!force && this.backupSnapshotRows[0]?.createdDate === new Date().toLocaleDateString('sv-SE')) return this.backupSnapshotRows[0];
-          const createdAt = new Date().toISOString();
-          const payload = this.buildBackupData();
-          let sizeBytes = 0;
-          try { sizeBytes = new Blob([JSON.stringify(payload)]).size; }
-          catch (error) { sizeBytes = 0; }
-          const integrity = this.runIntegrityCheck(false);
-          const snapshot = {
-            id: this.generateStableId('snap'),
-            createdAt,
-            createdDate: new Date().toLocaleDateString('sv-SE'),
-            appVersion: this.appVersion,
-            schemaVersion: this.dataSchemaVersion,
-            reason,
-            sourceLogId,
-            counts: integrity.counts,
-            integrityStatus: integrity.status,
-            errorCount: integrity.errorCount,
-            warningCount: integrity.warningCount,
-            sizeBytes,
-            payload
-          };
-          const previous = Array.isArray(this.backupSnapshots) ? [...this.backupSnapshots] : [];
           try {
-            this.persistBackupSnapshots([snapshot, ...previous]);
-            this.lastBackupAt = createdAt;
-            localStorage.setItem('momo_last_backup_at', createdAt);
-            this.backupStatus = 'ready';
-            this.runDataSafetyCheck(false);
-            if (!silent) this.showToast(`${this.backupReasonLabel(reason)}已建立`);
-            return snapshot;
+            const createdAt = new Date().toISOString();
+            const payload = this.buildBackupData();
+            const json = JSON.stringify(payload);
+            const integrity = this.runIntegrityCheck(false);
+            const snapshot = {
+              id: this.generateStableId('snap'),
+              createdAt,
+              createdDate: new Date().toLocaleDateString('sv-SE'),
+              appVersion: this.appVersion,
+              schemaVersion: this.dataSchemaVersion,
+              reason,
+              sourceLogId,
+              counts: integrity.counts,
+              integrityStatus: integrity.status,
+              errorCount: integrity.errorCount,
+              warningCount: integrity.warningCount,
+              sizeBytes: new Blob([json]).size,
+              payload
+            };
+            return await this.runLocalSnapshotTask(async () => {
+              const metadata = await this.saveVerifiedLocalSnapshot(snapshot, json);
+              this.backupSnapshots = markRaw([metadata, ...this.backupSnapshots.filter(row => row.id !== metadata.id)]);
+              this.lastBackupAt = createdAt;
+              try { localStorage.setItem('momo_last_backup_at', createdAt); } catch (_) {}
+              this.runDataSafetyCheck(false);
+              if (!silent) this.showToast(`${this.backupReasonLabel(reason)}已建立`);
+              return metadata;
+            });
           } catch (error) {
             console.warn('Local snapshot failed:', error);
-            this.backupSnapshots = markRaw(previous);
-            this.backupStatus = 'error';
-            if (!silent) this.showToast('本機快照建立失敗，請先下載 JSON 備份或清理舊快照', 'error', 7000);
+            if (!this.localSnapshotIssue) this.localSnapshotIssue = '本機快照未能保存。舊快照已保留，可先下載 JSON 備份。';
+            if (!silent) this.showToast('本機快照建立失敗，舊快照已保留；可先下載 JSON 備份', 'error', 7000);
             return null;
           }
         },
-        downloadBackupSnapshot(snapshot) {
-          if (!snapshot?.payload) {
-            this.showToast('找不到快照內容', 'error');
-            return;
+        async downloadBackupSnapshot(snapshot) {
+          try {
+            const payload = await this.readLocalSnapshotPayload(snapshot);
+            this.downloadBackupFile(payload, `MOMO本機快照_${snapshot.createdDate || new Date().toLocaleDateString('sv-SE')}_${snapshot.reason || 'snapshot'}.json`);
+            this.showToast('快照 JSON 已下載');
+          } catch (error) {
+            this.showToast(`無法下載本機快照：${error.message}`, 'error');
           }
-          this.downloadBackupFile(snapshot.payload, `MOMO本機快照_${snapshot.createdDate || new Date().toLocaleDateString('sv-SE')}_${snapshot.reason || 'snapshot'}.json`);
-          this.showToast('快照 JSON 已下載');
         },
         restoreBackupSnapshot(snapshot) {
-          if (!snapshot?.payload) {
-            this.showToast('找不到快照內容', 'error');
-            return;
-          }
+          if (!snapshot?.id) return;
           this.deviceRecoveryError = '';
           this.showConfirm(`確定還原這份本機快照嗎？\n\n${this.formatBackupTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}\n\n系統會先保存這台裝置的保護副本，再還原本機帳目，不會上傳雲端。`, async () => {
-            const servicesIncluded = await this.restoreBackupOnThisDevice(snapshot.payload, 'local_snapshot_restore');
+            const payload = await this.readLocalSnapshotPayload(snapshot);
+            const servicesIncluded = await this.restoreBackupOnThisDevice(payload, 'local_snapshot_restore');
             this.activeTab = 'safety';
             const priceNote = servicesIncluded ? '' : '；沿用這台裝置原有價目表';
             this.showToast(`本機快照已還原；雲端同步已暫停${priceNote}`, 'success', 8000);
@@ -4301,9 +4372,16 @@
           if (!snapshotId) return;
           const snapshot = this.backupSnapshots.find(item => item.id === snapshotId);
           this.showConfirm(`確定刪除這份本機快照嗎？\n\n${snapshot ? `${this.formatBackupTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}` : snapshotId}`, () => {
-            this.persistBackupSnapshots(this.backupSnapshots.filter(item => item.id !== snapshotId));
-            this.runDataSafetyCheck(false);
-            this.showToast('本機快照已刪除');
+            return this.runLocalSnapshotTask(async () => {
+              const legacyRaw = localStorage.getItem(LEGACY_LOCAL_SNAPSHOTS_KEY);
+              const legacy = safeParse(legacyRaw, []);
+              if (Array.isArray(legacy) && legacy.some(row => row?.id === snapshotId))
+                throw new Error('這份是尚未搬移的舊快照，請先重新檢查備份空間。');
+              await this.localSnapshotStore('readwrite', (meta, data) => [meta.delete(snapshotId), data.delete(snapshotId)]);
+              this.backupSnapshots = markRaw(this.backupSnapshots.filter(item => item.id !== snapshotId));
+              this.runDataSafetyCheck(false);
+              this.showToast('本機快照已刪除');
+            });
           }, { title: '刪除本機快照', subtitle: '刪除後無法從清單復原', tone: 'danger', confirmLabel: '刪除快照', loadingLabel: '刪除中…' });
         },
         normalizeCloudBackupRow(row = {}) {
@@ -6073,12 +6151,18 @@
             ...(owner ? [`momo_cloud_migrated_${owner}`] : [])];
         },
         async deviceRecoveryStore(mode, operation) {
+          return this.withDeviceStores('momohair-device-recovery', ['archives'], mode,
+            tx => operation(tx.objectStore('archives')));
+        },
+        async withDeviceStores(databaseName, storeNames, mode, operation) {
           const db = await new Promise((resolve, reject) => {
             if (!window.indexedDB) return reject(new Error('此瀏覽器不允許保存獨立保護副本'));
-            const request = window.indexedDB.open('momohair-device-recovery', 1);
+            const request = window.indexedDB.open(databaseName, 1);
             let expired = false;
             const timeout = setTimeout(() => { expired = true; reject(new Error('開啟保護空間逾時')); }, 8000);
-            request.onupgradeneeded = () => request.result.createObjectStore('archives', { keyPath: 'id' });
+            request.onupgradeneeded = () => {
+              for (const name of storeNames) request.result.createObjectStore(name, { keyPath: 'id' });
+            };
             request.onerror = () => { clearTimeout(timeout); reject(request.error); };
             request.onsuccess = () => {
               clearTimeout(timeout);
@@ -6088,14 +6172,25 @@
           });
           try {
             return await new Promise((resolve, reject) => {
-              const tx = db.transaction('archives', mode);
-              const request = operation(tx.objectStore('archives'));
+              const tx = db.transaction(storeNames, mode);
+              let requestError = null;
               const timer = setTimeout(() => {
                 reject(new Error('保護副本儲存逾時'));
                 try { tx.abort(); } catch (_) {}
               }, 10000);
-              tx.oncomplete = () => { clearTimeout(timer); resolve(request.result); };
-              tx.onabort = tx.onerror = () => { clearTimeout(timer); reject(tx.error || request.error || new Error('無法存取保護副本')); };
+              tx.onerror = event => { requestError = event.target.error; };
+              tx.onabort = () => { clearTimeout(timer); reject(tx.error || requestError || new Error('無法存取保護副本')); };
+              try {
+                const request = operation(tx);
+                tx.oncomplete = () => {
+                  clearTimeout(timer);
+                  resolve(Array.isArray(request) ? request.map(item => item.result) : request.result);
+                };
+              } catch (error) {
+                clearTimeout(timer);
+                try { tx.abort(); } catch (_) {}
+                reject(error);
+              }
             });
           } finally {
             db.close();
@@ -7169,13 +7264,13 @@
           if (activeSection !== 'sync') this.syncIssueFilter = 'all';
           if (activeSection !== 'maintenance') {
             this.safetyShowAllCloudBackups = false;
-            this.safetyShowAllLocalSnapshots = false;
+            this.safetyLocalSnapshotLimit = 5;
           }
         },
         setSafetyMaintenanceView(view) {
           this.safetyMaintenanceView = ['backup', 'system'].includes(view) ? view : 'backup';
           this.safetyShowAllCloudBackups = false;
-          this.safetyShowAllLocalSnapshots = false;
+          this.safetyLocalSnapshotLimit = 5;
         },
         async handleBackupSyncIssue(issue = {}) {
           this.showSyncIssueModal = false;

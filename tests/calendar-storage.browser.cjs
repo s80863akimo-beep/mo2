@@ -36,6 +36,8 @@ const path = require('node:path');
     const page = await context.newPage();
     await page.goto('http://localhost/');
     await page.waitForFunction(() => window.__MOMO_QA_APP__?.orders.length === 1846 && window.__MOMO_QA_APP__?.calendarSyncConfigured === false);
+    await page.waitForFunction(() => window.__MOMO_QA_APP__?.backupSnapshots.some(row=>row.id==='untouched-backup')
+      && !localStorage.getItem('momo_backup_snapshots'));
     await page.evaluate(() => {
       const app = window.__MOMO_QA_APP__;
       app.selectedYear = '2026';
@@ -111,11 +113,14 @@ const path = require('node:path');
     const recovered = await page.evaluate(async id => {
       const app = window.__MOMO_QA_APP__;
       const archive = await app.deviceRecoveryStore('readonly',store=>store.get(id));
+      await app.refreshLocalBackupSnapshots();
+      const backup = app.backupSnapshots.find(row=>row.id==='untouched-backup');
+      const payload = await app.readLocalSnapshotPayload(backup);
       return { archive:!!archive, marker:localStorage.getItem('momo_restore_in_progress'),
         pending:JSON.parse(localStorage.getItem('momo_cloud_pending_write'))?.reason, orders:app.orders.length,
-        backup:JSON.parse(localStorage.getItem('momo_backup_snapshots'))[0]?.id };
+        backup:payload.momo_orders[0]?.id };
     },archiveId);
-    assert.deepEqual(recovered,{archive:false,marker:null,pending:'calendar_sync',orders:1847,backup:'untouched-backup'});
+    assert.deepEqual(recovered,{archive:false,marker:null,pending:'calendar_sync',orders:1847,backup:'archived-older-order'});
     console.log('Calendar under storage pressure: rollback, retry, repeat, and interrupted-write recovery passed');
   } finally {
     await browser.close();

@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-responsive-orders-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-local-snapshots-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.05-responsive-orders-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.05-local-snapshots-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-responsive-orders-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-local-snapshots-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3453,11 +3453,16 @@
                 <p class="text-[10px] font-bold text-slate-400 mt-0.5">{{ backupSnapshotSummary.detail }}</p>
               </div>
               <div class="flex flex-wrap gap-2">
-                <button @click="createLocalBackupSnapshot('manual', { silent: false, force: true })" class="min-h-[36px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black">新增</button>
+                <button @click="createLocalBackupSnapshot('manual', { silent: false, force: true })" :disabled="localSnapshotBusy" class="min-h-[36px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black disabled:opacity-50">新增</button>
               </div>
             </div>
 
-            <div v-if="!backupSnapshotRows.length" class="momo-empty-state momo-empty-state--compact">
+            <p v-if="localSnapshotIssue" class="px-4 py-2 text-xs text-amber-800" role="status">
+              {{ localSnapshotIssue }}
+              <button type="button" @click="refreshLocalBackupSnapshots" :disabled="localSnapshotBusy" class="min-h-[38px] px-2 font-black underline disabled:opacity-50">重新檢查快照</button>
+            </p>
+            <p v-if="localSnapshotBusy && !backupSnapshotRows.length" class="px-4 py-3 text-xs text-slate-500">檢查本機快照中…</p>
+            <div v-else-if="!backupSnapshotRows.length" class="momo-empty-state momo-empty-state--compact">
               <div class="momo-empty-content">
                 <span class="momo-empty-icon">
                   <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M8 8h8M8 12h8M8 16h5"></path></svg>
@@ -3489,13 +3494,12 @@
                 <div class="grid grid-cols-3 gap-2 lg:w-[240px]">
                   <button @click="downloadBackupSnapshot(snapshot)" class="min-h-[38px] rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-black">下載</button>
                   <button @click="restoreBackupSnapshot(snapshot)" class="min-h-[38px] rounded-xl bg-sky-50 border border-sky-100 text-sky-700 text-[11px] font-black">還原</button>
-                  <button @click="deleteBackupSnapshot(snapshot.id)" class="min-h-[38px] rounded-xl bg-rose-50 border border-rose-100 text-rose-600 text-[11px] font-black">刪除</button>
+                  <button @click="deleteBackupSnapshot(snapshot.id)" :disabled="snapshot.legacyLocal || localSnapshotBusy" class="min-h-[38px] rounded-xl bg-rose-50 border border-rose-100 text-rose-600 text-[11px] font-black disabled:opacity-50">刪除</button>
                 </div>
               </div>
               <div v-if="backupSnapshotRows.length > 5" class="safety-backup-footer px-4 py-3 text-center">
-                <button @click="safetyShowAllLocalSnapshots = !safetyShowAllLocalSnapshots" class="min-h-[36px] px-4 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">
-                  {{ safetyShowAllLocalSnapshots ? '收合本機快照' : `查看全部 ${backupSnapshotRows.length} 份` }}
-                </button>
+                <button v-if="safetyLocalSnapshotLimit < backupSnapshotRows.length" @click="safetyLocalSnapshotLimit += 25" class="min-h-[36px] px-4 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">顯示更早的快照</button>
+                <button v-if="safetyLocalSnapshotLimit > 5" @click="safetyLocalSnapshotLimit = 5" class="min-h-[36px] px-4 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">收合本機快照</button>
               </div>
             </div>
           </section>
@@ -4207,9 +4211,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.05-responsive-orders-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.05-local-snapshots-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.05-responsive-orders-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.05-local-snapshots-1"></script>
 </body>
 </html>
