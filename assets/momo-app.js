@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.06-diagnostics-storage-1';
+    const APP_VERSION = '2026.12.06-automatic-device-sync-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -165,7 +165,7 @@
           cloudReady: false,
           cloudMigrationNeeded: false,
           cloudReceiveReview: null,
-          showLocalOrdersDuringReview: false,
+          showLocalOrdersDuringReview: true,
           cloudOrdersVisibleLimit: 40,
           cloudOrdersRefreshing: false,
           deviceRecoveryBusy: false,
@@ -175,6 +175,8 @@
           cloudLastSync: localStorage.getItem('momo_cloud_last_sync') || null,
           cloudRestorePending: safeParse(localStorage.getItem('momo_cloud_restore_pending'), null),
           cloudSyncTimer: null,
+          cloudUploadRetryTimer: null,
+          cloudUploadRetryCount: 0,
           cloudSyncInFlight: false,
           cloudSyncPending: false,
           cloudApplying: false,
@@ -806,7 +808,7 @@
           if (this.storageRecoveryBlocked || this.cloudRestorePending) return '本機資料受保護，同步已暫停';
           if (this.cloudConflict || this.cloudStatus === 'conflict') return '雲端版本衝突，請確認後再同步';
           if (this.cloudStatus === 'error') return '雲端同步失敗，本機資料保留';
-          if (this.cloudReceiveReview) return '本機與雲端不同，均已保留';
+          if (this.cloudReceiveReview) return this.cloudPendingWrite ? '本機修改尚未上傳，兩邊都已保留' : '本機與雲端不同，均已保留';
           if (this.cloudPullIssue) return '讀取雲端更新卡住，本機資料仍保留';
           if (this.cloudMigrationNeeded) return '等待首次搬移';
           if (!this.online && this.cloudPendingWrite) return '離線中，本機修改尚未上傳';
@@ -3438,7 +3440,7 @@
         window.addEventListener('online', () => {
           this.online = true;
           if (this.storageRecoveryBlocked) return;
-          if (this.cloudReady && this.cloudPendingWrite) this.queueCloudSync(500);
+          if (this.cloudPendingWrite) this.retryDeviceCloudSync();
           else this.checkRemoteVersions();
           this.scheduleCloudBackupWork();
           if (this.calendarSyncFallbackActive && !this.calendarSyncRetryTimer) {
@@ -3487,6 +3489,7 @@
         if (desktopListMedia.removeEventListener) desktopListMedia.removeEventListener('change', this.updateDesktopListLayout);
         else desktopListMedia.removeListener(this.updateDesktopListLayout);
         this.stopRuntimeMonitoring();
+          if (this.cloudUploadRetryTimer) clearTimeout(this.cloudUploadRetryTimer);
         if (this.cloudVersionPollTimer) clearInterval(this.cloudVersionPollTimer);
         if (this.cloudSyncTimer) clearTimeout(this.cloudSyncTimer);
         if (this.cloudBackupTimer) clearTimeout(this.cloudBackupTimer);
@@ -9106,6 +9109,10 @@
             });
             if (!Array.isArray(rows) || !rows.length) {
               const cloudRow = await this.fetchCurrentCloudRow(table, payload);
+              if (cloudRow && this.comparableCloudRow(table, payload, cloudRow)) {
+                this.setCloudBaselineRow(table, cloudRow, payload);
+                return false;
+              }
               throw this.makeVersionConflict(table, payload, cloudRow);
             }
             this.setCloudBaselineRow(table, rows[0], payload);
@@ -9142,6 +9149,8 @@
             clearTimeout(this.cloudSyncTimer);
             this.cloudSyncTimer = null;
           }
+          if (this.cloudUploadRetryTimer) clearTimeout(this.cloudUploadRetryTimer);
+          this.cloudUploadRetryTimer = null;
           this.cloudSyncPending = false;
         },
         markCloudPendingWrite(reason = 'local_change') {
@@ -9162,25 +9171,31 @@
           return pending;
         },
         clearCloudPendingWrite() {
+          if (this.cloudUploadRetryTimer) clearTimeout(this.cloudUploadRetryTimer);
+          this.cloudUploadRetryTimer = null;
           this.cloudPendingWrite = null;
           localStorage.removeItem('momo_cloud_pending_write');
         },
-        async syncVersionedChanges(payloads) {
+        async syncVersionedChanges(payloads, resumeRows = null) {
+          const owner = this.authUser.id;
           let changed = 0;
           for (const table of Object.keys(this.versionedTableConfigs())) {
             for (const payload of payloads[table] || []) {
+              if (this.authUser?.id !== owner) throw new Error('登入帳號已變更，已停止上傳');
+              if (resumeRows && !resumeRows[table]?.has(this.cloudRowKey(table, payload))) continue;
               if (await this.syncVersionedRow(table, payload)) changed += 1;
             }
           }
-          await this.upsertCloudRows('prepaid_ledger', payloads.prepaid_ledger, 'id', true, new Set(payloads.orders.map(row => row.id)));
+          if (!resumeRows && this.authUser?.id === owner)
+            await this.upsertCloudRows('prepaid_ledger', payloads.prepaid_ledger, 'id', true, new Set(payloads.orders.map(row => row.id)));
           return changed;
         },
-        hasLocalVersionedChanges() {
-          if (!this.authUser || !Object.keys(this.cloudBaseline || {}).length) return false;
+        hasLocalVersionedChanges(baselines = this.cloudBaseline) {
+          if (!this.authUser || !Object.keys(baselines || {}).length) return false;
           const payloads = this.buildCloudPayloads();
           return Object.keys(this.versionedTableConfigs()).some(table =>
             (payloads[table] || []).some(row => {
-              const baseline = this.cloudBaseline[table]?.[this.cloudRowKey(table, row)];
+              const baseline = baselines[table]?.[this.cloudRowKey(table, row)];
               if (!baseline && table === 'crm_profiles' && !row.notes && !Object.keys(row.formula || {}).length) return false;
               return !baseline || (baseline.localFingerprint || baseline.fingerprint) !== this.cloudFingerprint(row);
             })
@@ -9342,6 +9357,28 @@
                 && this.cloudRowKey(table, row.keyPayload) === key);
           });
         },
+        async writeCloudSyncCheckpoint(record) {
+          await this.cloudStartupProofStore('readwrite', (store) => {
+            const request = store.get(record.id);
+            request.onsuccess = () => {
+              const existing = request.result;
+              if (existing?.syncAt > record.syncAt || (existing?.syncAt === record.syncAt && existing?.digest && !record.digest)) return;
+              if (this.cloudStartupProofId(this.authUser?.id) !== record.id
+                || this.cloudLastSync !== record.syncAt || this.cloudPendingWrite
+                || localStorage.getItem('momo_cloud_pending_write') || this.cloudBaseline !== record.baseline) return;
+              store.put(record);
+            };
+            return request;
+          });
+        },
+        async saveCloudResumeCheckpoint(owner = this.authUser?.id) {
+          try {
+            if (!owner || this.authUser?.id !== owner || !this.cloudReady || !this.cloudLastSync || this.cloudPendingWrite
+              || !this.validCloudStartupBaseline(this.cloudBaseline) || this.hasLocalVersionedChanges()) return;
+            await this.writeCloudSyncCheckpoint({ id: this.cloudStartupProofId(owner), version: this.appVersion,
+              syncAt: this.cloudLastSync, checkedAt: Date.now(), baseline: this.cloudBaseline });
+          } catch (_) { /* Never fall back to a second copy in the accounting storage. */ }
+        },
         async saveCloudStartupProof(owner, marker) {
           try {
             if (marker === null || !this.cloudReady || !this.canUseCloudStartupProof(owner)
@@ -9353,9 +9390,8 @@
             const digest = await this.cloudStartupDigest(entries);
             if (!digest || !this.canUseCloudStartupProof(owner) || this.cloudStartupProofId(owner) !== id
               || this.cloudBaseline !== baseline || !this.cloudStartupEntriesStillMatch(entries)) return;
-            await this.cloudStartupProofStore('readwrite', store => store.put({
-              id, version: this.appVersion, marker, digest, checkedAt: Date.now(), baseline
-            }));
+            await this.writeCloudSyncCheckpoint({ id, version: this.appVersion, syncAt: this.cloudLastSync,
+              marker, digest, checkedAt: Date.now(), baseline });
           } catch (_) { /* Optional checkpoint failure must never affect sync. */ }
         },
         async tryVerifiedCloudStartup(owner, marker) {
@@ -9367,6 +9403,7 @@
             const age = Date.now() - proof?.checkedAt;
             if (!proof || proof.id !== id || proof.version !== this.appVersion
               || !(age >= 0 && age < CLOUD_STARTUP_PROOF_MAX_AGE) || !this.validCloudStartupBaseline(proof.baseline)) return false;
+            if (!proof.digest) return proof.syncAt === this.cloudLastSync && this.hasLocalVersionedChanges(proof.baseline) ? 'review_local' : false;
             const entries = this.cloudStartupProofEntries();
             if (!this.cloudStartupEntriesStillMatch(entries)) return 'review_local';
             const digest = await this.cloudStartupDigest(entries);
@@ -9377,6 +9414,79 @@
             this.cloudMarkerCheckpoint = { owner, marker, checkedAt: proof.checkedAt };
             return true;
           } catch (_) { return false; }
+        },
+        async resumePendingCloudEdits(owner, snapshot) {
+          const raw = localStorage.getItem('momo_cloud_pending_write');
+          const pending = safeParse(raw, null);
+          const canResume = () => this.authUser?.id === owner && this.authSession?.access_token && this.online &&
+            !this.storageRecoveryBlocked && !this.cloudRestorePending && !this.deviceRecoveryBusy && !this.cloudSyncInFlight &&
+            !this.formActionBusy?.order && !this.cloudConflict && this.cloudLastSync &&
+            !localStorage.getItem('momo_restore_in_progress') && !localStorage.getItem('momo_cloud_restore_pending') &&
+            localStorage.getItem(this.cloudMigrationKey()) === '1' && raw === localStorage.getItem('momo_cloud_pending_write');
+          if (!pending || pending.ownerId !== owner || !['local_change', 'calendar_sync'].includes(pending.reason)
+            || !(Date.parse(pending.at) >= Date.parse(this.cloudLastSync)) || !canResume()) return false;
+          const id = this.cloudStartupProofId(owner);
+          let proof;
+          try { proof = await this.cloudStartupProofStore('readonly', store => store.get(id)); } catch (_) {}
+          if (!canResume()) return false;
+          const trusted = proof?.id === id && proof.syncAt === this.cloudLastSync && this.validCloudStartupBaseline(proof.baseline);
+          const payloads = this.buildCloudPayloads();
+          const initial = this.findCloudReceiveConflict(snapshot);
+          if (initial && !initial.table) return false; // Missing local IDs/relationships can't prove a safe edit.
+          const ledger = new Map((snapshot.prepaid_ledger || []).map(row => [row.id, row]));
+          if (payloads.prepaid_ledger.some(row => !this.comparableCloudRow('prepaid_ledger', row, ledger.get(row.id)))) return false;
+          const linkedOrders = new Set([...ledger.values(), ...payloads.prepaid_ledger].map(row => row.source_order_id).filter(Boolean));
+          const legacyRows = { orders: this.orders, expenses: this.expenses, inventory: this.inventory };
+          const legacyVersions = Object.fromEntries(Object.entries(legacyRows).map(([table, rows]) => [table, new Map(rows.map(row => [row.id, row.version]))]));
+          const baseline = trusted ? proof.baseline : {};
+          const resumeRows = {};
+          const configs = this.versionedTableConfigs();
+          for (const [table, config] of Object.entries(configs)) {
+            const previous = baseline[table] ||= {};
+            const remote = new Map((snapshot[table] || []).map(row => [this.cloudRowKey(table, row), row]));
+            const rows = new Map(payloads[table].map(row => [this.cloudRowKey(table, row), row]));
+            // Do not infer deletes or re-create deleted records during automatic recovery.
+            if (trusted && Object.keys(previous).some(key => !rows.has(key))) return false;
+            resumeRows[table] = new Set();
+            for (const [key, row] of rows) {
+              const other = remote.get(key);
+              const prior = previous[key];
+              if (prior && (prior.localFingerprint || prior.fingerprint) === this.cloudFingerprint(row)) continue;
+              if (this.comparableCloudRow(table, row, other) ||
+                (!other && table === 'crm_profiles' && !row.notes && !Object.keys(row.formula || {}).length)) continue;
+              if (table === 'closeouts' || (table === 'service_configs' && !prior)) return false;
+              if (table === 'customers' && [row, other].filter(Boolean).some(item => item.archived_at || item.merged_into_customer_id)) return false;
+              if (table === 'orders' && (linkedOrders.has(key) || ![row, other].filter(Boolean).every(item =>
+                MomoCore.isDirectPayment(item.payment_method) && !item.correction_slip && item.sync_status !== 'cancelled'))) return false;
+              if (!trusted) {
+                // Older installs can resume only existing rows with a known, unchanged server version.
+                const version = legacyVersions[table]?.get(key);
+                if (!other || !Number.isSafeInteger(version) || version < 1 || version !== Number(other.version)) return false;
+                previous[key] = { version, fingerprint: this.cloudFingerprint(other), localFingerprint: null,
+                  keyPayload: Object.fromEntries(config.keys.map(field => [field, other[field]])) };
+              } else if (prior && !other) return false;
+              resumeRows[table].add(key);
+            }
+          }
+          if (!canResume()) return false;
+          this.cloudPendingWrite = pending;
+          this.cloudBaseline = markRaw(baseline);
+          this.cloudReceiveReview = null;
+          this.cloudMigrationNeeded = false;
+          this.cloudReady = true;
+          // After confirmed uploads compare again and receive independent updates from other devices.
+          const synced = await this.pushCloudSnapshot(false, { resumeRows, checkpoint: false });
+          if (synced && !this.cloudPendingWrite && !localStorage.getItem('momo_cloud_pending_write')) {
+            const received = await this.reloadCloudData(true);
+            if (!received) {
+              this.cloudReady = false;
+              this.scheduleDeviceCloudRetry();
+            }
+          } else {
+            this.cloudReady = false;
+            this.scheduleDeviceCloudRetry();
+          }
+          return true;
         },
         async checkRemoteVersions() {
           const owner = this.authUser?.id;
@@ -9446,6 +9556,7 @@
             this.cloudPullIssue = '';
             this.cloudLastSync = new Date().toISOString();
             try { localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync); } catch (_) {}
+            this.saveCloudResumeCheckpoint(owner);
             this.cloudMessage = `已接收其他裝置更新 · ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
           } catch (error) {
             if (this.authUser?.id !== owner) return;
@@ -9663,6 +9774,8 @@
             if (this.authUser?.id !== owner || this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return;
             const cloudHasData = this.cloudSnapshotHasData(snapshot);
             const migratedHere = localStorage.getItem(this.cloudMigrationKey()) === '1';
+            if (cloudHasData && migratedHere && localStorage.getItem('momo_cloud_pending_write')
+              && await this.resumePendingCloudEdits(owner, snapshot)) return;
             if (cloudHasData && this.findCloudReceiveConflict(snapshot, migratedHere && !this.cloudPendingWrite
               && startup !== 'review_local' && !localStorage.getItem('momo_cloud_pending_write'))) {
               this.setCloudReceiveReview(snapshot);
@@ -9689,7 +9802,7 @@
               if (marker !== null) {
                 this.cloudMarkerCheckpoint = { owner, marker, checkedAt: Date.now() };
                 this.saveCloudStartupProof(owner, marker);
-              }
+              } else this.saveCloudResumeCheckpoint(owner);
               return;
             }
 
@@ -9894,7 +10007,7 @@
             });
           }
         },
-        async pushCloudSnapshot(initialMigration = false) {
+        async pushCloudSnapshot(initialMigration = false, { resumeRows = null, checkpoint = true } = {}) {
           if (!this.authUser || !this.authSession?.access_token) return false;
           const owner = this.authUser.id;
           if (this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return false;
@@ -9906,6 +10019,7 @@
           }
           this.cloudSyncInFlight = true;
           const pendingAtStart = this.cloudPendingWrite;
+          const storedPendingAtStart = localStorage.getItem('momo_cloud_pending_write');
           this.cloudStatus = 'syncing';
           this.cloudMessage = initialMigration ? '正在搬移本機資料到 Supabase…' : '正在同步雲端資料…';
           try {
@@ -9926,23 +10040,27 @@
               await this.upsertCloudRows('closeouts', payloads.closeouts, 'owner_id,closeout_date', true);
               await this.upsertCloudRows('service_configs', payloads.service_configs, 'owner_id,name', true);
             } else {
-              changed = (await this.syncVersionedChanges(payloads)) > 0;
+              changed = (await this.syncVersionedChanges(payloads, resumeRows)) > 0;
             }
             if (this.authUser?.id !== owner) return false;
             this.cloudReady = true;
             this.cloudMigrationNeeded = false;
             this.cloudStatus = 'synced';
-            this.cloudLastSync = new Date().toISOString();
+            const uploadSettled = this.cloudPendingWrite === pendingAtStart && localStorage.getItem('momo_cloud_pending_write') === storedPendingAtStart;
+            // Keep the last verified baseline address during a resumed upload until the fresh pull commits.
+            if (!resumeRows && uploadSettled) this.cloudLastSync = new Date().toISOString();
             try {
               localStorage.setItem(this.cloudMigrationKey(), '1');
-              localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
+              if (!resumeRows && uploadSettled) localStorage.setItem('momo_cloud_last_sync', this.cloudLastSync);
             } catch (_) {}
             this.cloudMessage = `雲端已同步 · ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
             // A confirmed backup is not part of acknowledging the accounting write.
-            if (this.cloudPendingWrite === pendingAtStart) {
+            if (uploadSettled) {
               try { this.clearCloudPendingWrite(); }
               catch (_) { console.warn('Cloud upload confirmed; pending marker could not be cleared'); }
             }
+            this.cloudUploadRetryCount = 0;
+            if (checkpoint && !initialMigration) this.saveCloudResumeCheckpoint(owner);
             if (changed || pendingAtStart) this.queueCloudBackup();
             return true;
           } catch (error) {
@@ -9965,18 +10083,48 @@
           } finally {
             this.cloudSyncInFlight = false;
             if (this.cloudSyncPending) {
-              const shouldRetry = !this.cloudConflict;
+              const shouldRetry = !this.cloudConflict && !resumeRows;
               this.cloudSyncPending = false;
               if (shouldRetry) this.queueCloudSync(300);
             }
+            if (!resumeRows && this.cloudStatus === 'error') this.scheduleDeviceCloudRetry();
             this.scheduleCloudBackupWork();
           }
+        },
+        retryDeviceCloudSync() {
+          if (!this.cloudPendingWrite || !this.authUser || !this.online || this.cloudConflict || this.storageRecoveryBlocked
+            || this.cloudRestorePending || this.deviceRecoveryBusy || this.cloudSyncInFlight || this.cloudStatus === 'loading') return;
+          if (this.cloudPendingWrite.ownerId && this.cloudPendingWrite.ownerId !== this.authUser.id) return;
+          if (this.cloudUploadRetryTimer) clearTimeout(this.cloudUploadRetryTimer);
+          this.cloudUploadRetryTimer = null;
+          if (this.cloudReady && !this.cloudReceiveReview) return this.queueCloudSync(500, { pendingStored: true });
+          return this.initializeCloudData();
+        },
+        scheduleDeviceCloudRetry() {
+          if (!this.cloudPendingWrite || !this.online || this.cloudConflict || this.cloudSyncTimer
+            || this.cloudUploadRetryTimer || this.cloudUploadRetryCount >= 3) return;
+          const delay = [15000, 60000, 180000][this.cloudUploadRetryCount++];
+          const owner = this.authUser?.id;
+          this.cloudUploadRetryTimer = setTimeout(() => {
+            this.cloudUploadRetryTimer = null;
+            if (owner !== this.authUser?.id) return;
+            this.retryDeviceCloudSync();
+          }, delay);
         },
         queueCloudSync(delay = 1200, options = {}) {
           if (this.storageRecoveryBlocked || this.cloudRestorePending) return;
           if (!options.pendingStored) this.markCloudPendingWrite('local_change');
           if (this.cloudApplying || !this.authUser) return;
-          if (this.cloudConflict || this.cloudReceiveReview || this.cloudStatus === 'loading' || this.deviceRecoveryBusy) return;
+          if (!this.online || this.cloudConflict || this.cloudStatus === 'loading' || this.deviceRecoveryBusy) return;
+          if (this.cloudPendingWrite && (this.cloudReceiveReview || (!this.cloudReady && this.cloudLastSync
+            && localStorage.getItem(this.cloudMigrationKey()) === '1'))) {
+            if (this.cloudSyncTimer) clearTimeout(this.cloudSyncTimer);
+            this.cloudSyncTimer = setTimeout(() => {
+              this.cloudSyncTimer = null;
+              this.retryDeviceCloudSync();
+            }, delay);
+            return;
+          }
           if (!this.cloudReady) {
             if (this.hasMeaningfulLocalData()) {
               this.cloudMigrationNeeded = true;
@@ -10286,6 +10434,7 @@
             this.cloudStatus = 'synced';
             this.cloudLastSync = establishAt;
             this.cloudMessage = `雲端資料已重新載入 · ${new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
+            this.saveCloudResumeCheckpoint(owner);
             this.runIntegrityCheck(false);
             this.runStartupCloudBackup();
             this.showToast('已重新載入 Supabase 資料');
@@ -10392,6 +10541,7 @@
             this.cloudMessage = '這台裝置已改用雲端版本；舊資料可在安全頁下載';
           });
           this.startCloudVersionPolling();
+          this.saveCloudResumeCheckpoint(owner);
           this.runDataSafetyCheck(false);
           this.showToast('已改用雲端版本，並保留這台裝置的舊資料', 'success', 6500);
         },
