@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-order-stock-delete-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-ordinary-entry-sync-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.06-order-stock-delete-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.06-ordinary-entry-sync-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-order-stock-delete-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-ordinary-entry-sync-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3267,7 +3267,7 @@
             </header>
           <section v-if="cloudReceiveReview" class="momo-surface bg-white border border-slate-200 rounded-none border-x-0 border-t-0 px-4 py-4 sm:px-6 space-y-3">
             <h3 class="text-base font-black text-slate-800">本機與雲端資料不同</h3>
-            <p class="text-xs text-slate-600">本次比對沒有上傳或覆蓋資料。下方只讀取雲端明細，方便核對電腦是否已送出修改。</p>
+            <p class="text-xs text-slate-600">{{ cloudReceiveReview.otherEditsPending ? '可安全送出的修改已上傳；其餘差異仍保留，沒有覆蓋兩邊的資料。' : '本次比對沒有上傳或覆蓋資料。下方只讀取雲端明細，方便核對電腦是否已送出修改。' }}</p>
             <details class="text-sm text-slate-700">
               <summary class="cursor-pointer font-black">查看雲端最新明細（唯讀）</summary>
               <p class="mt-2 text-xs text-slate-500">檢查時間：{{ formatDateTime(cloudReceiveReview.checkedAt) }} · 各顯示最近 16 筆</p>
@@ -4275,9 +4275,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.06-order-stock-delete-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.06-ordinary-entry-sync-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.06-order-stock-delete-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.06-ordinary-entry-sync-1"></script>
 </body>
 </html>

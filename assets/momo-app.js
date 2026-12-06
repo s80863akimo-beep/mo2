@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.06-order-stock-delete-1';
+    const APP_VERSION = '2026.12.06-ordinary-entry-sync-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -4179,7 +4179,9 @@
             this.runtimeMonitorExpectedAt = performance.now() + 5000;
             if (!document.hidden) {
               this.persistRuntimeSession({ closedCleanly: false });
-              this.checkRemoteVersions();
+              if (this.cloudPendingWrite) {
+                if (!this.cloudSyncTimer && !this.cloudUploadRetryTimer) this.retryDeviceCloudSync();
+              } else this.checkRemoteVersions();
               this.scheduleRowDeletionSync();
               this.scheduleCloudBackupWork();
             }
@@ -4299,13 +4301,14 @@
           this.showToast('系統診斷報告已下載；不包含業績明細、顧客清單或登入資料');
         },
         makeOperationLog(action, label, detail = '', meta = {}) {
+          const loggedWrite = ['order_create','order_correction','expense_create','expense_update'].includes(action);
           return {
             id: this.generateStableId('log'),
             at: new Date().toISOString(),
             action,
             label,
             detail: String(detail || ''),
-            meta
+            meta: loggedWrite ? { ...meta, syncOwnerId: this.authUser?.id || this.rowDeletionOwner?.() || null } : meta
           };
         },
         recordOperation(action, label, detail = '', meta = {}) {
@@ -9218,7 +9221,7 @@
           const pending = {
             at: new Date().toISOString(),
             reason,
-            ownerId: this.authUser?.id || null
+            ownerId: this.authUser?.id || this.rowDeletionOwner()
           };
           this.cloudPendingWrite = pending;
           try {
@@ -9607,6 +9610,89 @@
           }
           return true;
         },
+        async uploadLoggedOrdinaryEdits(owner, snapshot) {
+          const raw = localStorage.getItem('momo_cloud_pending_write');
+          const pending = safeParse(raw, null);
+          const since = Date.parse(this.cloudLastSync);
+          const scope = () => this.authUser?.id === owner && this.authSession?.access_token && this.online &&
+            !this.storageRecoveryBlocked && !this.cloudRestorePending && !this.deviceRecoveryBusy && !this.cloudSyncInFlight &&
+            !this.formActionBusy?.order && !this.cloudConflict && localStorage.getItem(this.cloudMigrationKey()) === '1' &&
+            !localStorage.getItem('momo_restore_in_progress') && !localStorage.getItem('momo_cloud_restore_pending') &&
+            raw === localStorage.getItem('momo_cloud_pending_write');
+          // An authenticated account and its own pending marker are required even for insert-only recovery.
+          if (!pending || pending.ownerId !== owner || !['local_change','calendar_sync'].includes(pending.reason) ||
+            !(Date.parse(pending.at) >= since) || !scope()) return 0;
+          const logs = safeParse(localStorage.getItem('momo_operation_logs'), []);
+          if (!Array.isArray(logs)) return 0;
+          const actions = {
+            order_create: ['orders', 'orderId', true], order_correction: ['orders', 'orderId', false],
+            expense_create: ['expenses', 'expenseId', true], expense_update: ['expenses', 'expenseId', false]
+          };
+          const intents = new Map();
+          const soleDeviceOwner = Object.keys(localStorage).filter(key => key.startsWith('momo_cloud_migrated_') && localStorage.getItem(key) === '1').length === 1;
+          for (const log of logs) {
+            if (!log || !Object.hasOwn(actions, log.action) || !(Date.parse(log.at) >= since)) continue;
+            if (log.meta?.syncOwnerId !== owner && (log.meta?.syncOwnerId || !soleDeviceOwner)) continue;
+            const [table, key, insert] = actions[log.action];
+            const id = log.meta?.[key];
+            if (typeof id !== 'string' || !id) continue;
+            const entry = `${table}|${id}`;
+            // A recent create followed by an edit still represents an insert, never an overwrite of a collision.
+            if (!intents.has(entry) || insert) intents.set(entry, { table, id, insert });
+          }
+          if (!intents.size) return 0;
+          const payloads = this.buildCloudPayloads();
+          const local = { orders: new Map(this.orders.map(row => [row.id, row])), expenses: new Map(this.expenses.map(row => [row.id, row])) };
+          const payload = { orders: new Map(payloads.orders.map(row => [row.id, row])), expenses: new Map(payloads.expenses.map(row => [row.id, row])) };
+          const byCloud = { orders: new Map(snapshot.orders.map(row => [row.id, row])), expenses: new Map(snapshot.expenses.map(row => [row.id, row])) };
+          const cloudCustomers = new Map(snapshot.customers.map(row => [row.id, row]));
+          const localCustomers = new Map(payloads.customers.map(row => [row.id, row]));
+          const otherCustomers = new Set(snapshot.customers.map(row => MomoCore.customerTitleKey(row.name)));
+          const ledgerLinks = new Set([...snapshot.prepaid_ledger, ...payloads.prepaid_ledger].map(row => row.source_order_id));
+          const pendingExpenseDeletes = this.pendingRowDeletionIds(owner, 'expenses');
+          const locked = new Set(snapshot.closeouts.map(row => row.closeout_date));
+          const selectableDate = date => MomoCore.isValidISODate(date) && !locked.has(date) && !this.isDateLocked(date);
+          const directManual = row => row && row.source === 'manual' && !row.source_event_id && !row.correction_slip &&
+            row.sync_status === 'active' && MomoCore.isDirectPayment(row.payment_method);
+          const put = async (table, row, other) => {
+            if (!scope()) return false;
+            const config = this.versionedTableConfigs()[table];
+            const result = await this.cloudRequest(table, other ? {
+              method: 'PATCH', query: `owner_id=eq.${encodeURIComponent(owner)}&id=eq.${encodeURIComponent(row.id)}&version=eq.${Number(other.version)}`,
+              body: this.editableCloudBody(config, row), prefer: 'return=representation'
+            } : {
+              method: 'POST', query: 'on_conflict=id', body: [{ ...row, version: 1 }], prefer: 'resolution=ignore-duplicates,return=representation'
+            });
+            return Array.isArray(result) && result.some(saved => saved.owner_id === owner && saved.id === row.id);
+          };
+          let uploaded = 0;
+          for (const { table, id, insert } of intents.values()) {
+            if (!scope()) break;
+            const row = payload[table].get(id), original = local[table].get(id), other = byCloud[table].get(id);
+            const dateField = table === 'orders' ? 'order_date' : 'expense_date';
+            if (!row || row.owner_id !== owner || !selectableDate(row[dateField]) || Number(row.amount) <= 0) continue;
+            if (table === 'expenses' && pendingExpenseDeletes.has(id)) continue;
+            if (insert) {
+              if (other || !new RegExp(table === 'orders' ? '^ord_[a-z0-9]+$' : '^exp_[a-z0-9]+$', 'i').test(id)) continue;
+            } else if (!other || other.owner_id !== owner || !selectableDate(other[dateField]) ||
+              !Number.isSafeInteger(original?.version) || original.version !== Number(other.version) || this.comparableCloudRow(table, row, other)) continue;
+            if (table === 'orders') {
+              if (!directManual(row) || ledgerLinks.has(id) || (other && !directManual(other))) continue;
+              if (row.customer_id && !cloudCustomers.has(row.customer_id)) {
+                const customer = localCustomers.get(row.customer_id);
+                const name = MomoCore.customerTitleKey(customer?.name);
+                if (!insert || !customer || !name || otherCustomers.has(name) || customer.archived_at || customer.merged_into_customer_id ||
+                  !String(customer.id).startsWith('cust_') || !(Date.parse(customer.created_at) >= since)) continue;
+                if (!await put('customers', customer, null)) continue;
+                cloudCustomers.set(customer.id, customer);
+                otherCustomers.add(name);
+                uploaded++;
+              }
+            }
+            if (await put(table, row, other)) uploaded++;
+          }
+          return uploaded;
+        },
         async checkRemoteVersions() {
           const owner = this.authUser?.id;
           if (this.cloudVersionChecking || !this.canPullCloudChanges(owner)) return;
@@ -9879,15 +9965,25 @@
               return;
             }
             if (this.authUser?.id !== owner || this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return;
-            const snapshot = checkedSnapshot || await this.fetchCloudSnapshot();
+            let snapshot = checkedSnapshot || await this.fetchCloudSnapshot();
             if (this.authUser?.id !== owner || this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return;
             const cloudHasData = this.cloudSnapshotHasData(snapshot);
             const migratedHere = localStorage.getItem(this.cloudMigrationKey()) === '1';
-            if (cloudHasData && migratedHere && localStorage.getItem('momo_cloud_pending_write')
-              && await this.resumePendingCloudEdits(owner, snapshot)) return;
+            let ordinaryUploaded = 0;
+            if (cloudHasData && migratedHere && localStorage.getItem('momo_cloud_pending_write')) {
+              if (await this.resumePendingCloudEdits(owner, snapshot)) return;
+              ordinaryUploaded = await this.uploadLoggedOrdinaryEdits(owner, snapshot);
+              if (ordinaryUploaded) {
+                if (this.authUser?.id !== owner) return;
+                snapshot = await this.fetchCloudSnapshot();
+                if (this.authUser?.id !== owner || this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return;
+                if (await this.resumePendingCloudEdits(owner, snapshot)) return;
+              }
+            }
             if (cloudHasData && this.findCloudReceiveConflict(snapshot, migratedHere && !this.cloudPendingWrite
               && startup !== 'review_local' && !localStorage.getItem('momo_cloud_pending_write'))) {
               this.setCloudReceiveReview(snapshot);
+              if (ordinaryUploaded) this.cloudReceiveReview.otherEditsPending = true;
               return;
             }
             this.cloudReceiveReview = null;
@@ -9927,6 +10023,7 @@
             this.cloudStatus = 'error';
             this.cloudMessage = '雲端載入失敗，仍使用本機資料';
             this.recordCloudSyncFailure('初始載入雲端資料', error);
+            this.scheduleDeviceCloudRetry();
             this.showToast(`雲端載入失敗：${error.message}`, 'error', 7000);
           }
         },
@@ -12004,7 +12101,7 @@
           }
           const existingCustomer = selectedCustomer
             || sameNameCustomers[0] || null;
-          const warnings = this.collectNewOrderWarnings(existingCustomer, totalAmount, cashAmount, serviceName);
+          const warnings = this.collectNewOrderWarnings(existingCustomer, totalAmount, cashAmount, serviceName, { includeAmountAdvisory: false });
           if (warnings.length) {
             this.showConfirm(`新增前請確認：\n\n${warnings.join('\n')}\n\n仍要寫入這筆業績嗎？`, () => this.createOrderFromForm(), {
               title: '業績內容需要確認',
@@ -12016,7 +12113,7 @@
           }
           return this.createOrderFromForm();
         },
-        collectNewOrderWarnings(customer, totalAmount, cashAmount, serviceName) {
+        collectNewOrderWarnings(customer, totalAmount, cashAmount, serviceName, { includeAmountAdvisory = true } = {}) {
           const warnings = [];
           const date = this.newOrder.date;
           const normalizedName = this.normalizeCustomerName(customer?.name || this.newOrder.customerName);
@@ -12030,7 +12127,7 @@
               && Number(order.amount || 0) === totalAmount;
           });
           if (duplicate && !MomoCore.isDirectPayment(this.newOrder.paymentMethod)) warnings.push(`・疑似重複：${date} ${customer?.name || this.newOrder.customerName}／${serviceName}／NT$ ${this.formatNumber(totalAmount)}`);
-          if (totalAmount >= 20000) warnings.push(`・金額偏高：NT$ ${this.formatNumber(totalAmount)}，請確認沒有多打一個 0`);
+          if (includeAmountAdvisory && totalAmount >= 20000) warnings.push(`・金額偏高：NT$ ${this.formatNumber(totalAmount)}，請確認沒有多打一個 0`);
 
           const prepaidUse = this.newOrder.paymentMethod === '儲值扣款'
             ? totalAmount
@@ -12098,7 +12195,7 @@
               ['momo_operation_logs', JSON.stringify(operationLogs)]
             ];
             const pending = this.cloudLastSync && !this.cloudApplying && !this.cloudRestorePending
-              ? { at: new Date().toISOString(), reason: 'local_change', ownerId: archive.owner } : null;
+              ? { at: new Date().toISOString(), reason: 'local_change', ownerId: archive.owner || this.rowDeletionOwner() } : null;
             if (pending) entries.push(['momo_cloud_pending_write', JSON.stringify(pending)]);
             this.commitDeviceReplacement(entries, archive);
             original = null; // From here on the entire local transaction has committed.
