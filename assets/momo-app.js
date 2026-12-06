@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.06-quiet-backups-1';
+    const APP_VERSION = '2026.12.06-diagnostics-storage-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -15,6 +15,10 @@
     const CLOUD_MARKER_FALLBACK_MS = 5 * 60 * 1000;
     const CLOUD_STARTUP_PROOF_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
     let localSnapshotQueue = Promise.resolve();
+    const LOCAL_DIAGNOSTIC_KEYS = { calendar: 'momo_sync_report', runtime: 'momo_runtime_diagnostics' };
+    const localDiagnosticQueues = { calendar: Promise.resolve(), runtime: Promise.resolve() };
+    const RUNTIME_DIAGNOSTIC_LIMIT = 50;
+    const RUNTIME_DIAGNOSTIC_BYTE_LIMIT = 48 * 1024;
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
     const ORDER_WRITE_KEYS = [...CALENDAR_WRITE_KEYS, 'momo_operation_logs'];
@@ -195,7 +199,7 @@
             password: ''
           },
           lastSyncTime: localStorage.getItem('momo_last_sync_time') || null,
-          syncReport: safeParse(localStorage.getItem('momo_sync_report'), null),
+          syncReport: null,
           syncError: safeParse(localStorage.getItem('momo_sync_error'), null),
           showSyncIssueModal: false,
           syncIssueFilter: 'all',
@@ -244,7 +248,8 @@
           safetyLocalSnapshotLimit: 5,
           pendingActionStartDate: '2026-07-01',
           operationLogs: safeParse(localStorage.getItem('momo_operation_logs'), []),
-          runtimeDiagnostics: safeParse(localStorage.getItem('momo_runtime_diagnostics'), []),
+          runtimeDiagnostics: [],
+          localDiagnosticUsage: { calendar: {}, runtime: {} },
           runtimeDiagnosticsExpanded: false,
           runtimeHealthSample: null,
           runtimeMonitorStartedAt: null,
@@ -771,12 +776,14 @@
             const detail = this.syncError?.message || this.runtimeDiagnosticRows[0]?.message || '可在下方查看最近紀錄';
             return { value: '最近有異常', detail, tone: 'warn' };
           }
-          if (['warning', 'error'].includes(this.runtimeDiagnosticRows[0]?.tone)) {
-            return { value: '最近有提醒', detail: this.runtimeDiagnosticRows[0].message, tone: 'warn' };
+          const recentWarning = this.runtimeDiagnosticRows.find(row => ['warning', 'error'].includes(row.tone)
+            && Date.now() - Date.parse(row.at) <= 30 * 60 * 1000);
+          if (recentWarning) {
+            return { value: '最近有提醒', detail: recentWarning.message, tone: 'warn' };
           }
           return {
             value: '運作穩定',
-            detail: this.runtimeDiagnosticRows[0]?.message || '啟動、更新與同步未發現異常',
+            detail: '目前沒有新的異常提醒。',
             tone: 'ok'
           };
         },
@@ -1103,6 +1110,21 @@
         localStorageBreakdownText() {
           const size = this.safetyReport?.storageBreakdown || this.measureLocalStorage();
           return `帳目與操作紀錄 ${this.formatBytes(size.businessBytes)} · 舊備份與備查 ${this.formatBytes(size.legacyBytes)}`;
+        },
+        localDiagnosticSpaceRows() {
+          return Object.entries({ calendar: '行事曆同步報告與狀態', runtime: '系統診斷紀錄' }).map(([id, label]) => {
+            const usage = this.localDiagnosticUsage[id];
+            const keys = id === 'calendar' ? [LOCAL_DIAGNOSTIC_KEYS.calendar, 'momo_last_sync_time', 'momo_sync_error', 'momo_calendar_auto_sync_state']
+              : [LOCAL_DIAGNOSTIC_KEYS.runtime, this.runtimeSessionStorageKey()];
+            let localBytes = 0;
+            try {
+              for (const key of keys) {
+                const value = localStorage.getItem(key);
+                if (value !== null) localBytes += new Blob([key, value]).size;
+              }
+            } catch (_) { localBytes = null; }
+            return { id, label, localBytes, ...usage };
+          });
         },
         localBackupSpaceText() {
           const known = this.backupSnapshotRows.filter(row => !row.legacyLocal && row.sizeBytes > 0);
@@ -3303,6 +3325,9 @@
         cloudOrdersPeriod() {
           this.cloudOrdersVisibleLimit = 40;
         },
+        safetyMaintenanceSection(section) {
+          if (section === 'maintenance') this.initializeLocalDiagnostics();
+        },
         activeTab(newVal) {
           this.showMobileMorePages = false;
           if (newVal !== 'crm') {
@@ -3361,6 +3386,7 @@
         else desktopListMedia.addListener(this.updateDesktopListLayout);
         this.updateDesktopListLayout();
         if (this.iosPerfMode) document.body.classList.add('momo-ios-perf');
+        this.initializeLocalDiagnostics();
         const journal = safeParse(localStorage.getItem('momo_restore_in_progress'), null);
         if (journal?.version === 2) await this.recoverInterruptedDeviceCommit(journal);
         try {
@@ -3786,7 +3812,140 @@
             ...extra
           });
         },
+        compactCalendarSyncReport(report) {
+          if (!report || typeof report !== 'object' || Array.isArray(report) || !Number.isFinite(Date.parse(report.syncedAt))) return null;
+          const pick = (row, fields) => Object.fromEntries(fields.filter(key => row?.[key] !== undefined).map(key => [key, row[key]]));
+          const issueFields = ['id', 'type', 'code', 'severity', 'title', 'message', 'at', 'source', 'date', 'sourceEventId',
+            'orderId', 'customerId', 'customerIds', 'customerName', 'serviceName', 'amount', 'unmatchedServices', 'count', 'affectedCount', 'duration', 'price'];
+          return {
+            ...pick(report, ['syncedAt', 'period', 'received', 'merged', 'updated', 'unchanged', 'cancelled', 'skipped', 'warnings', 'quarantined']),
+            diagnostics: Object.fromEntries(Object.entries(report.diagnostics || {}).filter(([, value]) => Number.isFinite(value))),
+            issues: (Array.isArray(report.issues) ? report.issues : [])
+              .filter(issue => issue?.type && issue.type !== 'missing_description').map(issue => pick(issue, issueFields)),
+            unmatchedServices: (Array.isArray(report.unmatchedServices) ? report.unmatchedServices : [])
+              .filter(row => row && (row.serviceName || row.name)).map(row => ({
+                ...pick(row, ['serviceName', 'name', 'customerName', 'latestDate', 'count', 'unmatchedServices']),
+                ...(row.example ? { example: pick(row.example, issueFields) } : {})
+              }))
+          };
+        },
+        retainRuntimeDiagnostic(row) {
+          return row?.id && row?.message && Number.isFinite(Date.parse(row.at)) &&
+            (['warning', 'error'].includes(row.tone) || row.meta?.cause === 'unclean_shutdown');
+        },
+        runtimeDiagnosticSignature(row) {
+          return JSON.stringify([row.category, row.tone, row.meta?.dedupeKey || row.message, row.meta?.page]);
+        },
+        compactRuntimeDiagnostics(...sources) {
+          const rows = sources.flatMap(source => Array.isArray(source) ? source : []).filter(this.retainRuntimeDiagnostic);
+          rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+          const seenIds = new Set();
+          const seenSignatures = new Map();
+          const result = [];
+          let bytes = 2; // The opening and closing array brackets.
+          for (const row of rows) {
+            const signature = this.runtimeDiagnosticSignature(row);
+            const time = Date.parse(row.at);
+            if (seenIds.has(row.id) || (seenSignatures.has(signature) && seenSignatures.get(signature) - time < 5 * 60 * 1000)) continue;
+            const entry = { id: row.id, at: row.at, category: row.category, tone: row.tone, message: String(row.message).slice(0, 180), meta: row.meta || {} };
+            if (new Blob([JSON.stringify(entry)]).size > 4096) {
+              // Drop oversized details, not the warning or its most useful triage fields.
+              entry.meta = Object.fromEntries(['cause', 'causeLabel', 'page', 'status', 'dedupeKey', 'heapPercent', 'stallMs', 'dataCount', 'error', 'errorName']
+                .filter(key => ['string', 'number', 'boolean'].includes(typeof row.meta?.[key]))
+                .map(key => [key, typeof row.meta[key] === 'string' ? row.meta[key].slice(0, 180) : row.meta[key]]));
+            }
+            const added = new Blob([JSON.stringify(entry)]).size + (result.length ? 1 : 0);
+            if (bytes + added > RUNTIME_DIAGNOSTIC_BYTE_LIMIT || result.length >= RUNTIME_DIAGNOSTIC_LIMIT) break;
+            seenIds.add(row.id);
+            seenSignatures.set(signature, time);
+            result.push(entry);
+            bytes += added;
+          }
+          return result;
+        },
+        newerCalendarSyncReport(saved, incoming) {
+          return incoming && (!saved || String(incoming.syncedAt) >= String(saved.syncedAt)) ? incoming : saved;
+        },
+        localDiagnosticStore(mode, operation) {
+          return this.withDeviceStores('momohair-local-diagnostics', ['records'], mode,
+            tx => operation(tx.objectStore('records'), tx), { openMs: 3000, transactionMs: 3000 });
+        },
+        initializeLocalDiagnostics() {
+          return Promise.all(Object.keys(LOCAL_DIAGNOSTIC_KEYS).map(id => this.queueLocalDiagnosticRecord(id)));
+        },
+        queueLocalDiagnosticRecord(id, incoming = null) {
+          const task = localDiagnosticQueues[id].then(() => this.saveLocalDiagnosticRecord(id, incoming));
+          localDiagnosticQueues[id] = task.catch(() => {});
+          return task;
+        },
+        async saveLocalDiagnosticRecord(id, incoming) {
+          const key = LOCAL_DIAGNOSTIC_KEYS[id];
+          let raw = null;
+          let legacy = null;
+          try {
+            raw = localStorage.getItem(key);
+            const parsed = safeParse(raw, null);
+            legacy = id === 'calendar' ? this.compactCalendarSyncReport(parsed) : (Array.isArray(parsed) ? parsed : null);
+          } catch (_) {}
+          const combined = (saved, added) => id === 'calendar' ? this.newerCalendarSyncReport(saved, added) : this.compactRuntimeDiagnostics(saved, added);
+          if (this.localDiagnosticUsage[id].unavailable) {
+            const inMemory = id === 'calendar' ? this.syncReport : this.runtimeDiagnostics;
+            if (id === 'calendar' ? inMemory : inMemory.length) incoming = combined(inMemory, incoming);
+          }
+          const reflect = data => {
+            if (id === 'calendar') {
+              this.syncReport = this.newerCalendarSyncReport(data, this.syncReport);
+              if (!this.lastSyncTime && this.syncReport?.syncedAt) {
+                this.lastSyncTime = new Date(this.syncReport.syncedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+              }
+            } else this.runtimeDiagnostics = combined(data, this.runtimeDiagnostics);
+          };
+          try {
+            if (legacy) reflect(combined(legacy, incoming));
+            let written;
+            const record = await this.localDiagnosticStore(incoming || legacy ? 'readwrite' : 'readonly', (store, tx) => {
+              const request = store.get(id);
+              if (incoming || legacy) request.onsuccess = () => {
+                try {
+                  const saved = request.result;
+                  const data = combined(combined(legacy, saved?.data), incoming);
+                  const legacyBytes = legacy ? new Blob([key, raw]).size : (saved?.legacyBytes || 0);
+                  const next = { id, data, legacyBytes };
+                  const json = JSON.stringify(next);
+                  if (JSON.stringify(saved) !== json) {
+                    written = JSON.parse(json); // Convert Vue proxies to plain data for IndexedDB.
+                    store.put(written);
+                  }
+                } catch (_) { tx.abort(); }
+              };
+              return request;
+            });
+            let current = written || record;
+            if (legacy) {
+              // Keep the original unless we can verify the committed record, and never delete a newer legacy write.
+              const verified = await this.localDiagnosticStore('readonly', store => store.get(id));
+              if (verified && JSON.stringify(verified) === JSON.stringify(current) && localStorage.getItem(key) === raw) {
+                localStorage.removeItem(key);
+                if (this.safetyReport) {
+                  const storageBreakdown = this.measureLocalStorage();
+                  this.safetyReport = { ...this.safetyReport, storageBreakdown, storageBytes: storageBreakdown.totalBytes };
+                }
+              }
+              current = verified || current;
+            }
+            reflect(current?.data);
+            this.localDiagnosticUsage[id] = {
+              independentBytes: current ? new Blob([JSON.stringify(current)]).size : 0,
+              legacyBytes: current?.legacyBytes || 0,
+              legacyRetained: localStorage.getItem(key) !== null
+            };
+          } catch (_) {
+            // Optional history may stay in this page's memory. Never retry it into the accounting storage.
+            this.localDiagnosticUsage[id] = { unavailable: true, legacyRetained: raw !== null };
+          }
+        },
         recordRuntimeDiagnostic(category, tone, message, meta = {}) {
+          if (!['warning', 'error'].includes(tone) && meta.cause !== 'unclean_shutdown') return null;
           const entry = {
             id: this.generateStableId('diag'),
             at: new Date().toISOString(),
@@ -3795,17 +3954,11 @@
             message: String(message || '').slice(0, 180),
             meta: this.captureRuntimeContext(meta)
           };
-          this.runtimeDiagnostics = [
-            entry,
-            ...(Array.isArray(this.runtimeDiagnostics) ? this.runtimeDiagnostics : [])
-          ].slice(0, 50);
-          try {
-            localStorage.setItem('momo_runtime_diagnostics', JSON.stringify(this.runtimeDiagnostics));
-          } catch (error) {
-            this.runtimeDiagnostics = this.runtimeDiagnostics.slice(0, 12);
-            try { localStorage.setItem('momo_runtime_diagnostics', JSON.stringify(this.runtimeDiagnostics)); }
-            catch (_) {}
-          }
+          const signature = this.runtimeDiagnosticSignature(entry);
+          if (this.runtimeDiagnostics.some(row => Date.parse(entry.at) - Date.parse(row.at) < 5 * 60 * 1000 &&
+              this.runtimeDiagnosticSignature(row) === signature)) return null;
+          this.runtimeDiagnostics = this.compactRuntimeDiagnostics([entry], this.runtimeDiagnostics);
+          this.queueLocalDiagnosticRecord('runtime', [entry]);
           return entry;
         },
         recordRuntimeAnomaly(category, tone, message, meta = {}, cooldownMs = 60000) {
@@ -3863,6 +4016,7 @@
           return pieces.slice(0, 5).join(' · ');
         },
         runtimeSessionStorageKey() {
+          // A single synchronous checkpoint helps identify an abrupt tab crash on the next launch.
           return 'momo_runtime_session';
         },
         beginRuntimeSession() {
@@ -10437,19 +10591,17 @@
               }));
               report.issues = [...normalizedBackendIssues, ...(report.issues || [])];
               report.quarantined = Array.isArray(quarantinedEvents) ? quarantinedEvents.length : 0;
-              report.quarantinedEvents = Array.isArray(quarantinedEvents) ? quarantinedEvents : [];
-              report.missingDescriptionEvents = missingDescriptionEvents;
               report.skipped += report.quarantined;
               report.warnings += normalizedBackendIssues.filter(issue => issue.severity === 'warning').length;
               this.lastSyncTime = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
                try { localStorage.setItem('momo_last_sync_time', this.lastSyncTime); } catch (_) {}
-              this.syncReport = {
+              this.syncReport = this.compactCalendarSyncReport({
                 ...report,
                 diagnostics: resData.diagnostics || (resData.data && resData.data.diagnostics) || {},
                 syncedAt: new Date().toISOString(),
                 period: `${this.selectedYear}-${this.selectedMonth}`
-              };
-               try { localStorage.setItem('momo_sync_report', JSON.stringify(this.syncReport)); } catch (_) {}
+              });
+              this.queueLocalDiagnosticRecord('calendar', this.syncReport);
               this.clearCalendarSyncError();
               this.markCalendarSyncSuccess(syncOptions);
               this.runIntegrityCheck(false);
