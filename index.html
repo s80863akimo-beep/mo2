@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-expense-delete-sync-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-order-stock-delete-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.06-expense-delete-sync-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.06-order-stock-delete-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-expense-delete-sync-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-order-stock-delete-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1622,14 +1622,14 @@
             </div>
             <div v-if="visibleExpenseDeletionQueue.length" class="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-600">
               <div v-if="visibleExpenseDeletionQueue.some(row => row.state === 'pending')" class="flex items-center justify-between gap-2">
-                <p role="status">{{ expenseDeletionError || (expenseDeletionSyncing ? '正在同步支出刪除…' : '支出已從這台移除，等待自動同步') }}</p>
-                <button v-if="expenseDeletionError && online && authUser" type="button" @click="flushExpenseDeletionQueue" class="min-h-[38px] px-3 rounded-xl border border-slate-200 font-black">重試</button>
+                <p role="status">{{ rowDeletionError || (rowDeletionSyncing ? '正在同步支出刪除…' : '支出已從這台移除，等待自動同步') }}</p>
+                <button v-if="rowDeletionError && online && authUser" type="button" @click="flushRowDeletionQueue" class="min-h-[38px] px-3 rounded-xl border border-slate-200 font-black">重試</button>
               </div>
               <div v-for="row in visibleExpenseDeletionQueue.filter(item => item.state === 'review')" :key="row.id" class="mt-2">
                 <p role="status">{{ row.date }} 的支出在雲端有不同版本或已鎖帳，尚未刪除雲端紀錄。</p>
                 <div class="mt-1 flex flex-wrap gap-2">
-                  <button type="button" @click="reviewExpenseDeletion(row.id)" class="min-h-[38px] px-3 rounded-xl border border-amber-200 font-black">核對雲端版本</button>
-                  <button type="button" @click="reviewExpenseDeletion(row.id, true)" class="min-h-[38px] px-3 rounded-xl border border-slate-200 font-black">取消刪除</button>
+                  <button type="button" @click="reviewRowDeletion('expenses', row.id)" class="min-h-[38px] px-3 rounded-xl border border-amber-200 font-black">核對雲端版本</button>
+                  <button type="button" @click="reviewRowDeletion('expenses', row.id, true)" class="min-h-[38px] px-3 rounded-xl border border-slate-200 font-black">取消刪除</button>
                 </div>
               </div>
             </div>
@@ -1943,6 +1943,20 @@
                 <div class="inventory-overview-label text-[10px] font-black text-slate-400"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use :href="inventorySummary.low + inventorySummary.out ? '#inventory-status-low' : '#inventory-status-ok'"></use></svg><span>需要補貨</span></div>
                 <div class="mt-1 text-base sm:text-xl font-black" :class="inventorySummary.low + inventorySummary.out ? 'text-rose-600' : 'text-emerald-600'">{{ inventorySummary.low + inventorySummary.out }} <span class="text-xs text-slate-400">項</span></div>
                 <div v-if="inventorySummary.out" class="text-[9px] font-bold text-rose-400">其中 {{ inventorySummary.out }} 項缺貨</div>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="visibleInventoryDeletionQueue.length" class="momo-surface rounded-2xl bg-white border border-slate-200 px-4 py-3 text-xs text-slate-600" aria-label="庫存刪除同步">
+            <div v-if="visibleInventoryDeletionQueue.some(row => row.state === 'pending')" class="flex items-center justify-between gap-2">
+              <p role="status">{{ rowDeletionError || (rowDeletionSyncing ? '正在同步庫存刪除…' : '庫存品項已從這台移除，等待自動同步') }}</p>
+              <button v-if="rowDeletionError && online && authUser" type="button" @click="flushRowDeletionQueue" class="min-h-[38px] px-3 rounded-xl border border-slate-200 font-black">重試</button>
+            </div>
+            <div v-for="row in visibleInventoryDeletionQueue.filter(item => item.state === 'review')" :key="row.id" class="mt-2">
+              <p role="status">這個品項的雲端版本已變更，尚未刪除。</p>
+              <div class="mt-1 flex flex-wrap gap-2">
+                <button type="button" @click="reviewRowDeletion('inventory', row.id)" class="min-h-[38px] px-3 rounded-xl border border-amber-200 font-black">核對雲端版本</button>
+                <button type="button" @click="reviewRowDeletion('inventory', row.id, true)" class="min-h-[38px] px-3 rounded-xl border border-slate-200 font-black">取消刪除</button>
               </div>
             </div>
           </section>
@@ -4261,9 +4275,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.06-expense-delete-sync-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.06-order-stock-delete-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.06-expense-delete-sync-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.06-order-stock-delete-1"></script>
 </body>
 </html>
