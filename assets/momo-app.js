@@ -12473,6 +12473,9 @@
             this.persistCloudBackupWork(owner, {
               owner, kind: manual ? 'manual' : 'auto', id: this.generateStableId('cloudbackup'), attempts: 0, dueAt: Date.now() + 2000
             });
+          } else if (!manual && existing.attempts > 0 && !existing.followUp) {
+            // A cloud upload can finish while the current backup request is still being confirmed.
+            this.persistCloudBackupWork(owner, { ...existing, followUp: true });
           }
           this.scheduleCloudBackupWork();
           return true;
@@ -12522,15 +12525,17 @@
             } catch (_) { result = false; }
           } else result = await this.createCloudBackupForWork(attempt, { silent });
           if (this.authUser?.id !== owner) return false;
-          if (this.readCloudBackupWork(owner)?.id === attempt.id) {
-            if (result?.deferUntil) this.persistCloudBackupWork(owner, { ...job, attempts: 0, dueAt: result.deferUntil, waitUntil: result.deferUntil });
+          const latest = this.readCloudBackupWork(owner);
+          if (latest?.id === attempt.id) {
+            if (result?.deferUntil) this.persistCloudBackupWork(owner, { ...latest, followUp: false, attempts: 0, dueAt: result.deferUntil, waitUntil: result.deferUntil });
             else if (result === true || (attempt.kind !== 'manual' && !this.automaticCloudBackup)) {
               this.persistCloudBackupWork(owner, null, attempt.id);
               this.backupWaitUntil = null;
+              if (result === true && latest.followUp) this.queueCloudBackup();
             }
             else {
               const delay = CLOUD_BACKUP_RETRY_DELAYS[Math.min(attempt.attempts - 1, CLOUD_BACKUP_RETRY_DELAYS.length - 1)];
-              this.persistCloudBackupWork(owner, { ...attempt, dueAt: Date.now() + delay });
+              this.persistCloudBackupWork(owner, { ...latest, dueAt: Date.now() + delay });
             }
           }
           this.scheduleCloudBackupWork();

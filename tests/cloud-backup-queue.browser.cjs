@@ -45,6 +45,7 @@ async function wireFixture(page) {
         }
         state.backups[requestId]=result;
         save(state);
+        if(window.onBackupPost) window.onBackupPost();
         if (state.posts===2) throw Error('simulated response lost after backup commit');
         return [result];
       }
@@ -183,6 +184,24 @@ async function wireFixture(page) {
     const settings=page.getByRole('region',{name:'儲存與備份設定'});
     await settings.waitFor();
     assert.equal(await settings.getByRole('switch',{name:'這台裝置的自動雲端備份'}).getAttribute('aria-checked'),'false');
+    await page.clock.fastForward(24*60*60*1000);
+    const duringBackup=await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      app.setAutomaticCloudBackup(true);
+      app.orders[0].amount=900;
+      app.queueCloudBackup();
+      const first=app.readCloudBackupWork().id;
+      window.onBackupPost=()=>{
+        window.onBackupPost=null;
+        app.orders[0].amount=910;
+        app.queueCloudBackup();
+      };
+      const ok=await app.runQueuedCloudBackup({now:true});
+      const followUp=app.readCloudBackupWork()?.id;
+      await app.runQueuedCloudBackup({now:true});
+      return {ok,newRequest:!!followUp&&followUp!==first,posts:window.fixtureServer().posts,status:app.backupStatus};
+    });
+    assert.deepEqual(duringBackup,{ok:true,newRequest:true,posts:5,status:'deferred'});
     assert.deepEqual(blockedWrites,[]);
     console.log('Confirmed accounting upload precedes backup; retries survive reload and do not repeat confirmed writes in '+browserName);
   } finally {await browser.close();}
