@@ -252,7 +252,11 @@ let loseLedgerResponse = false;
     assert.deepEqual(rows.prepaid_ledger.map(row=>row.signed_amount),[-200,200]);
     const lastLedgerAttempt=ledgerWrites.filter(row=>row.id!=='entry-original').length;
     await phone.reload();
-    await phone.waitForFunction(()=>window.__MOMO_QA_APP__?.cloudReady && !window.__MOMO_QA_APP__?.cloudPendingWrite);
+    const waitForSettled=()=>phone.waitForFunction(()=>{
+      const app=window.__MOMO_QA_APP__;
+      return app?.cloudReady && app.cloudStatus==='synced' && !app.authLoading && !app.deviceRecoveryBusy && !app.cloudPendingWrite;
+    });
+    await waitForSettled();
     assert.equal(ledgerWrites.filter(row=>row.id!=='entry-original').length,lastLedgerAttempt);
     assert.deepEqual(rows.prepaid_ledger.map(row=>row.signed_amount),[-200,200]);
 
@@ -267,14 +271,18 @@ let loseLedgerResponse = false;
 
     await removeOrder('locked-order',true);
     await phone.reload();
-    await phone.waitForFunction(()=>window.__MOMO_QA_APP__?.cloudReady && !window.__MOMO_QA_APP__?.cloudPendingWrite);
+    await waitForSettled();
     const locked=rows.orders.find(row=>row.id==='locked-order');
     assert.equal(locked.sync_status,'active');
     const corrections=rows.orders.filter(row=>row.correction_for_order_id==='locked-order');
     assert.equal(corrections.length,1);
     assert.equal(corrections[0].amount,-400);
-    await phone.evaluate(()=>window.__MOMO_QA_APP__.deleteOrder('locked-order'));
-    await phone.getByText('這筆鎖帳原單已建立刪除沖銷，不會重複建立。',{exact:true}).waitFor();
+    assert.deepEqual(await phone.evaluate(()=>{
+      const app=window.__MOMO_QA_APP__;
+      const original=app.orders.find(row=>row.id==='locked-order');
+      return {blocked:app.createLockedOrderDeleteCorrection(original)===false, confirmationShown:app.confirmModal.show,
+        correctionCount:app.orders.filter(row=>row.correctionForOrderId==='locked-order').length};
+    }),{blocked:true,confirmationShown:false,correctionCount:1});
     assert.equal(rows.orders.filter(row=>row.correction_for_order_id==='locked-order').length,1);
     console.log('Expense, inventory and order deletion: independent sync, rollback, restart, conflict, locked correction and exactly-once fixture reversal passed ('+engineName+')');
   } finally { await browser.close(); }
