@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.05-storage-protection-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-quiet-backups-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.05-storage-protection-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.06-quiet-backups-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.05-storage-protection-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-quiet-backups-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3292,7 +3292,7 @@
                   <span class="block text-base font-black text-slate-800">備份與還原</span>
                 </div>
                 <span class="safety-maintenance-summary-detail block mt-0.5 text-[10px] font-bold text-slate-400">
-                  下載備份檔、從檔案還原、雲端備份與本機快照
+                  儲存用量、自動備份設定、備份檔與還原
                 </span>
               </div>
               <span class="safety-maintenance-chevron" :class="safetyMaintenanceSection === 'maintenance' ? 'is-open' : ''" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
@@ -3300,6 +3300,31 @@
 
             <div v-if="safetyMaintenanceSection === 'maintenance'" id="safety-maintenance-hub" class="safety-maintenance-body border-t border-slate-100">
               <div class="safety-maintenance-view">
+                <section class="px-4 py-4 sm:px-6 border-b border-slate-100" aria-label="儲存與備份設定">
+                  <h3 class="font-black text-base text-slate-800">儲存與備份設定</h3>
+                  <dl class="grid gap-2 sm:grid-cols-2 mt-3 text-xs">
+                    <div class="rounded-xl bg-slate-50 px-3 py-3">
+                      <dt class="font-black text-slate-700">本機帳目儲存區 · 約 {{ localStorageUsageText }}</dt>
+                      <dd class="mt-1 text-slate-500">{{ localStorageBreakdownText }}</dd>
+                    </div>
+                    <div class="rounded-xl bg-slate-50 px-3 py-3">
+                      <dt class="font-black text-slate-700">獨立的本機快照空間</dt>
+                      <dd class="mt-1 text-slate-500">{{ localBackupSpaceText }}（不含還原前保護副本）</dd>
+                    </div>
+                  </dl>
+                  <div class="flex items-center justify-between gap-3 mt-4">
+                    <div>
+                      <h4 id="automatic-backup-label" class="text-sm font-black text-slate-800">這台裝置的自動雲端備份</h4>
+                      <p class="mt-1 text-xs text-slate-500">帳目同步後有變更才備份，每天最多一份。關閉不影響帳目同步或手動備份。</p>
+                    </div>
+                    <button type="button" role="switch" aria-labelledby="automatic-backup-label" :aria-checked="automaticCloudBackup ? 'true' : 'false'"
+                            @click="setAutomaticCloudBackup(!automaticCloudBackup)" class="min-h-[44px] px-4 rounded-xl border text-xs font-black shrink-0"
+                            :class="automaticCloudBackup ? 'bg-emerald-50 border-emerald-100 text-emerald-700' : 'bg-slate-50 border-slate-200 text-slate-600'">
+                      {{ automaticCloudBackup ? '開啟' : '關閉' }}
+                    </button>
+                  </div>
+                  <p v-if="backupStatus === 'deferred'" class="mt-2 text-xs text-slate-500" role="status">{{ backupSummaryText }}</p>
+                </section>
                 <section class="px-4 py-4 sm:px-6 border-b border-slate-100">
                   <h3 class="font-black text-base text-slate-800">備份檔案</h3>
                   <p class="mt-1 text-xs text-slate-500">選檔後先預覽；確認還原才會變更本機資料。</p>
@@ -3324,7 +3349,6 @@
                 <p class="text-[10px] font-bold text-slate-400 mt-0.5">
                   {{ cloudBackupSummary.detail }}
                   <span v-if="cloudBackupsLoadedAt"> · 最後刷新 {{ formatDateTime(cloudBackupsLoadedAt) }}</span>
-                  <span v-if="cloudBackupRetentionMessage"> · {{ cloudBackupRetentionMessage }}</span>
                 </p>
               </div>
               <div class="grid grid-cols-2 gap-2 lg:w-[260px]">
@@ -3339,7 +3363,7 @@
                         :disabled="backupStatus === 'saving' || cloudBackupStatus === 'restoring'"
                         :aria-busy="backupStatus === 'saving' ? 'true' : 'false'"
                         class="momo-state-button min-h-[38px] rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 text-[11px] font-black disabled:opacity-40">
-                  {{ backupStatus === 'saving' ? '建立中…' : ['retrying', 'error'].includes(backupStatus) ? '重試備份' : '建立雲端備份' }}
+                  {{ backupStatus === 'saving' ? '建立中…' : ['retrying', 'error'].includes(backupStatus) ? '重試備份' : '手動建立雲端備份' }}
                 </button>
                 <button v-else-if="cloudRestorePending"
                         @click="reloadCloudData(true)"
@@ -3401,14 +3425,14 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18h10a4 4 0 0 0 .7-7.9A6 6 0 0 0 6.2 8.5 4.5 4.5 0 0 0 7 18Z"></path><path d="M12 12v6M9.5 14.5 12 12l2.5 2.5"></path></svg>
                 </span>
                 <div class="momo-empty-title">尚無雲端備份</div>
-                <p class="momo-empty-description">建立雲端後，系統會保存今日正式備份。</p>
+                <p class="momo-empty-description">可手動建立備份；日常記帳和同步不必先備份。</p>
               </div>
             </div>
             <div v-else class="safety-backup-list divide-y divide-slate-100">
               <div v-for="backup in visibleCloudBackupRows" :key="'cloud-backup-' + backup.id + '-' + backup.backupDate" class="safety-backup-row px-4 py-3 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-sm font-black text-slate-800">正式雲端備份 · {{ formatBackupTime(backup.createdAt, backup.backupDate) }}</span>
+                    <span class="text-sm font-black text-slate-800">{{ backup.integrity.backup_kind === 'manual-v1' ? '手動備份' : backup.integrity.backup_kind === 'automatic-daily-v1' ? '自動備份' : '既有備份' }} · {{ formatBackupTime(backup.createdAt, backup.backupDate) }}</span>
                     <span class="px-2 py-0.5 rounded-full text-[9px] font-black" :class="statusToneClasses(backup.tone)">
                       {{ backup.integrityStatus === 'ok' ? '檢查正常' : backup.errorCount ? `${backup.errorCount} 錯誤` : `${backup.warningCount || 0} 提醒` }}
                     </span>
@@ -3438,9 +3462,12 @@
                   </button>
                 </div>
               </div>
-              <div v-if="cloudBackupRows.length > 5" class="safety-backup-footer px-4 py-3 text-center">
-                <button @click="safetyShowAllCloudBackups = !safetyShowAllCloudBackups" class="min-h-[36px] px-4 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">
-                  {{ safetyShowAllCloudBackups ? '收合雲端備份' : `查看全部 ${cloudBackupRows.length} 份` }}
+              <div v-if="cloudBackupRows.length > 5 || cloudBackupsNextId" class="safety-backup-footer px-4 py-3 text-center">
+                <button v-if="cloudBackupRows.length > 5" @click="safetyShowAllCloudBackups = !safetyShowAllCloudBackups" class="min-h-[36px] px-4 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">
+                  {{ safetyShowAllCloudBackups ? '收合雲端備份' : `展開已載入的 ${cloudBackupRows.length} 份` }}
+                </button>
+                <button v-if="cloudBackupsNextId" @click="fetchCloudBackupList({ append: true, silent: false })" class="min-h-[36px] px-4 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-black">
+                  讀取更早的雲端備份
                 </button>
               </div>
             </div>
@@ -3453,7 +3480,7 @@
                 <p class="text-[10px] font-bold text-slate-400 mt-0.5">{{ backupSnapshotSummary.detail }}</p>
               </div>
               <div class="flex flex-wrap gap-2">
-                <button @click="createLocalBackupSnapshot('manual', { silent: false, force: true })" :disabled="localSnapshotBusy" class="min-h-[36px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black disabled:opacity-50">新增</button>
+                <button @click="createLocalBackupSnapshot('manual', { silent: false, force: true })" :disabled="localSnapshotBusy" class="min-h-[36px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black disabled:opacity-50">手動新增</button>
               </div>
             </div>
 
@@ -3468,7 +3495,7 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"></rect><path d="M8 8h8M8 12h8M8 16h5"></path></svg>
                 </span>
                 <div class="momo-empty-title">尚無本機快照</div>
-                <p class="momo-empty-description">完成打烊、更正、儲值沖銷或月結匯出後會自動留下快照。</p>
+                <p class="momo-empty-description">需要時可手動建立。不會因日常編輯或匯出多存一份。</p>
               </div>
             </div>
             <div v-else class="safety-backup-list divide-y divide-slate-100">
@@ -3506,16 +3533,16 @@
 
               <div class="safety-backup-policy grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 border-t border-slate-100">
                 <div class="p-4">
-                  <div class="text-xs font-black text-slate-700">自動快照</div>
-                  <p class="mt-1 text-[11px] font-bold text-slate-400 leading-relaxed">打烊、鎖帳更正、儲值沖銷、月結匯出、價目表更新與資料還原。</p>
+                  <div class="text-xs font-black text-slate-700">帳目同步</div>
+                  <p class="mt-1 text-[11px] font-bold text-slate-400 leading-relaxed">同步更新的是正在使用的帳，不會每同步一次就存一份新檔。</p>
                 </div>
                 <div class="p-4">
                   <div class="text-xs font-black text-slate-700">還原保護</div>
                   <p class="mt-1 text-[11px] font-bold text-slate-400 leading-relaxed">每次還原前會先建立保護快照。</p>
                 </div>
                 <div class="p-4">
-                  <div class="text-xs font-black text-slate-700">保留規則</div>
-                  <p class="mt-1 text-[11px] font-bold text-slate-400 leading-relaxed">本機保留 10 份；雲端保留近 14 天及每月最後一份。</p>
+                  <div class="text-xs font-black text-slate-700">既有備份</div>
+                  <p class="mt-1 text-[11px] font-bold text-slate-400 leading-relaxed">保留既有備份，不自動刪除。刪除本機快照時，須逐份確認，不影響正式帳。</p>
                 </div>
               </div>
 
@@ -4211,9 +4238,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.05-storage-protection-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.06-quiet-backups-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.05-storage-protection-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.06-quiet-backups-1"></script>
 </body>
 </html>

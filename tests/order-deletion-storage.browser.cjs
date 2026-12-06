@@ -63,8 +63,6 @@ const keys = ['momo_orders','momo_customers','momo_prepaidLedger','momo_operatio
       window.protectedWritesBlocked=false;
       const marker=()=>localStorage.getItem('momo_restore_in_progress');
       app.queueCloudSync=(_,options)=>window.effects.push(['sync',!marker(),!!options.pendingStored]);
-      app.maybeCreateAutoSnapshotForOperation=log=>window.effects.push(['snapshot',!marker(),log.action]);
-      app.maybeCreateCloudBackupForOperation=log=>window.effects.push(['backup',!marker(),log.action]);
       const {setItem,removeItem}=Storage.prototype;
       const size=store=>Object.values(store).reduce((sum,value)=>sum+value.length,0);
       const quota=size(localStorage)+5000;
@@ -119,7 +117,7 @@ const keys = ['momo_orders','momo_customers','momo_prepaidLedger','momo_operatio
     assert.equal(JSON.parse(cancelled.momo_operation_logs)[0].action,'order_delete');
     assert.equal(JSON.parse(cancelled.momo_operation_logs)[0].meta.orderId,'debit-a');
     const initialEffects=await page.evaluate(()=>window.effects);
-    assert.deepEqual(initialEffects,[['sync',true,true],['snapshot',true,'order_delete'],['backup',true,'order_delete']]);
+    assert.deepEqual(initialEffects,[['sync',true,true]]);
     assert.equal(await page.evaluate(()=>window.markers.length===1&&window.markers.every(([version,length])=>version===2&&length<512)),true);
 
     await page.evaluate(()=>{
