@@ -77,7 +77,7 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   const resolver = {
     ...cloudContext, cloudReceiveReview:{}, fetchCloudSnapshot:async()=>casSnapshot,
     canResolveCloudConflict:appMethod('canResolveCloudConflict'),
-    clearQueuedCloudSync(){}, generateStableId:()=> 'fixture', showToast(){},
+    clearQueuedCloudSync(){}, generateStableId:()=> 'fixture', showToast(){}, isDateLocked:()=>false,
     editableCloudBody:appMethod('editableCloudBody'),
     async archiveCloudReview(id, json) { assert.match(id,/^momo_cloud_review_owner_/); assert.match(json,/"amount":400/); savedReviews.push(id); },
     cloudRequest:async (table, opt)=>{casCalls.push([table,opt]); return [{...localExpense,version:5}];},

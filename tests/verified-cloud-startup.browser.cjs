@@ -1,4 +1,4 @@
-// Exercises real app startup against a fully mocked, read-only Supabase instance.
+// Exercises real app startup and per-row uploads against a disposable Supabase fixture.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const browserName = process.env.MOMO_BROWSER || 'chromium';
@@ -25,7 +25,7 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
       const req=route.request(),url=new URL(req.url());
       if(req.method()!=='GET'){
         const table=url.pathname.split('/').at(-1);
-        if(allowEdits && req.method()==='POST' && ['expenses','orders','customers'].includes(table) && url.pathname.startsWith('/cloud-fixture/rest/v1/')) {
+        if(allowEdits && req.method()==='POST' && ['expenses','orders','customers','inventory'].includes(table) && url.pathname.startsWith('/cloud-fixture/rest/v1/')) {
           assert.equal(req.headers().authorization,'Bearer fixture-access');
           assert.equal(url.searchParams.get('on_conflict'),'id');
           assert.match(req.headers().prefer,/ignore-duplicates/);
@@ -38,10 +38,10 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
           }
           return route.fulfill({json:confirmed});
         }
-        const row=tableRows.orders[0];
         if(allowEdits && req.method()==='PATCH' && url.pathname==='/cloud-fixture/rest/v1/orders'){
           assert.equal(url.searchParams.get('owner_id'),'eq.'+owner);
-          assert.equal(url.searchParams.get('id'),'eq.'+row.id);
+          const row=tableRows.orders.find(row=>url.searchParams.get('id')==='eq.'+row.id);
+          assert.ok(row);
           const expected=Number(url.searchParams.get('version')?.slice(3));
           const changed=expected===row.version;
           writes.push({table:'orders',version:expected,amount:req.postDataJSON().amount,changed});
@@ -223,9 +223,9 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
     assert.equal(tableRows.orders[0].amount,1080);
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('momo_orders'))[0].amount),990);
     assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.showLocalOrdersDuringReview),true);
-    await page.getByRole('button',{name:'上傳本機這一筆'}).waitFor();
+    await page.getByRole('button',{name:'用這台的版本覆蓋雲端這一筆'}).waitFor();
     assert.equal(await page.getByRole('button',{name:'使用雲端覆蓋這台'}).count(),0);
-    await page.getByRole('button',{name:'上傳本機這一筆'}).click();
+    await page.getByRole('button',{name:'用這台的版本覆蓋雲端這一筆'}).click();
     await page.getByRole('button',{name:'確認，只處理這筆'}).click();
     await page.waitForFunction(()=>{
       const app=window.__MOMO_QA_APP__;
@@ -298,6 +298,72 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
     await page.evaluate(()=>window.__MOMO_QA_APP__.retryDeviceCloudSync());
     assert.equal(writes.filter(row=>row.id===newOrder).length,1);
     assert.equal(tableRows.orders.filter(row=>row.id===newOrder).length,1);
-    console.log('Verified startup and actual ordinary uploads without a restart proof; independent cloud edits and retry deduplication preserved in '+browserName);
+    assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.cloudReceiveReview.pendingConflict),null,
+      'Do not offer overwrite choices for an old difference with no evidence of a local edit');
+
+    // Set up a previously synced Calendar row. There is a real disagreement on an expense,
+    // but it must not hold up the Calendar order edit or an unrelated inventory creation.
+    tableRows.orders.push({...tableRows.orders[0],id:'fixture-calendar',source:'google_calendar',source_event_id:'fixture-event',
+      external_order_id:'CAL123',sync_status:'active',amount:650,version:1});
+    const inventoryId=await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      while(app.cloudStatus==='loading') await new Promise(resolve=>setTimeout(resolve,30));
+      const at=new Date().toISOString();
+      const fixture=await app.fetchCloudSnapshot();
+      if(!await app.receiveCloudSnapshot(fixture,{establishAt:at})) throw Error('Fixture baseline not established');
+      Object.assign(app,{cloudReceiveReview:null,cloudReady:true,cloudLastSync:at,online:false});
+      await app.cloudStartupProofStore('readwrite',store=>store.delete(app.cloudStartupProofId(app.authUser.id)));
+      const calendar=app.orders.find(row=>row.id==='fixture-calendar');
+      app.orderEditDraft(calendar).amount=720;
+      if(!await app.saveOrderDraft(calendar)) throw Error('Calendar edit did not save: '+app.toast.message);
+      const expense=app.expenses.find(row=>row.id==='fixture-expense');
+      app.beginExpenseDraft(expense).amount=280;
+      if(!app.saveExpenseDraft(expense)) throw Error('Conflicting local edit did not save');
+      Object.assign(app.newInventory,{name:'手機新增測試品',stock:2,notes:''});
+      await app.addInventoryItem();
+      return app.inventory.find(row=>row.name==='手機新增測試品').id;
+    });
+    Object.assign(tableRows.expenses[0],{amount:390,version:4});
+    const beforeIndependent=writes.length;
+    await page.reload();
+    await page.waitForFunction(()=>window.__MOMO_QA_APP__?.cloudReceiveReview?.pendingConflict?.key==='fixture-expense');
+    assert.deepEqual(writes.slice(beforeIndependent),[
+      {table:'inventory',id:inventoryId,amount:undefined,method:'POST',changed:true},
+      {table:'orders',version:1,amount:720,changed:true}
+    ]);
+    assert.equal(tableRows.orders.find(row=>row.id==='fixture-calendar').external_order_id,'CAL123');
+    assert.equal(tableRows.expenses[0].amount,390);
+    assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.expenses.find(row=>row.id==='fixture-expense').amount),280);
+    await page.evaluate(()=>{window.__MOMO_QA_APP__.activeTab='orders';});
+    await page.getByRole('button',{name:'比較這一筆'}).click();
+    await page.getByRole('button',{name:'採用雲端這一筆'}).click();
+    await page.getByRole('button',{name:'確認，只處理這筆'}).click();
+    await page.waitForFunction(()=>{
+      const app=window.__MOMO_QA_APP__;
+      return app?.cloudReady && !app.cloudPendingWrite && !app.cloudConflict && app.expenses.find(row=>row.id==='fixture-expense')?.amount===390;
+    });
+    assert.equal(writes.length,beforeIndependent+2);
+
+    // In a running app, encountering a conflicting order first must still send another row.
+    Object.assign(tableRows.orders[0],{amount:1110,version:9});
+    const beforeOnline=writes.length;
+    await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      app.orders.find(row=>row.id==='fixture-order').amount=1100;
+      await app.saveOrders();
+      const expense=app.expenses.find(row=>row.id==='fixture-expense');
+      app.beginExpenseDraft(expense).amount=410;
+      if(!app.saveExpenseDraft(expense)) throw Error('Online expense edit did not save');
+      app.clearQueuedCloudSync();
+      await app.pushCloudSnapshot();
+    });
+    assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.cloudConflict?.key), 'fixture-order', JSON.stringify(writes.slice(beforeOnline)));
+    assert.deepEqual(writes.slice(beforeOnline),[
+      {table:'orders',version:8,amount:1100,changed:false},
+      {table:'expenses',id:'fixture-expense',version:4,amount:410,method:'PATCH',changed:true}
+    ]);
+    assert.equal(tableRows.orders[0].amount,1110);
+    assert.equal(tableRows.expenses[0].amount,410);
+    console.log('Verified independent uploads and single-row decisions in '+browserName);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
