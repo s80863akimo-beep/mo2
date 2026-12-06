@@ -10,6 +10,8 @@
 
 全新專案使用主 schema 建立帳目資料後，再套用 `supabase/migrations/20261205100356_cloud_sync_markers.sql` 開啟輕量同步檢查。不安裝這個附加 migration 也能同步，但前端會沿用逐表檢查。
 
+啟用安靜備份的前端前，先套用 `supabase/migrations/20261206011334_quiet_automatic_backup_limit.sql`。這個索引只限制 `automatic-daily-v1` 自動備份每個帳號、每個台北日期最多一份；不修改或刪除既有備份，不限制手動備份。
+
 ## 已有資料的舊專案
 
 先完成一份可下載的 JSON 備份，再依尚未執行過的功能順序補跑：

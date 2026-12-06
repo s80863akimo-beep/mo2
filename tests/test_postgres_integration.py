@@ -95,6 +95,9 @@ class PostgresIntegrityIntegrationTests(unittest.TestCase):
         marker_sql = (ROOT / "supabase/migrations/20261205100356_cloud_sync_markers.sql").read_text(encoding="utf-8")
         cls.connection.execute(marker_sql)
         cls.connection.execute(marker_sql)
+        backup_policy = (ROOT / "supabase/migrations/20261206011334_quiet_automatic_backup_limit.sql").read_text(encoding="utf-8")
+        cls.connection.execute(backup_policy)
+        cls.connection.execute(backup_policy)
 
     def test_cloud_markers_cover_writes_and_are_read_only_by_owner(self):
         conn = self.connection
@@ -567,6 +570,26 @@ class PostgresIntegrityIntegrationTests(unittest.TestCase):
                 (Jsonb({"sequence": 99}), backups[0][0]),
             )
         self.assertEqual(context.exception.sqlstate, "55000")
+
+    def test_automatic_backup_limit_only_covers_new_automatic_rows_per_owner_day(self):
+        conn = self.connection
+        other = uuid.uuid4()
+        conn.execute("insert into auth.users (id) values (%s)", (other,))
+        insert = """insert into public.data_backups (owner_id, backup_date, payload, integrity)
+                    values (%s, %s, %s, %s) returning id"""
+        day = "2026-07-05"
+        auto = Jsonb({"backup_kind": "automatic-daily-v1"})
+        manual = Jsonb({"backup_kind": "manual-v1"})
+        first = conn.execute(insert, (self.owner_id, day, Jsonb({"first": True}), auto)).fetchone()[0]
+        with self.assertRaises(psycopg.errors.UniqueViolation) as duplicate:
+            conn.execute(insert, (self.owner_id, day, Jsonb({"first": False}), auto))
+        self.assertEqual(duplicate.exception.diag.constraint_name, "momo_one_automatic_backup_per_day")
+        conn.execute(insert, (other, day, Jsonb({}), auto))
+        conn.execute(insert, (self.owner_id, "2026-07-06", Jsonb({}), auto))
+        conn.execute(insert, (self.owner_id, day, Jsonb({}), manual))
+        conn.execute(insert, (self.owner_id, day, Jsonb({}), manual))
+        conn.execute(insert, (self.owner_id, day, Jsonb({}), Jsonb({})))
+        self.assertEqual(conn.execute("select payload from public.data_backups where id = %s", (first,)).fetchone()[0], {"first": True})
 
     def test_expense_payment_and_closeout_cash_fields_are_constrained(self):
         expense_id = f"{self.prefix}-expense"
