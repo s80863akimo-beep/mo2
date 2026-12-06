@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-automatic-device-sync-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-expense-delete-sync-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.06-automatic-device-sync-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.06-expense-delete-sync-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-automatic-device-sync-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-expense-delete-sync-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1619,6 +1619,19 @@
                 <div class="text-2xl sm:text-3xl font-black tabular-nums text-slate-800">NT$ {{ formatNumber(expensesSummary.total) }}</div>
               </div>
               <button type="button" @click="showExpenseForm = true" class="momo-command-primary min-h-[44px] shrink-0 px-4 rounded-xl bg-slate-900 text-white text-xs font-black">＋記支出</button>
+            </div>
+            <div v-if="visibleExpenseDeletionQueue.length" class="mt-3 border-t border-slate-100 pt-3 text-xs text-slate-600">
+              <div v-if="visibleExpenseDeletionQueue.some(row => row.state === 'pending')" class="flex items-center justify-between gap-2">
+                <p role="status">{{ expenseDeletionError || (expenseDeletionSyncing ? '正在同步支出刪除…' : '支出已從這台移除，等待自動同步') }}</p>
+                <button v-if="expenseDeletionError && online && authUser" type="button" @click="flushExpenseDeletionQueue" class="min-h-[38px] px-3 rounded-xl border border-slate-200 font-black">重試</button>
+              </div>
+              <div v-for="row in visibleExpenseDeletionQueue.filter(item => item.state === 'review')" :key="row.id" class="mt-2">
+                <p role="status">{{ row.date }} 的支出在雲端有不同版本或已鎖帳，尚未刪除雲端紀錄。</p>
+                <div class="mt-1 flex flex-wrap gap-2">
+                  <button type="button" @click="reviewExpenseDeletion(row.id)" class="min-h-[38px] px-3 rounded-xl border border-amber-200 font-black">核對雲端版本</button>
+                  <button type="button" @click="reviewExpenseDeletion(row.id, true)" class="min-h-[38px] px-3 rounded-xl border border-slate-200 font-black">取消刪除</button>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -4248,9 +4261,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.06-automatic-device-sync-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.06-expense-delete-sync-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.06-automatic-device-sync-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.06-expense-delete-sync-1"></script>
 </body>
 </html>
