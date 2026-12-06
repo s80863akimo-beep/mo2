@@ -98,7 +98,7 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
     customers:[],orders:[{id:'must-stay'}],expenses:[{id:'expense-1',amount:250},{id:'other-local',amount:800}],
     prepaidLedger:[], inventory:[], crmNotes:{}, crmFormulas:{}, closeoutRecords:{}, servicesConfig:[],
     cloudPrepaidLocalRow:appMethod('cloudPrepaidLocalRow'),
-    pendingExpenseIds:()=>new Set(),
+    pendingRowDeletionIds:()=>new Set(),
     cloudExpenseLocalRow:appMethod('cloudExpenseLocalRow',{MomoCore:require('../assets/momo-core.js')}),
     buildBusinessStorageEntries(){return [['expenses', JSON.stringify(this.expenses)]];},
     captureCloudBaseline:()=>assert.fail('Single pull must not reset the baseline')

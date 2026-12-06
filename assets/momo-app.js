@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.06-expense-delete-sync-1';
+    const APP_VERSION = '2026.12.06-order-stock-delete-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -22,8 +22,10 @@
     const ORDERS_PAGE_DAY_BATCH = 14;
     const CALENDAR_WRITE_KEYS = ['momo_orders', 'momo_customers', 'momo_prepaidLedger', 'momo_data_schema_version', 'momo_cloud_pending_write'];
     const ORDER_WRITE_KEYS = [...CALENDAR_WRITE_KEYS, 'momo_operation_logs'];
-    const EXPENSE_DELETE_QUEUE_KEY = 'momo_pending_expense_deletes';
-    const EXPENSE_DELETE_WRITE_KEYS = ['momo_expenses', EXPENSE_DELETE_QUEUE_KEY];
+    const ROW_DELETE_QUEUE_KEY = 'momo_pending_expense_deletes'; // Keep existing queued expenses readable across updates.
+    const EXPENSE_DELETE_WRITE_KEYS = ['momo_expenses', ROW_DELETE_QUEUE_KEY];
+    const INVENTORY_DELETE_WRITE_KEYS = ['momo_inventory', ROW_DELETE_QUEUE_KEY];
+    const MANUAL_ORDER_CANCELLATION_SOURCE = 'manual_cancelled';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
     const MomoCore = window.MomoCore;
 
@@ -135,11 +137,11 @@
           showMobileMorePages: false,
           orders: [],
           expenses: [],
-          expenseDeletionQueue: safeParse(localStorage.getItem(EXPENSE_DELETE_QUEUE_KEY), []),
-          expenseDeletionReceipts: markRaw(new Map()),
-          expenseDeletionSyncing: false,
-          expenseDeletionTimer: null,
-          expenseDeletionError: '',
+          rowDeletionQueue: safeParse(localStorage.getItem(ROW_DELETE_QUEUE_KEY), []),
+          rowDeletionReceipts: markRaw(new Map()),
+          rowDeletionSyncing: false,
+          rowDeletionTimer: null,
+          rowDeletionError: '',
           inventory: [],
           customers: [],
           prepaidLedger: [],
@@ -824,9 +826,15 @@
           if (this.cloudPendingWrite) return '本機有尚未上傳的修改';
           return '';
         },
+        visibleRowDeletionQueue() {
+          const owner = this.authUser?.id || this.rowDeletionOwner();
+          return Array.isArray(this.rowDeletionQueue) ? this.rowDeletionQueue.filter(row => row?.owner === owner) : [];
+        },
         visibleExpenseDeletionQueue() {
-          const owner = this.authUser?.id || this.expenseDeleteOwner();
-          return Array.isArray(this.expenseDeletionQueue) ? this.expenseDeletionQueue.filter(row => row?.owner === owner) : [];
+          return this.visibleRowDeletionQueue.filter(row => (row.table || 'expenses') === 'expenses');
+        },
+        visibleInventoryDeletionQueue() {
+          return this.visibleRowDeletionQueue.filter(row => row.table === 'inventory');
         },
         syncStageRows() {
           const time = value => value ? this.formatDateTime(value) : '尚無紀錄';
@@ -3442,7 +3450,7 @@
               });
             })
             .finally(() => {
-              this.scheduleExpenseDeletionSync();
+              this.scheduleRowDeletionSync();
               this.scheduleInitialCalendarAutoSync();
               this.applyLocalRuntimeMonitorQaRoute();
             });
@@ -3454,7 +3462,7 @@
           if (this.storageRecoveryBlocked) return;
           if (this.cloudPendingWrite) this.retryDeviceCloudSync();
           else this.checkRemoteVersions();
-          this.scheduleExpenseDeletionSync();
+          this.scheduleRowDeletionSync();
           this.scheduleCloudBackupWork();
           if (this.calendarSyncFallbackActive && !this.calendarSyncRetryTimer) {
             this.scheduleCalendarSyncRetry({ automatic: true, silent: true, retryAttempt: 0 }, 1500, '網路連線已恢復');
@@ -3502,7 +3510,7 @@
         if (desktopListMedia.removeEventListener) desktopListMedia.removeEventListener('change', this.updateDesktopListLayout);
         else desktopListMedia.removeListener(this.updateDesktopListLayout);
         this.stopRuntimeMonitoring();
-        if (this.expenseDeletionTimer) clearTimeout(this.expenseDeletionTimer);
+        if (this.rowDeletionTimer) clearTimeout(this.rowDeletionTimer);
           if (this.cloudUploadRetryTimer) clearTimeout(this.cloudUploadRetryTimer);
         if (this.cloudVersionPollTimer) clearInterval(this.cloudVersionPollTimer);
         if (this.cloudSyncTimer) clearTimeout(this.cloudSyncTimer);
@@ -4172,7 +4180,7 @@
             if (!document.hidden) {
               this.persistRuntimeSession({ closedCleanly: false });
               this.checkRemoteVersions();
-              this.scheduleExpenseDeletionSync();
+              this.scheduleRowDeletionSync();
               this.scheduleCloudBackupWork();
             }
           };
@@ -6053,12 +6061,12 @@
               };
             });
         },
-        appendPrepaidLedgerEntry({ customerId, signedAmount, kind, bucket, date, sourceOrderId, serviceName, paymentMethod, note, reversalOfEntryId, transferGroupId, systemManaged }) {
+        appendPrepaidLedgerEntry({ id, customerId, signedAmount, kind, bucket, date, sourceOrderId, serviceName, paymentMethod, note, reversalOfEntryId, transferGroupId, systemManaged }) {
           const amount = Math.round(Number(signedAmount) || 0);
           if (!customerId || !amount) return null;
           const customer = this.customerMap[customerId];
           const entry = {
-            id: this.generateStableId('txn'),
+            id: id || this.generateStableId('txn'),
             customerId,
             customerNameSnapshot: customer ? customer.name : '未知顧客',
             signedAmount: amount,
@@ -6124,7 +6132,7 @@
             { title: '儲值帳本反向沖銷', subtitle: '原始分錄會保留供日後對帳', tone: 'warning', confirmLabel: '建立反向分錄', loadingLabel: '建立中…' }
           );
         },
-        reconcilePrepaidLedger() {
+        reconcilePrepaidLedger(deletionIds = null) {
           const today = new Date().toLocaleDateString('sv-SE');
           this.orders.forEach(order => {
             if (!order || !order.id || !order.customerName || this.isBlockedSlot(order.customerName)) return;
@@ -6144,7 +6152,17 @@
             accountingOrderIds,
             resolveCustomerId: customerId => this.resolveMergedCustomerId(customerId)
           });
-          planned.forEach(payload => this.appendPrepaidLedgerEntry(payload));
+          const ledgerIds = deletionIds ? new Set(this.prepaidLedger.map(entry => entry.id)) : null;
+          planned.forEach(payload => {
+            if (deletionIds?.has(payload.sourceOrderId)) {
+              // Two devices computing the same deletion adjustment use the same insert-only key.
+              payload.id = 'txn_order_delete_' + encodeURIComponent(JSON.stringify([payload.sourceOrderId, payload.customerId,
+                payload.date, payload.bucket, payload.kind, payload.signedAmount]));
+              if (ledgerIds.has(payload.id)) throw new Error('這筆業績的沖銷已有紀錄，請先核對儲值帳本。');
+              ledgerIds.add(payload.id);
+            }
+            this.appendPrepaidLedgerEntry(payload);
+          });
         },
         async saveCustomerData() {
           const previousCustomers = safeParse(localStorage.getItem('momo_customers'), []);
@@ -6501,7 +6519,8 @@
             const archive = await this.deviceRecoveryStore('readonly', store => store.get(journal.id));
             const orderJournal = ['manual_order_entry', 'order_delete'].includes(archive?.reason);
             const temporaryKeys = archive?.reason === 'calendar_sync' ? CALENDAR_WRITE_KEYS
-              : orderJournal ? ORDER_WRITE_KEYS : archive?.reason === 'expense_delete' ? EXPENSE_DELETE_WRITE_KEYS : null;
+              : orderJournal ? ORDER_WRITE_KEYS : archive?.reason === 'expense_delete' ? EXPENSE_DELETE_WRITE_KEYS
+                : archive?.reason === 'inventory_delete' ? INVENTORY_DELETE_WRITE_KEYS : null;
             const allowed = new Set(temporaryKeys || this.deviceRecoveryKeys(archive?.owner));
             if (!archive || !Array.isArray(archive.previous) || archive.previous.length !== allowed.size
                || archive.previous.some(row => !Array.isArray(row) || row.length !== 2)
@@ -6515,7 +6534,7 @@
             this.cloudLastSync = localStorage.getItem('momo_cloud_last_sync');
             this.cloudPendingWrite = safeParse(localStorage.getItem('momo_cloud_pending_write'), null);
             this.cloudRestorePending = safeParse(localStorage.getItem('momo_cloud_restore_pending'), null);
-            if (archive.reason === 'expense_delete') this.expenseDeletionQueue = this.readExpenseDeletionQueue();
+            if (['expense_delete', 'inventory_delete'].includes(archive.reason)) this.rowDeletionQueue = this.readRowDeletionQueue();
             const businessJournal = archive.reason === 'business_write';
             if (orderJournal || businessJournal) this.operationLogs = safeParse(localStorage.getItem('momo_operation_logs'), []);
             this.storageRecoveryNotice = { recoveredAt: new Date().toISOString(),
@@ -6533,12 +6552,12 @@
             const keys = interrupted ? [] : await this.deviceRecoveryStore('readonly', store => store.getAllKeys());
             const key = interrupted || keys.filter(key => {
               const [, account, id] = String(key).split('|');
-              return account === (owner || 'local') && !/^(calendar|manual_order|order_delete|expense_delete|business_write)_/.test(id || '');
+              return account === (owner || 'local') && !/^(calendar|manual_order|order_delete|expense_delete|inventory_delete|business_write)_/.test(id || '');
             }).sort().pop();
             if (!key) return this.showToast('本機還沒有覆蓋／還原前的保護副本', 'info');
             const archive = await this.deviceRecoveryStore('readonly', store => store.get(key));
             if (!archive || (!interrupted && archive.owner !== owner) || (this.authUser?.id || null) !== owner) return;
-            const backup = ['calendar_sync', 'manual_order_entry', 'order_delete', 'expense_delete', 'business_write'].includes(archive.reason)
+            const backup = ['calendar_sync', 'manual_order_entry', 'order_delete', 'expense_delete', 'inventory_delete', 'business_write'].includes(archive.reason)
               ? this.temporaryJournalRecoveryBackup(archive) : archive.payload;
             this.downloadBackupFile(backup, `MOMO_裝置保護副本_${archive.time.replace(/[:.]/g, '-')}.json`);
           } catch (_) {
@@ -6548,8 +6567,9 @@
         temporaryJournalRecoveryBackup(archive) {
           const backup = this.buildBackupData();
           const previous = new Map(archive.previous);
-          if (archive.reason === 'expense_delete') {
-            backup.momo_expenses = previous.get('momo_expenses') === null ? [] : JSON.parse(previous.get('momo_expenses'));
+          if (['expense_delete', 'inventory_delete'].includes(archive.reason)) {
+            const key = archive.reason === 'expense_delete' ? 'momo_expenses' : 'momo_inventory';
+            backup[key] = previous.get(key) === null ? [] : JSON.parse(previous.get(key));
             return backup;
           }
           for (const key of ['momo_orders', 'momo_customers', 'momo_prepaidLedger']) {
@@ -8471,7 +8491,7 @@
             this.authForm.password = '';
             this.showAuthSheet = false;
             await this.initializeCloudData(null, { seedStartupProof: true });
-            this.scheduleExpenseDeletionSync();
+            this.scheduleRowDeletionSync();
             this.scheduleInitialCalendarAutoSync();
             this.showToast(this.cloudReceiveReview ? '登入成功；本機與雲端均已保留，可在安全頁查看雲端資料'
               : this.cloudMigrationNeeded ? '登入成功；雲端尚無資料' : '雲端登入成功');
@@ -8580,7 +8600,8 @@
           if (!complete) return { operation: 'protected' };
           const knownProfiles = new Set(local.crm_profiles.map(row => row.customer_id));
           if (![...Object.keys(this.crmNotes), ...Object.keys(this.crmFormulas)].every(id => knownProfiles.has(id))) return { operation: 'protected' };
-          const knownExpenses = allowKnownCloudUpdates ? new Map(this.expenses.map(row => [row.id, row.version])) : null;
+          const knownRows = allowKnownCloudUpdates ? { expenses: new Map(this.expenses.map(row => [row.id, row.version])),
+            inventory: new Map(this.inventory.map(row => [row.id, row.version])) } : {};
           for (const [table, rows] of Object.entries(local)) {
             const remote = new Map((snapshot[table] || []).map(row => [this.cloudRowKey(table, row), row]));
             for (const row of rows) {
@@ -8588,8 +8609,9 @@
               const other = remote.get(key);
               if (!other && table === 'crm_profiles' && !row.notes && !Object.keys(row.formula || {}).length) continue;
               if (this.comparableCloudRow(table, row, other)) continue;
-              if (knownExpenses && table === 'expenses' && !other && Number.isSafeInteger(knownExpenses.get(key)) && knownExpenses.get(key) > 0) {
-                const prior = this.cloudBaseline?.expenses?.[key];
+              const version = knownRows[table]?.get(key);
+              if (!other && Number.isSafeInteger(version) && version > 0) {
+                const prior = this.cloudBaseline?.[table]?.[key];
                 if (!prior || (prior.localFingerprint || prior.fingerprint) === this.cloudFingerprint(row)) continue;
               }
               if (allowKnownCloudUpdates && other && table !== 'prepaid_ledger') continue;
@@ -9202,7 +9224,7 @@
           this.cloudPendingWrite = null;
           localStorage.removeItem('momo_cloud_pending_write');
         },
-        async syncVersionedChanges(payloads, resumeRows = null) {
+        async syncVersionedChanges(payloads, resumeRows = null, orderDeletionLedger = null) {
           const owner = this.authUser.id;
           let changed = 0;
           for (const table of Object.keys(this.versionedTableConfigs())) {
@@ -9214,6 +9236,14 @@
           }
           if (!resumeRows && this.authUser?.id === owner)
             await this.upsertCloudRows('prepaid_ledger', payloads.prepaid_ledger, 'id', true, new Set(payloads.orders.map(row => row.id)));
+          if (orderDeletionLedger?.ids.size) {
+            const cloudLedger = await this.fetchCloudRows('prepaid_ledger');
+            if (this.authUser?.id !== owner) throw new Error('登入帳號已變更，已停止上傳');
+            const appends = this.orderDeletionLedgerAppends(payloads, cloudLedger, orderDeletionLedger);
+            if (!appends) throw new Error('雲端儲值分錄已有變動，未重複追加沖銷。');
+            await this.upsertCloudRows('prepaid_ledger', appends, 'id', true, new Set(payloads.orders.map(row => row.id)));
+            changed += appends.length;
+          }
           return changed;
         },
         hasLocalVersionedChanges(baselines = this.cloudBaseline) {
@@ -9231,7 +9261,7 @@
           if (this.cloudVersionPollTimer) clearInterval(this.cloudVersionPollTimer);
           this.cloudVersionPollTimer = setInterval(() => {
             this.checkRemoteVersions();
-            this.scheduleExpenseDeletionSync();
+            this.scheduleRowDeletionSync();
             this.scheduleCloudBackupWork();
           }, 60000);
         },
@@ -9239,7 +9269,7 @@
           return Boolean(owner && this.authUser?.id === owner && this.authSession?.access_token && this.online
             && this.cloudReady && !document.hidden && !this.storageRecoveryBlocked && !this.cloudRestorePending
             && !this.cloudPendingWrite && !this.cloudSyncTimer && !this.cloudSyncPending && !this.cloudApplying
-            && !this.cloudSyncInFlight && !this.cloudConflict && !this.cloudReceiveReview && !this.deviceRecoveryBusy && !this.expenseDeletionSyncing
+            && !this.cloudSyncInFlight && !this.cloudConflict && !this.cloudReceiveReview && !this.deviceRecoveryBusy && !this.rowDeletionSyncing
             && !['loading', 'syncing'].includes(this.cloudStatus) && !localStorage.getItem('momo_cloud_pending_write'));
         },
         cloudPrepaidLocalRow(row) {
@@ -9442,6 +9472,20 @@
             return true;
           } catch (_) { return false; }
         },
+        orderDeletionLedgerAppends(payloads, remoteRows, plan) {
+          const remote = new Map(remoteRows.map(row => [row.id, row]));
+          const missing = payloads.prepaid_ledger.filter(row => !remote.has(row.id));
+          if (missing.some(row => !plan.ids.has(row.source_order_id) || row.transfer_group_id || row.reversal_of_entry_id) ||
+              payloads.prepaid_ledger.some(row => remote.has(row.id) && !this.comparableCloudRow('prepaid_ledger', row, remote.get(row.id)))) return null;
+          const relevantRows = remoteRows.filter(row => plan.ids.has(row.source_order_id));
+          const expected = MomoCore.planPrepaidLedgerReconciliation(plan.orders, relevantRows.map(this.cloudPrepaidLocalRow), {
+            resolveCustomerId: id => this.resolveMergedCustomerId(id)
+          });
+          const signature = row => JSON.stringify([row.sourceOrderId, row.customerId, row.date, row.bucket, row.kind, Number(row.signedAmount)]);
+          const expectedKeys = expected.map(signature).sort();
+          const missingKeys = missing.map(this.cloudPrepaidLocalRow).map(signature).sort();
+          return JSON.stringify(expectedKeys) === JSON.stringify(missingKeys) ? missing : null;
+        },
         async resumePendingCloudEdits(owner, snapshot) {
           const raw = localStorage.getItem('momo_cloud_pending_write');
           const pending = safeParse(raw, null);
@@ -9461,8 +9505,16 @@
           const initial = this.findCloudReceiveConflict(snapshot);
           if (initial && !initial.table) return false; // Missing local IDs/relationships can't prove a safe edit.
           const ledger = new Map((snapshot.prepaid_ledger || []).map(row => [row.id, row]));
-          if (payloads.prepaid_ledger.some(row => !this.comparableCloudRow('prepaid_ledger', row, ledger.get(row.id)))) return false;
+          if (payloads.prepaid_ledger.some(row => ledger.has(row.id) && !this.comparableCloudRow('prepaid_ledger', row, ledger.get(row.id)))) return false;
+          const awaitingLedger = new Set(payloads.prepaid_ledger.filter(row => !ledger.has(row.id)).map(row => row.source_order_id));
           const linkedOrders = new Set([...ledger.values(), ...payloads.prepaid_ledger].map(row => row.source_order_id).filter(Boolean));
+          const oldOrders = new Map((snapshot.orders || []).map(row => [row.id, row]));
+          const localOrders = new Map(this.orders.map(order => [order.id, order]));
+          const localOrderPayloads = new Map(payloads.orders.map(row => [row.id, row]));
+          const lockedDates = new Set((snapshot.closeouts || []).map(row => row.closeout_date));
+          const correctionSources = new Map((this.operationLogs || []).filter(log => log.action === 'locked_order_delete_correction_slip')
+            .flatMap(log => (Array.isArray(log.meta?.correctionOrderIds) ? log.meta.correctionOrderIds : []).map(id => [id, log.meta.orderId])));
+          const deletionPlan = { ids: new Set(), orders: [] };
           const legacyRows = { orders: this.orders, expenses: this.expenses, inventory: this.inventory };
           const legacyVersions = Object.fromEntries(Object.entries(legacyRows).map(([table, rows]) => [table, new Map(rows.map(row => [row.id, row.version]))]));
           const baseline = trusted ? proof.baseline : {};
@@ -9473,20 +9525,42 @@
             const remote = new Map((snapshot[table] || []).map(row => [this.cloudRowKey(table, row), row]));
             const rows = new Map(payloads[table].map(row => [this.cloudRowKey(table, row), row]));
             // Do not infer deletes or re-create deleted records during automatic recovery.
-            const queuedDeletes = table === 'expenses' ? this.pendingExpenseIds(owner) : null;
+            const queuedDeletes = ['expenses', 'inventory'].includes(table) ? this.pendingRowDeletionIds(owner, table) : null;
             if (trusted && Object.keys(previous).some(key => !rows.has(key) && !queuedDeletes?.has(key))) return false;
             resumeRows[table] = new Set();
             for (const [key, row] of rows) {
               const other = remote.get(key);
               const prior = previous[key];
-              if (prior && (prior.localFingerprint || prior.fingerprint) === this.cloudFingerprint(row)) continue;
-              if (this.comparableCloudRow(table, row, other) ||
+              const unchanged = prior && (prior.localFingerprint || prior.fingerprint) === this.cloudFingerprint(row);
+              const matchesCloud = this.comparableCloudRow(table, row, other);
+              if (table === 'orders' && awaitingLedger.has(key) && unchanged && !matchesCloud) return false;
+              let deletion = false;
+              let correction = false;
+              if (table === 'orders' && (awaitingLedger.has(key) || (!unchanged && !matchesCloud))) {
+                const order = localOrders.get(key);
+                const sourceId = correctionSources.get(key);
+                const source = oldOrders.get(sourceId);
+                const dateLocked = date => lockedDates.has(date) || this.isDateLocked(date);
+                const sameBusinessFields = other && this.comparableCloudRow('orders',
+                  { ...row, source: other.source, sync_status: other.sync_status }, other);
+                correction = Boolean(row.correction_slip && order?.correctionSlip && source && row.correction_for_order_id === sourceId &&
+                  row.correction_for_date === source.order_date && lockedDates.has(source.order_date) && !dateLocked(row.order_date) &&
+                  this.comparableCloudRow('orders', localOrderPayloads.get(sourceId) || {}, source) && (!other || matchesCloud));
+                const sameBaseline = other && prior?.version === Number(other.version) && prior.fingerprint === this.cloudFingerprint(other);
+                deletion = Boolean(order?.deletedAt && row.sync_status === 'cancelled' && !row.correction_slip && !dateLocked(row.order_date) &&
+                  (sameBusinessFields || sameBaseline || (!other && trusted && !prior && MomoCore.isDirectPayment(row.payment_method))));
+                if (deletion || correction) {
+                  deletionPlan.ids.add(key);
+                  deletionPlan.orders.push({ ...order });
+                }
+              }
+              if (unchanged || matchesCloud ||
                 (!other && table === 'crm_profiles' && !row.notes && !Object.keys(row.formula || {}).length)) continue;
               if (table === 'closeouts' || (table === 'service_configs' && !prior)) return false;
               if (table === 'customers' && [row, other].filter(Boolean).some(item => item.archived_at || item.merged_into_customer_id)) return false;
-              if (table === 'orders' && (linkedOrders.has(key) || ![row, other].filter(Boolean).every(item =>
+              if (table === 'orders' && !deletion && !correction && (linkedOrders.has(key) || ![row, other].filter(Boolean).every(item =>
                 MomoCore.isDirectPayment(item.payment_method) && !item.correction_slip && item.sync_status !== 'cancelled'))) return false;
-              if (!trusted) {
+              if (!trusted && !(correction && !other)) {
                 // Older installs can resume only existing rows with a known, unchanged server version.
                 const version = legacyVersions[table]?.get(key);
                 if (!other || !Number.isSafeInteger(version) || version < 1 || version !== Number(other.version)) return false;
@@ -9496,6 +9570,7 @@
               resumeRows[table].add(key);
             }
           }
+          if (!this.orderDeletionLedgerAppends(payloads, [...ledger.values()], deletionPlan)) return false;
           if (!canResume()) return false;
           this.cloudPendingWrite = pending;
           this.cloudBaseline = markRaw(baseline);
@@ -9503,7 +9578,7 @@
           this.cloudMigrationNeeded = false;
           this.cloudReady = true;
           // After confirmed uploads compare again and receive independent updates from other devices.
-          const synced = await this.pushCloudSnapshot(false, { resumeRows, checkpoint: false });
+          const synced = await this.pushCloudSnapshot(false, { resumeRows, checkpoint: false, orderDeletionLedger: deletionPlan });
           if (synced && !this.cloudPendingWrite && !localStorage.getItem('momo_cloud_pending_write')) {
             const received = await this.reloadCloudData(true);
             if (!received) {
@@ -9647,7 +9722,7 @@
                 paymentMethod: row.payment_method,
                 cashAmount: row.cash_amount === null ? null : Number(row.cash_amount),
                 topupChannel: row.topup_channel || (row.payment_method === '儲值進帳' ? '現金' : null),
-                source: row.source || null,
+                source: row.source === MANUAL_ORDER_CANCELLATION_SOURCE ? (row.source_event_id ? 'google_calendar' : 'manual') : row.source || null,
                 correctionSlip: Boolean(row.correction_slip),
                 correctionForOrderId: row.correction_for_order_id || null,
                 correctionForDate: row.correction_for_date || null,
@@ -9659,23 +9734,19 @@
                 sourceEventId: row.source_event_id || null,
                 orderId: row.external_order_id || row.id,
                 syncStatus: row.sync_status || 'active',
+                ...(row.source === MANUAL_ORDER_CANCELLATION_SOURCE ? { deletedAt: row.updated_at || row.created_at } : {}),
                 lastSyncedAt: row.updated_at || row.created_at,
                 version: Number(row.version) || 1
               };
             });
             this.prepaidLedger = (snapshot.prepaid_ledger || []).map(this.cloudPrepaidLocalRow);
-            const maskedExpenses = this.pendingExpenseIds(this.authUser?.id, true);
+            const maskedExpenses = this.pendingRowDeletionIds(this.authUser?.id, 'expenses', true);
             const expenseRows = (snapshot.expenses || []).filter(row => !maskedExpenses.has(row.id));
             this.expenses = expenseRows.map(this.cloudExpenseLocalRow);
             const localInventorySafety = Object.fromEntries((this.inventory || []).map(item => [item.id, this.inventorySafetyStock(item)]));
-            this.inventory = (snapshot.inventory || []).map(row => ({
-              id: row.id,
-              name: row.name,
-              stock: Number(row.stock) || 0,
-              minStock: localInventorySafety[row.id] || 3,
-              notes: row.notes || '',
-              version: Number(row.version) || 1
-            }));
+            const maskedInventory = this.pendingRowDeletionIds(this.authUser?.id, 'inventory', true);
+            const inventoryRows = (snapshot.inventory || []).filter(row => !maskedInventory.has(row.id));
+            this.inventory = inventoryRows.map(row => this.cloudInventoryLocalRow(row, localInventorySafety[row.id]));
             this.crmNotes = {};
             this.crmFormulas = {};
             (snapshot.crm_profiles || []).forEach(row => {
@@ -9743,7 +9814,7 @@
             const entries = this.buildBusinessStorageEntries(servicesUpdatedAt);
             const previousBaseline = this.cloudBaseline;
             try {
-              if (!options.only) this.captureCloudBaseline({ ...snapshot, expenses: expenseRows });
+              if (!options.only) this.captureCloudBaseline({ ...snapshot, expenses: expenseRows, inventory: inventoryRows });
               options.commit(entries);
             } catch (error) {
               this.cloudBaseline = previousBaseline;
@@ -9758,7 +9829,7 @@
           }
         },
         async initializeCloudData(checkedSnapshot = null, { allowVerifiedStartup = false, seedStartupProof = false } = {}) {
-          if (!this.authUser || !this.authSession?.access_token || this.deviceRecoveryBusy || this.expenseDeletionSyncing) return;
+          if (!this.authUser || !this.authSession?.access_token || this.deviceRecoveryBusy || this.rowDeletionSyncing) return;
           if (this.storageRecoveryBlocked) {
             this.cloudReady = false;
             this.cloudStatus = 'error';
@@ -9899,7 +9970,8 @@
                   calendar_start_at: order.calendarStart || null,
                   calendar_end_at: order.calendarEnd || null
                 } : {}),
-                source: order.sourceEventId ? 'google_calendar' : (correctionSlip ? 'correction_slip' : 'manual'),
+                source: order.deletedAt && order.syncStatus === 'cancelled' ? MANUAL_ORDER_CANCELLATION_SOURCE
+                  : order.sourceEventId ? 'google_calendar' : (correctionSlip ? 'correction_slip' : 'manual'),
                 source_event_id: order.sourceEventId || null,
                 external_order_id: order.orderId || null,
                 sync_status: order.syncStatus || 'active',
@@ -10029,7 +10101,7 @@
             });
           }
         },
-        async pushCloudSnapshot(initialMigration = false, { resumeRows = null, checkpoint = true } = {}) {
+        async pushCloudSnapshot(initialMigration = false, { resumeRows = null, checkpoint = true, orderDeletionLedger = null } = {}) {
           if (!this.authUser || !this.authSession?.access_token) return false;
           const owner = this.authUser.id;
           if (this.storageRecoveryBlocked || this.cloudRestorePending || this.deviceRecoveryBusy) return false;
@@ -10062,7 +10134,7 @@
               await this.upsertCloudRows('closeouts', payloads.closeouts, 'owner_id,closeout_date', true);
               await this.upsertCloudRows('service_configs', payloads.service_configs, 'owner_id,name', true);
             } else {
-              changed = (await this.syncVersionedChanges(payloads, resumeRows)) > 0;
+              changed = (await this.syncVersionedChanges(payloads, resumeRows, orderDeletionLedger)) > 0;
             }
             if (this.authUser?.id !== owner) return false;
             this.cloudReady = true;
@@ -10404,7 +10476,7 @@
           else if (!this.cloudReceiveReview && !this.cloudReady) this.cloudMigrationNeeded = true;
         },
         async reloadCloudData(force = false) {
-          if (this.deviceRecoveryBusy || this.expenseDeletionSyncing) return false;
+          if (this.deviceRecoveryBusy || this.rowDeletionSyncing) return false;
           if (this.storageRecoveryBlocked) {
             this.showToast('資料回復尚未完成，已阻止載入雲端覆蓋本機', 'error', 8000);
             return false;
@@ -10504,7 +10576,7 @@
           const owner = this.authUser?.id;
           this.deviceRecoveryError = '';
           if (!owner || !this.authSession?.access_token || this.storageRecoveryBlocked
-              || this.cloudSyncInFlight || this.cloudStatus === 'loading' || this.syncing || this.expenseDeletionSyncing) {
+              || this.cloudSyncInFlight || this.cloudStatus === 'loading' || this.syncing || this.rowDeletionSyncing) {
             this.deviceRecoveryError = this.storageRecoveryBlocked ? '本機有尚未完成的回復。請關掉再重開，不要清除瀏覽器資料。' :
               !owner || !this.authSession?.access_token ? '讀取雲端：請先登入雲端。' : '目前正在同步，請完成後再試。';
             this.showToast(this.deviceRecoveryError, 'info');
@@ -11088,6 +11160,12 @@
                 && order.serviceName === serviceName
               );
               if (legacyCandidates.length === 1) existing = legacyCandidates[0];
+            }
+            if (existing?.deletedAt && existing.syncStatus === 'cancelled') {
+              // A staff cancellation is not a temporary Calendar quarantine.
+              seenIncomingOrderIds.add(normalizedOrderId);
+              unchangedCount++;
+              return;
             }
             if (this.isDateLocked(date) && !existing) {
               skippedCount++;
@@ -12032,6 +12110,9 @@
             this.formActionBusy.order = false;
           }
         },
+        orderDeletionProperties(row) {
+          return Object.fromEntries(Object.keys(row || {}).filter(key => key !== 'version').sort().map(key => [key, row[key]]));
+        },
         async commitOrderDeletion(before, owner, applyDeletion) {
           if (this.formActionBusy.order || this.deviceRecoveryBusy) throw new Error('正在儲存或還原，請稍後再試');
           if ((this.authUser?.id || null) !== owner) throw new Error('登入帳號已變更，請重新確認');
@@ -12041,14 +12122,23 @@
             archive = await this.prepareOrderDeletionWriteJournal();
             const current = this.orders.find(order => order.id === before.id);
             if ((this.authUser?.id || null) !== owner || archive.owner !== owner || this.deviceRecoveryBusy
-              || !current || current.syncStatus === 'cancelled' || JSON.stringify(current) !== JSON.stringify(before))
+              || !current || current.syncStatus === 'cancelled' || JSON.stringify(this.orderDeletionProperties(current)) !== JSON.stringify(this.orderDeletionProperties(before)))
               throw new Error('帳目或登入狀態已變更，這次沒有刪除，請重新確認');
             const entriesFor = logs => [
               ['momo_orders', this.orders], ['momo_customers', this.customers],
               ['momo_prepaidLedger', this.prepaidLedger], ['momo_operation_logs', logs]
             ];
             const saved = new Map(archive.previous);
-            if (entriesFor(this.operationLogs).some(([key, rows]) => JSON.stringify(rows) !== (saved.get(key) ?? '[]')))
+            if (entriesFor(this.operationLogs).some(([key, rows]) => {
+              const raw = saved.get(key) ?? '[]';
+              if (JSON.stringify(rows) === raw) return false;
+              // The last upload can advance a row's version in memory without changing any stored business fields.
+              if (key !== 'momo_orders' && key !== 'momo_customers') return true;
+              const previous = safeParse(raw, null);
+              if (!Array.isArray(previous)) return true;
+              const stripVersion = rows => JSON.stringify(rows.map(this.orderDeletionProperties));
+              return stripVersion(rows) !== stripVersion(previous);
+            }))
               throw new Error('這台裝置的本機帳目有變更，這次沒有刪除，請重新開啟後再試');
 
             // Reconciliation may update rows in place; keep the live objects intact until commit.
@@ -12057,12 +12147,13 @@
             this.customers = this.customers.map(customer => ({ ...customer }));
             this.prepaidLedger = [...this.prepaidLedger];
             const { log, message } = applyDeletion(this.orders.find(order => order.id === before.id));
-            this.reconcilePrepaidLedger();
+            const deletionIds = new Set(log.action === 'locked_order_delete_correction_slip' ? log.meta.correctionOrderIds : [before.id]);
+            this.reconcilePrepaidLedger(deletionIds);
             const operationLogs = [log, ...this.operationLogs].slice(0, 300);
             const entries = entriesFor(operationLogs).map(([key, rows]) => [key, JSON.stringify(rows)]);
             entries.push(['momo_data_schema_version', String(this.dataSchemaVersion)]);
             const pending = this.cloudLastSync && !this.cloudApplying && !this.cloudRestorePending
-              ? { at: new Date().toISOString(), reason: 'local_change', ownerId: archive.owner } : null;
+              ? { at: new Date().toISOString(), reason: 'local_change', ownerId: archive.owner || this.rowDeletionOwner() } : null;
             if (pending) entries.push(['momo_cloud_pending_write', JSON.stringify(pending)]);
             this.commitDeviceReplacement(entries, archive);
             original = null;
@@ -12167,26 +12258,31 @@
             this.formActionBusy.expense = false;
           }
         },
-        readExpenseDeletionQueue() {
-          const raw = localStorage.getItem(EXPENSE_DELETE_QUEUE_KEY);
+        readRowDeletionQueue() {
+          const raw = localStorage.getItem(ROW_DELETE_QUEUE_KEY);
           const queue = raw === null ? [] : safeParse(raw, null);
-          if (!Array.isArray(queue) || queue.some(row => !row?.id || !row.owner || !row.date ||
+          if (!Array.isArray(queue) || queue.some(row => !row?.id || !row.owner || !['expenses', 'inventory'].includes(row.table || 'expenses') ||
+            ((row.table || 'expenses') === 'expenses' && !row.date) ||
             !['pending', 'review'].includes(row.state) || (row.version !== null && (!Number.isSafeInteger(row.version) || row.version < 1)))) {
-            throw new Error('支出刪除清單無法讀取，原資料保留。');
+            throw new Error('待同步刪除清單無法讀取，原資料保留。');
           }
           return queue;
         },
-        pendingExpenseIds(owner, includeReceipts = false) {
-          const queue = this.readExpenseDeletionQueue();
-          return new Set([...queue.filter(row => row.owner === owner).map(row => row.id),
-            ...(includeReceipts ? (this.expenseDeletionReceipts.get(owner) || []) : [])]);
+        pendingRowDeletionIds(owner, table, includeReceipts = false) {
+          const queue = this.readRowDeletionQueue();
+          return new Set([...queue.filter(row => row.owner === owner && (row.table || 'expenses') === table).map(row => row.id),
+            ...(includeReceipts ? (this.rowDeletionReceipts.get(`${owner}|${table}`) || []) : [])]);
         },
         cloudExpenseLocalRow(row) {
           return { id: row.id, date: row.expense_date, category: row.category,
             amount: Number(row.amount) || 0, paymentMethod: MomoCore.normalizeExpensePaymentMethod(row.payment_method),
             notes: row.notes || '', version: Number(row.version) || 1 };
         },
-        expenseDeleteOwner() {
+        cloudInventoryLocalRow(row, minStock) {
+          return { id: row.id, name: row.name, stock: Number(row.stock) || 0,
+            minStock: Math.max(1, Math.round(Number(minStock) || 3)), notes: row.notes || '', version: Number(row.version) || 1 };
+        },
+        rowDeletionOwner() {
           const current = this.authUser?.id;
           if (current && (this.cloudReady || localStorage.getItem(this.cloudMigrationKey()) === '1')) return current;
           const owners = Object.keys(localStorage).filter(key => key.startsWith('momo_cloud_migrated_') && localStorage.getItem(key) === '1');
@@ -12194,67 +12290,84 @@
           if (current && !this.cloudLastSync && this.cloudReceiveReview) return current;
           return null;
         },
-        async commitExpenseDeletionChange(nextExpenses, nextQueue, validate) {
+        async commitRowDeletionChange(table, nextRows, nextQueue, validate) {
+          const inventory = table === 'inventory';
+          const keys = inventory ? INVENTORY_DELETE_WRITE_KEYS : EXPENSE_DELETE_WRITE_KEYS;
+          const reason = inventory ? 'inventory_delete' : 'expense_delete';
           if (this.deviceRecoveryBusy || this.storageRecoveryBlocked || this.cloudApplying || this.cloudRestorePending)
-            throw new Error('正在進行其他儲存或還原，這筆支出未變更。');
-          const before = EXPENSE_DELETE_WRITE_KEYS.map(key => localStorage.getItem(key));
+            throw new Error('正在進行其他儲存或還原，這筆紀錄未變更。');
+          const before = keys.map(key => localStorage.getItem(key));
           this.deviceRecoveryBusy = true;
           let archive;
           try {
-            archive = await this.prepareTemporaryWriteJournal('expense_delete', EXPENSE_DELETE_WRITE_KEYS, 'expense_delete', '支出刪除前');
+            archive = await this.prepareTemporaryWriteJournal(reason, keys, reason, inventory ? '庫存刪除前' : '支出刪除前');
             if (archive.previous.some(([, value], index) => value !== before[index])) throw new Error('本機資料剛有變動，請重新核對。');
             validate?.();
-            this.commitDeviceReplacement([['momo_expenses', JSON.stringify(nextExpenses)],
-              [EXPENSE_DELETE_QUEUE_KEY, nextQueue.length ? JSON.stringify(nextQueue) : null]], archive);
-            this.expenses = nextExpenses;
-            this.expenseDeletionQueue = nextQueue;
+            this.commitDeviceReplacement([[keys[0], JSON.stringify(nextRows)],
+              [ROW_DELETE_QUEUE_KEY, nextQueue.length ? JSON.stringify(nextQueue) : null]], archive);
+            this[table] = nextRows;
+            this.rowDeletionQueue = nextQueue;
           } finally {
             if (archive) this.releaseTemporaryWriteJournal(archive.id);
             this.deviceRecoveryBusy = false;
           }
         },
-        deleteExpense(id) {
-          const expense = this.expenses.find(row => row.id === id);
-          if (!expense || !this.assertDateUnlocked(expense.date)) return;
-          const expected = JSON.stringify(expense);
-          this.showConfirm('確定要刪除這筆支出嗎？如果雲端暫時忙碌，會在稍後自動同步。', async () => {
+        requestQueuedRowDeletion(table, id) {
+          const inventory = table === 'inventory';
+          const label = inventory ? '庫存品項' : '支出';
+          const target = this[table].find(row => row.id === id);
+          if (!target || (!inventory && !this.assertDateUnlocked(target.date))) return;
+          const expected = JSON.stringify(target);
+          this.showConfirm(`確定要刪除這筆${label}嗎？如果雲端暫時忙碌，會在稍後自動同步。`, async () => {
             const validate = () => {
-              if (JSON.stringify(this.expenses.find(row => row.id === id)) !== expected || this.isDateLocked(expense.date))
-                throw new Error('這筆支出剛被修改或鎖帳，未刪除。');
+              if (JSON.stringify(this[table].find(row => row.id === id)) !== expected || (!inventory && this.isDateLocked(target.date)))
+                throw new Error(`這筆${label}剛被修改${inventory ? '' : '或鎖帳'}，未刪除。`);
             };
             validate();
-            const owner = this.expenseDeleteOwner();
+            const owner = this.rowDeletionOwner();
             const linked = Boolean(this.cloudLastSync || this.cloudReady || this.cloudReceiveReview);
             if (linked && !owner) throw new Error('無法確認這台裝置的雲端帳號，這筆未刪除。請用原帳號登入後再試。');
-            const queue = this.readExpenseDeletionQueue();
+            const queue = this.readRowDeletionQueue();
             if (linked) {
-              const version = Number(expense.version) || this.cloudBaseline.expenses?.[id]?.version;
-              if (!queue.some(row => row.id === id && row.owner === owner))
-                queue.push({ id, owner, date: expense.date, version: Number.isSafeInteger(version) && version >= 1 ? version : null, state: 'pending' });
+              const version = Number(target.version) || this.cloudBaseline[table]?.[id]?.version;
+              if (!queue.some(row => row.id === id && row.owner === owner && (row.table || 'expenses') === table))
+                queue.push({ id, owner, table, ...(inventory ? { minStock: this.inventorySafetyStock(target) } : { date: target.date }),
+                  version: Number.isSafeInteger(version) && version >= 1 ? version : null, state: 'pending' });
             }
-            const next = this.expenses.filter(row => row.id !== id);
-            if (linked) await this.commitExpenseDeletionChange(next, queue, () => {
+            const next = this[table].filter(row => row.id !== id);
+            if (linked) await this.commitRowDeletionChange(table, next, queue, () => {
               validate();
-              if (this.expenseDeleteOwner() !== owner) throw new Error('登入帳號剛有變更，這筆未刪除。');
+              if (this.rowDeletionOwner() !== owner) throw new Error('登入帳號剛有變更，這筆未刪除。');
             });
             else {
-              this.writeLocalStorageAtomically([['momo_expenses', JSON.stringify(next)]]);
-              this.expenses = next;
+              this.writeLocalStorageAtomically([[inventory ? 'momo_inventory' : 'momo_expenses', JSON.stringify(next)]]);
+              this[table] = next;
             }
-            this.clearExpenseDraft(id);
-            if (this.expandedExpenseId === id) this.expandedExpenseId = null;
-            try { this.recordOperation('expense_delete', '刪除支出', `${expense.date} ${expense.category} · NT$ ${this.formatNumber(expense.amount)}`, { expenseId: id }); }
+            if (inventory) {
+              this.clearInventoryDraft(id);
+              if (this.expandedInventoryId === id) this.expandedInventoryId = null;
+            } else {
+              this.clearExpenseDraft(id);
+              if (this.expandedExpenseId === id) this.expandedExpenseId = null;
+            }
+            try { this.recordOperation(inventory ? 'inventory_delete' : 'expense_delete', `刪除${label}`,
+              inventory ? target.name : `${target.date} ${target.category} · NT$ ${this.formatNumber(target.amount)}`,
+              inventory ? { itemId: id } : { expenseId: id }); }
             catch (_) { /* Optional audit notes never undo a confirmed local transaction. */ }
-            this.scheduleExpenseDeletionSync();
-            this.showToast(linked ? '支出已從這台移除，雲端會自動同步' : '支出已刪除');
-          }, { title: '刪除支出紀錄', subtitle: `${expense.date} ${expense.category || ''}`.trim(), tone: 'danger', confirmLabel: '刪除支出' });
+            this.scheduleRowDeletionSync();
+            this.showToast(linked ? `${label}已從這台移除，雲端會自動同步` : `${label}已刪除`);
+          }, { title: inventory ? '刪除庫存品項' : '刪除支出紀錄', subtitle: inventory ? target.name : `${target.date} ${target.category || ''}`.trim(),
+            tone: 'danger', confirmLabel: inventory ? '刪除品項' : '刪除支出' });
         },
-        scheduleExpenseDeletionSync(delay = 300) {
-          if (this.expenseDeletionTimer || this.expenseDeletionSyncing || !this.online || !this.authUser || this.storageRecoveryBlocked || this.cloudRestorePending) return;
-          if (!(Array.isArray(this.expenseDeletionQueue) && this.expenseDeletionQueue.some(row => row.owner === this.authUser.id && row.state === 'pending'))) return;
-          this.expenseDeletionTimer = setTimeout(() => {
-            this.expenseDeletionTimer = null;
-            this.flushExpenseDeletionQueue();
+        deleteExpense(id) {
+          this.requestQueuedRowDeletion('expenses', id);
+        },
+        scheduleRowDeletionSync(delay = 300) {
+          if (this.rowDeletionTimer || this.rowDeletionSyncing || !this.online || !this.authUser || this.storageRecoveryBlocked || this.cloudRestorePending) return;
+          if (!(Array.isArray(this.rowDeletionQueue) && this.rowDeletionQueue.some(row => row.owner === this.authUser.id && row.state === 'pending'))) return;
+          this.rowDeletionTimer = setTimeout(() => {
+            this.rowDeletionTimer = null;
+            this.flushRowDeletionQueue();
           }, delay);
         },
         async expenseDeleteDateLocked(owner, date) {
@@ -12263,111 +12376,121 @@
           if (!Array.isArray(rows)) throw new Error('無法確認雲端鎖帳狀態');
           return rows.length > 0;
         },
-        updateExpenseDeletionQueue(expected, replacement) {
-          const queue = this.readExpenseDeletionQueue();
-          const index = queue.findIndex(row => row.id === expected.id && row.owner === expected.owner);
+        updateRowDeletionQueue(expected, replacement) {
+          const queue = this.readRowDeletionQueue();
+          const index = queue.findIndex(row => row.id === expected.id && row.owner === expected.owner &&
+            (row.table || 'expenses') === (expected.table || 'expenses'));
           if (index < 0 || JSON.stringify(queue[index]) !== JSON.stringify(expected)) return false;
           if (replacement) queue[index] = replacement;
           else queue.splice(index, 1);
-          this.writeLocalStorageAtomically([[EXPENSE_DELETE_QUEUE_KEY, queue.length ? JSON.stringify(queue) : null]]);
-          this.expenseDeletionQueue = queue;
+          this.writeLocalStorageAtomically([[ROW_DELETE_QUEUE_KEY, queue.length ? JSON.stringify(queue) : null]]);
+          this.rowDeletionQueue = queue;
           return true;
         },
-        async flushExpenseDeletionQueue() {
+        async flushRowDeletionQueue() {
           const owner = this.authUser?.id;
-          if (!owner || !this.authSession?.access_token || !this.online || this.expenseDeletionSyncing || this.storageRecoveryBlocked || this.cloudRestorePending) return;
+          if (!owner || !this.authSession?.access_token || !this.online || this.rowDeletionSyncing || this.storageRecoveryBlocked || this.cloudRestorePending) return;
           const busy = () => this.cloudVersionChecking || this.deviceRecoveryBusy || this.cloudSyncInFlight || this.cloudApplying || this.syncing || this.cloudStatus === 'loading' || this.cloudStatus === 'syncing';
-          if (busy()) { this.scheduleExpenseDeletionSync(1500); return; }
-          this.expenseDeletionSyncing = true;
-          this.expenseDeletionError = '';
+          if (busy()) { this.scheduleRowDeletionSync(1500); return; }
+          this.rowDeletionSyncing = true;
+          this.rowDeletionError = '';
           let delay = 300;
           let completed = false;
           const current = row => this.authUser?.id === owner && this.online && !this.storageRecoveryBlocked && !this.cloudRestorePending && !busy()
             && !localStorage.getItem('momo_restore_in_progress') && !localStorage.getItem('momo_cloud_restore_pending')
-            && this.readExpenseDeletionQueue().some(item => JSON.stringify(item) === JSON.stringify(row));
+            && this.readRowDeletionQueue().some(item => JSON.stringify(item) === JSON.stringify(row));
           try {
-            this.expenseDeletionQueue = this.readExpenseDeletionQueue();
-            for (const row of this.expenseDeletionQueue.filter(row => row.owner === owner && row.state === 'pending')) {
+            this.rowDeletionQueue = this.readRowDeletionQueue();
+            for (const row of this.rowDeletionQueue.filter(row => row.owner === owner && row.state === 'pending')) {
+              const table = row.table || 'expenses';
+              const expense = table === 'expenses';
               if (!current(row)) break;
-              const cloud = await this.fetchCurrentCloudRow('expenses', { id: row.id });
+              const cloud = await this.fetchCurrentCloudRow(table, { id: row.id });
               if (!current(row)) break;
               if (cloud) {
-                if (cloud.owner_id !== owner || cloud.id !== row.id) throw new Error('雲端支出核對不完整，未刪除');
-                const locked = await this.expenseDeleteDateLocked(owner, cloud.expense_date);
+                if (cloud.owner_id !== owner || cloud.id !== row.id) throw new Error('雲端紀錄核對不完整，未刪除');
+                const locked = expense && await this.expenseDeleteDateLocked(owner, cloud.expense_date);
                 if (!current(row)) break;
-                if (locked || row.date !== cloud.expense_date || row.version === null || row.version !== Number(cloud.version)) {
-                  this.updateExpenseDeletionQueue(row, { ...row, state: 'review' });
+                if (locked || (expense && row.date !== cloud.expense_date) || row.version === null || row.version !== Number(cloud.version)) {
+                  this.updateRowDeletionQueue(row, { ...row, state: 'review' });
                   continue;
                 }
-                const deleted = await this.cloudRequest('expenses', { method: 'DELETE',
-                  query: `owner_id=eq.${encodeURIComponent(owner)}&id=eq.${encodeURIComponent(row.id)}&version=eq.${row.version}&expense_date=eq.${encodeURIComponent(row.date)}`,
+                const deleted = await this.cloudRequest(table, { method: 'DELETE',
+                  query: `owner_id=eq.${encodeURIComponent(owner)}&id=eq.${encodeURIComponent(row.id)}&version=eq.${row.version}` +
+                    (expense ? `&expense_date=eq.${encodeURIComponent(row.date)}` : ''),
                   prefer: 'return=representation' });
                 if (!current(row)) break;
                 if (!Array.isArray(deleted) || !deleted.some(item => item.id === row.id && item.owner_id === owner)) {
-                  const latest = await this.fetchCurrentCloudRow('expenses', { id: row.id });
+                  const latest = await this.fetchCurrentCloudRow(table, { id: row.id });
                   if (!current(row)) break;
                   if (latest) {
                     if (Number(latest.version) === row.version) throw new Error('雲端尚未確認刪除，會再重試');
-                    this.updateExpenseDeletionQueue(row, { ...row, state: 'review' });
+                    this.updateRowDeletionQueue(row, { ...row, state: 'review' });
                     continue;
                   }
                 }
               }
-              if (this.updateExpenseDeletionQueue(row, null)) {
-                const receipts = this.expenseDeletionReceipts.get(owner) || new Set();
+              if (this.updateRowDeletionQueue(row, null)) {
+                const receiptKey = `${owner}|${table}`;
+                const receipts = this.rowDeletionReceipts.get(receiptKey) || new Set();
                 receipts.add(row.id);
                 if (receipts.size > 128) receipts.delete(receipts.values().next().value);
-                this.expenseDeletionReceipts.set(owner, receipts);
-                if (this.cloudBaseline.expenses) delete this.cloudBaseline.expenses[row.id];
+                this.rowDeletionReceipts.set(receiptKey, receipts);
+                if (this.cloudBaseline[table]) delete this.cloudBaseline[table][row.id];
                 completed = true;
               }
             }
           } catch (error) {
             delay = 15000;
-            this.expenseDeletionError = '雲端暫時未確認，支出刪除會自動重試。';
-            this.recordCloudSyncFailure('同步支出刪除', error);
+            this.rowDeletionError = '雲端暫時未確認，刪除會自動重試。';
+            this.recordCloudSyncFailure('同步刪除紀錄', error);
           } finally {
-            this.expenseDeletionSyncing = false;
-            this.scheduleExpenseDeletionSync(delay);
-            if (completed && !this.expenseDeletionQueue.some(row => row.owner === owner)) this.queueCloudBackup();
+            this.rowDeletionSyncing = false;
+            this.scheduleRowDeletionSync(delay);
+            if (completed && !this.rowDeletionQueue.some(row => row.owner === owner)) this.queueCloudBackup();
           }
         },
-        async reviewExpenseDeletion(id, keepCloud = false) {
+        async reviewRowDeletion(table, id, keepCloud = false) {
           const owner = this.authUser?.id;
-          if (!owner || !this.online || this.cloudRestorePending || this.storageRecoveryBlocked || this.expenseDeletionSyncing) return;
+          const expense = table === 'expenses';
+          const label = expense ? '支出' : '庫存品項';
+          if (!owner || !this.online || this.cloudRestorePending || this.storageRecoveryBlocked || this.rowDeletionSyncing) return;
           try {
-            const row = this.readExpenseDeletionQueue().find(row => row.id === id && row.owner === owner && row.state === 'review');
+            const row = this.readRowDeletionQueue().find(row => row.id === id && row.owner === owner && (row.table || 'expenses') === table && row.state === 'review');
             if (!row) return;
-            const cloud = await this.fetchCurrentCloudRow('expenses', { id });
+            const cloud = await this.fetchCurrentCloudRow(table, { id });
             if (this.authUser?.id !== owner) return;
             if (!cloud) {
-              if (this.updateExpenseDeletionQueue(row, { ...row, state: 'pending' })) this.scheduleExpenseDeletionSync();
+              if (this.updateRowDeletionQueue(row, { ...row, state: 'pending' })) this.scheduleRowDeletionSync();
               return;
             }
-            if (cloud.id !== id || cloud.owner_id !== owner || !Number.isSafeInteger(Number(cloud.version)) || Number(cloud.version) < 1) throw new Error('無法完整核對這筆支出。');
-            if (!keepCloud && await this.expenseDeleteDateLocked(owner, cloud.expense_date)) throw new Error('雲端這筆支出已鎖帳，不能刪除。可取消刪除並保留雲端版本。');
+            if (cloud.id !== id || cloud.owner_id !== owner || !Number.isSafeInteger(Number(cloud.version)) || Number(cloud.version) < 1) throw new Error(`無法完整核對這筆${label}。`);
+            if (expense && !keepCloud && await this.expenseDeleteDateLocked(owner, cloud.expense_date)) throw new Error('雲端這筆支出已鎖帳，不能刪除。可取消刪除並保留雲端版本。');
             const validate = () => {
-              if (this.authUser?.id !== owner || !this.readExpenseDeletionQueue().some(item => JSON.stringify(item) === JSON.stringify(row)))
+              if (this.authUser?.id !== owner || !this.readRowDeletionQueue().some(item => JSON.stringify(item) === JSON.stringify(row)))
                 throw new Error('登入或刪除狀態有變動，請重新核對。');
             };
-            this.showConfirm(`${cloud.expense_date} · ${cloud.category} · NT$ ${this.formatNumber(cloud.amount)}。只處理這筆支出。`, async () => {
+            const summary = expense ? `${cloud.expense_date} · ${cloud.category} · NT$ ${this.formatNumber(cloud.amount)}`
+              : `${cloud.name} · 雲端庫存 ${this.formatNumber(cloud.stock)} 件`;
+            this.showConfirm(`${summary}。只處理這筆${label}。`, async () => {
               validate();
               if (keepCloud) {
-                const latest = await this.fetchCurrentCloudRow('expenses', { id });
+                const latest = await this.fetchCurrentCloudRow(table, { id });
                 if (!latest || latest.version !== cloud.version || latest.owner_id !== owner || latest.id !== id) throw new Error('雲端剛有變動，請重新核對。');
                 validate();
-                if (this.expenses.some(expense => expense.id === id)) throw new Error('本機已有同一筆支出，請重新核對。');
-                await this.commitExpenseDeletionChange([...this.expenses, this.cloudExpenseLocalRow(latest)],
-                  this.readExpenseDeletionQueue().filter(item => !(item.id === id && item.owner === owner)), validate);
-                const payload = this.buildCloudPayloads().expenses.find(expense => expense.id === id);
-                if (payload) this.setCloudBaselineRow('expenses', latest, payload);
-                this.showToast('已取消刪除，保留雲端這筆支出');
-              } else if (this.updateExpenseDeletionQueue(row, { ...row, date: cloud.expense_date, version: Number(cloud.version), state: 'pending' })) {
-                this.scheduleExpenseDeletionSync();
+                if (this[table].some(item => item.id === id)) throw new Error(`本機已有同一筆${label}，請重新核對。`);
+                const local = expense ? this.cloudExpenseLocalRow(latest) : this.cloudInventoryLocalRow(latest, row.minStock);
+                await this.commitRowDeletionChange(table, [...this[table], local],
+                  this.readRowDeletionQueue().filter(item => !(item.id === id && item.owner === owner && (item.table || 'expenses') === table)), validate);
+                const payload = this.buildCloudPayloads()[table].find(item => item.id === id);
+                if (payload) this.setCloudBaselineRow(table, latest, payload);
+                this.showToast(`已取消刪除，保留雲端這筆${label}`);
+              } else if (this.updateRowDeletionQueue(row, { ...row, ...(expense ? { date: cloud.expense_date } : {}), version: Number(cloud.version), state: 'pending' })) {
+                this.scheduleRowDeletionSync();
               }
-            }, { title: keepCloud ? '取消刪除支出' : '核對雲端支出', tone: keepCloud ? 'warning' : 'danger',
+            }, { title: keepCloud ? `取消刪除${label}` : `核對雲端${label}`, tone: keepCloud ? 'warning' : 'danger',
               confirmLabel: keepCloud ? '保留雲端這筆' : '確認刪除這一筆' });
-          } catch (error) { this.showToast(error.message || '這筆支出無法核對，資料仍保留。', 'error', 8000); }
+          } catch (error) { this.showToast(error.message || `這筆${label}無法核對，資料仍保留。`, 'error', 8000); }
         },
         toggleExpenseDate(date) {
           this.collapsedExpenseDates = {
@@ -12479,24 +12602,7 @@
           return { key: 'ok', label: '庫存正常' };
         },
         deleteInventoryItem(id) {
-          this.showConfirm('確定要刪除此庫存品項嗎？', async () => {
-            if (!this.assertCloudDeleteReady()) return;
-            const previous = MomoCore.cloneJsonValue(this.inventory);
-            this.inventory = this.inventory.filter(i => i.id !== id);
-            if (this.expandedInventoryId === id) this.expandedInventoryId = null;
-            try {
-              this.saveInventory();
-              if (this.cloudReady && this.authUser) {
-                const deleted = await this.deleteCloudRecord('inventory', 'id', id);
-                if (!deleted) throw new Error(this.cloudMessage || '雲端庫存未刪除');
-              }
-            } catch (error) {
-              this.inventory = previous;
-              this.saveInventory();
-              throw new Error(`刪除庫存失敗，原品項已回復：${error.message || error}`);
-            }
-            this.showToast('商品已從庫存移除');
-          }, { title: '刪除庫存品項', subtitle: '刪除後不再顯示於庫存清單', tone: 'danger', confirmLabel: '刪除品項' });
+          this.requestQueuedRowDeletion('inventory', id);
         },
 
         // --- Tab 5: CRM Notes Saving ---
@@ -12989,7 +13095,7 @@
             && !this.cloudPendingWrite && !this.cloudSyncTimer && !this.cloudSyncPending && !this.cloudApplying
             && !this.cloudConflict && !this.cloudReceiveReview && this.cloudStatus !== 'loading'
             && !this.storageRecoveryBlocked && !this.cloudRestorePending && !this.deviceRecoveryBusy
-            && !this.expenseDeletionSyncing && !this.visibleExpenseDeletionQueue.length
+            && !this.rowDeletionSyncing && !this.visibleRowDeletionQueue.length
             && this.cloudBackupStatus !== 'restoring' && !localStorage.getItem('momo_cloud_pending_write'));
         },
         canStartCloudBackup(owner) {
