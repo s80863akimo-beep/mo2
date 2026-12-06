@@ -273,6 +273,9 @@ let loseLedgerResponse = false;
     const corrections=rows.orders.filter(row=>row.correction_for_order_id==='locked-order');
     assert.equal(corrections.length,1);
     assert.equal(corrections[0].amount,-400);
+    await phone.evaluate(()=>window.__MOMO_QA_APP__.deleteOrder('locked-order'));
+    await phone.getByText('這筆鎖帳原單已建立刪除沖銷，不會重複建立。',{exact:true}).waitFor();
+    assert.equal(rows.orders.filter(row=>row.correction_for_order_id==='locked-order').length,1);
     console.log('Expense, inventory and order deletion: independent sync, rollback, restart, conflict, locked correction and exactly-once fixture reversal passed ('+engineName+')');
   } finally { await browser.close(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -5183,8 +5183,19 @@
           );
           return false;
         },
+        isLockedOrderDeletionCorrection(id, reason) {
+          return String(id || '').startsWith('corr_order_delete_') || String(reason || '').includes('刪除已鎖帳原單，改以更正單全額沖銷。');
+        },
+        hasLockedOrderDeletionCorrection(originalId) {
+          return this.orders.some(row => row.correctionForOrderId === originalId && this.isOrderActive(row) &&
+            this.isLockedOrderDeletionCorrection(row.id, row.correctionReason));
+        },
         createLockedOrderDeleteCorrection(order) {
           if (!order?.id) return false;
+          if (this.hasLockedOrderDeletionCorrection(order.id)) {
+            this.showToast('這筆鎖帳原單已建立刪除沖銷，不會重複建立。', 'info');
+            return false;
+          }
           const owner = this.authUser?.id || null;
           const correctionDate = new Date().toLocaleDateString('sv-SE');
           if (this.isDateLocked(correctionDate)) {
@@ -5208,9 +5219,10 @@
               if (!this.isDateLocked(current.date) || this.isDateLocked(correctionDate)
                 || correctionDate !== new Date().toLocaleDateString('sv-SE'))
                 throw new Error('鎖帳狀態或沖銷日期已變更，請重新確認');
+              if (this.hasLockedOrderDeletionCorrection(current.id)) throw new Error('這筆原單已有刪除沖銷，不會重複建立。');
               const now = new Date().toISOString();
               const correctionOrders = lines.map(line => ({
-                id: this.generateStableId('corr'),
+                id: 'corr_order_delete_' + encodeURIComponent(JSON.stringify([before.id, line.paymentMethod, line.topupChannel || null])),
                 date: correctionDate,
                 customerId: line.customerId,
                 customerName: line.customerName,
@@ -9514,6 +9526,9 @@
           const lockedDates = new Set((snapshot.closeouts || []).map(row => row.closeout_date));
           const correctionSources = new Map((this.operationLogs || []).filter(log => log.action === 'locked_order_delete_correction_slip')
             .flatMap(log => (Array.isArray(log.meta?.correctionOrderIds) ? log.meta.correctionOrderIds : []).map(id => [id, log.meta.orderId])));
+          const cloudOtherDeletionCorrections = new Set((snapshot.orders || []).filter(row => row.sync_status !== 'cancelled' &&
+            row.correction_for_order_id && !correctionSources.has(row.id) && this.isLockedOrderDeletionCorrection(row.id, row.correction_reason))
+            .map(row => row.correction_for_order_id));
           const deletionPlan = { ids: new Set(), orders: [] };
           const legacyRows = { orders: this.orders, expenses: this.expenses, inventory: this.inventory };
           const legacyVersions = Object.fromEntries(Object.entries(legacyRows).map(([table, rows]) => [table, new Map(rows.map(row => [row.id, row.version]))]));
@@ -9544,6 +9559,7 @@
                 const sameBusinessFields = other && this.comparableCloudRow('orders',
                   { ...row, source: other.source, sync_status: other.sync_status }, other);
                 correction = Boolean(row.correction_slip && order?.correctionSlip && source && row.correction_for_order_id === sourceId &&
+                  !cloudOtherDeletionCorrections.has(sourceId) &&
                   row.correction_for_date === source.order_date && lockedDates.has(source.order_date) && !dateLocked(row.order_date) &&
                   this.comparableCloudRow('orders', localOrderPayloads.get(sourceId) || {}, source) && (!other || matchesCloud));
                 const sameBaseline = other && prior?.version === Number(other.version) && prior.fingerprint === this.cloudFingerprint(other);
