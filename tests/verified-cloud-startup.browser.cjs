@@ -111,10 +111,7 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
     await ready();
     assert.ok(businessReads().includes('orders'));
     assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.orders[0].amount),900);
-    await page.waitForFunction(async()=>{
-      const app=window.__MOMO_QA_APP__,p=await app.cloudStartupProofStore('readonly',s=>s.get(app.cloudStartupProofId(app.authUser.id)));
-      return p?.baseline.orders['fixture-order'].version===2;
-    });
+    await waitProof();
 
     // A missing cloud marker is not equivalent to a matching marker.
     reads.length=0;
@@ -147,11 +144,13 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
 
     // A normal save uploads without presenting a choice. The stored version then allows restart-safe uploads.
     allowEdits=true;
-    await page.evaluate(()=>{
+    await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
       const orders=JSON.parse(localStorage.getItem('momo_orders'));
       orders[0].amount=900;
       localStorage.setItem('momo_orders',JSON.stringify(orders));
       localStorage.removeItem('momo_cloud_pending_write');
+      await app.cloudStartupProofStore('readwrite',store=>store.delete(app.cloudStartupProofId(app.authUser.id)));
     });
     await page.reload();
     await ready();
@@ -164,6 +163,7 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
       }
       throw Error('Missing restart baseline');
     });
+    await awaitCheckpoint();
     await page.evaluate(()=>{
       const app=window.__MOMO_QA_APP__;
       app.orders[0].amount=930;
