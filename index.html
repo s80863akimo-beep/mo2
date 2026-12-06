@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-quiet-backups-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-diagnostics-storage-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.06-quiet-backups-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.06-diagnostics-storage-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-quiet-backups-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-diagnostics-storage-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3311,7 +3311,14 @@
                       <dt class="font-black text-slate-700">獨立的本機快照空間</dt>
                       <dd class="mt-1 text-slate-500">{{ localBackupSpaceText }}（不含還原前保護副本）</dd>
                     </div>
+                    <div v-for="row in localDiagnosticSpaceRows" :key="row.id" class="rounded-xl bg-slate-50 px-3 py-3">
+                      <dt class="font-black text-slate-700">{{ row.label }}</dt>
+                      <dd class="mt-1 text-slate-500">記帳區 {{ row.localBytes == null ? '無法量測' : formatNumber(row.localBytes) + ' B' }} · 獨立空間 {{ row.unavailable ? '暫不可用' : row.independentBytes == null ? '量測中' : formatNumber(row.independentBytes) + ' B' }}</dd>
+                      <dd v-if="row.legacyRetained" class="mt-1 text-slate-500">舊紀錄尚未確認可安全搬移，原檔保留。</dd>
+                      <dd v-else-if="row.legacyBytes" class="mt-1 text-slate-500">從記帳區移出 {{ formatNumber(row.legacyBytes) }} B</dd>
+                    </div>
                   </dl>
+                  <p class="mt-2 text-xs text-slate-500">依這台裝置的實際資料大小估算，不是瀏覽器配額。只保留最近一次同步報告與必要的異常診斷；記帳區僅留小量同步狀態與當次開啟的狀態紀錄。</p>
                   <div class="flex items-center justify-between gap-3 mt-4">
                     <div>
                       <h4 id="automatic-backup-label" class="text-sm font-black text-slate-800">這台裝置的自動雲端備份</h4>
@@ -4238,9 +4245,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.06-quiet-backups-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.06-diagnostics-storage-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.06-quiet-backups-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.06-diagnostics-storage-1"></script>
 </body>
 </html>
