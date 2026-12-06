@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-diagnostics-storage-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-automatic-device-sync-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.06-diagnostics-storage-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.06-automatic-device-sync-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-diagnostics-storage-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-automatic-device-sync-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1104,7 +1104,6 @@
             <div class="flex flex-wrap gap-2">
               <button type="button" @click="refreshCloudOrdersView" :disabled="cloudOrdersRefreshing" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black disabled:opacity-50">{{ cloudOrdersRefreshing ? '讀取中…' : '更新雲端顯示' }}</button>
               <button type="button" @click="openCloudReceiveConflict" class="min-h-[38px] px-3 rounded-xl border border-amber-200 text-xs font-black">核對資料差異</button>
-              <button type="button" @click="requestCloudDeviceReplace" :disabled="deviceRecoveryBusy || cloudStatus === 'loading'" class="min-h-[38px] px-3 rounded-xl border border-rose-200 text-rose-700 text-xs font-black disabled:opacity-50">使用雲端覆蓋這台</button>
               <button type="button" @click="showLocalOrdersDuringReview = true" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">切回本機版</button>
             </div>
           </header>
@@ -1126,9 +1125,13 @@
 
         <!-- Tab 2: Orders -->
         <div v-else-if="activeTab === 'orders'" key="orders" class="momo-orders-page momo-list-page space-y-3">
-          <div v-if="cloudReceiveReview" class="momo-surface bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2">
-            <p class="text-sm text-slate-600">目前顯示本機版，和雲端未合併。</p>
-            <button type="button" @click="showLocalOrdersDuringReview = false" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">看雲端業績</button>
+          <div v-if="cloudReceiveReview || cloudPendingWrite" class="momo-surface bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm text-slate-600" role="status">{{ safetySyncLine || '目前顯示本機版，和雲端未合併。' }}</p>
+            <div class="flex flex-wrap gap-2">
+              <button v-if="cloudPendingWrite && (cloudStatus === 'error' || cloudReceiveReview)" type="button" @click="retryDeviceCloudSync" :disabled="cloudStatus === 'loading' || cloudSyncInFlight || !online" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black disabled:opacity-50">重試上傳</button>
+              <button v-if="cloudReceiveReview" type="button" @click="openCloudReceiveConflict" class="min-h-[38px] px-3 rounded-xl border border-amber-200 text-xs font-black">核對資料差異</button>
+              <button v-if="cloudReceiveReview" type="button" @click="showLocalOrdersDuringReview = false" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">看雲端業績</button>
+            </div>
           </div>
           <svg class="absolute w-0 h-0 overflow-hidden" aria-hidden="true" focusable="false">
             <defs>
@@ -1332,6 +1335,7 @@
                <div class="orders-ledger-toolbar space-y-2.5">
                  <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                    <h3 class="font-black text-slate-800 text-base">業績明細</h3>
+                   <span v-if="cloudReady && cloudStatus === 'synced' && !cloudPendingWrite" class="text-xs text-slate-500">雲端已同步</span>
                    <button v-if="ordersCustomerHistoryId" type="button" @click="closeCustomerHistory" class="min-h-[38px] text-xs font-bold text-emerald-700">離開完整客史</button>
                 </div>
                  <div class="flex items-center gap-2">
@@ -3944,7 +3948,6 @@
           </p>
           <div class="momo-dialog-footer momo-form-footer cloud-conflict-footer flex flex-wrap border-t border-amber-100 shrink-0 bg-white">
             <button @click="deferCloudConflict" :disabled="cloudStatus === 'syncing'" class="momo-form-secondary min-h-[48px] px-3 text-xs font-black">暫不決定</button>
-            <button @click="requestCloudDeviceReplace" :disabled="deviceRecoveryBusy || ['syncing','loading'].includes(cloudStatus)" class="momo-form-secondary min-h-[48px] px-3 text-rose-700 text-xs font-black">使用雲端覆蓋這台</button>
             <button v-if="canResolveCloudConflict(cloudConflict, 'cloud')" @click="useCloudConflictVersion" :disabled="cloudStatus === 'syncing'" class="momo-form-secondary min-h-[48px] px-3 text-xs font-black">採用雲端這一筆</button>
             <button v-if="canResolveCloudConflict(cloudConflict, 'local')" @click="keepLocalConflictVersion" :disabled="cloudStatus === 'syncing'" class="momo-state-button momo-form-warning min-h-[48px] px-3 text-xs font-black">{{ cloudConflict.cloudRow ? '上傳本機這一筆' : '新增這筆到雲端' }}</button>
           </div>
@@ -4245,9 +4248,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.06-diagnostics-storage-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.06-automatic-device-sync-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.06-diagnostics-storage-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.06-automatic-device-sync-1"></script>
 </body>
 </html>

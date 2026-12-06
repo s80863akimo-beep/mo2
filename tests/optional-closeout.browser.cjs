@@ -277,7 +277,7 @@ const legacyLedger = [
       await page.getByRole('button',{name:'取消',exact:true}).click();
       await conflict.getByRole('button',{name:'暫不決定'}).click();
       await page.getByRole('button',{name:'切回本機版'}).click();
-      await page.getByText('目前顯示本機版，和雲端未合併。').waitFor();
+      await page.getByText('本機與雲端不同，均已保留').waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),localOrders);
       await page.evaluate(legacyLedger => {
         const app = window.__MOMO_QA_APP__;
@@ -319,7 +319,11 @@ const legacyLedger = [
         };
       }, legacyLedger);
       await page.getByRole('button',{name:'看雲端業績'}).click();
-      await page.getByRole('button',{name:'使用雲端覆蓋這台',exact:true}).click();
+      await page.getByRole('heading',{name:'雲端業績（唯讀）'}).waitFor();
+      assert.equal(await page.getByRole('button',{name:'使用雲端覆蓋這台',exact:true}).count(),0);
+      await page.evaluate(() => { window.__MOMO_QA_APP__.activeTab = 'safety'; });
+      await safety.getByRole('button',{name:/備份與還原/}).click();
+      await safety.getByRole('button',{name:'使用雲端覆蓋這台',exact:true}).click();
       await page.getByRole('heading',{name:'使用雲端覆蓋這台裝置'}).waitFor();
       await page.getByText(/有 2 筆歷史儲值分錄/).waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_orders')),localOrders);
