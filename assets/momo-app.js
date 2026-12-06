@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.06-independent-row-sync-1';
+    const APP_VERSION = '2026.12.06-independent-calendar-sync-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -844,7 +844,8 @@
           const time = value => value ? this.formatDateTime(value) : '尚無紀錄';
           return [
             { key: 'calendar', label: '行事曆已讀取', value: time(this.calendarAutoSyncState?.lastReadAt || this.calendarAutoSyncState?.lastSuccessAt) },
-            { key: 'device', label: '此裝置已保存', value: time(this.calendarAutoSyncState?.lastSuccessAt) },
+            { key: 'device', label: '此裝置已保存', value: time(this.calendarAutoSyncState?.lastSavedAt ||
+              (!this.calendarAutoSyncState?.cloudAppendOnly && this.calendarAutoSyncState?.lastSuccessAt)) },
             { key: 'cloud', label: '最近雲端同步', value: this.cloudPendingWrite || this.cloudSyncInFlight
               ? '本機已存，待完成上傳' : this.cloudLastSync && this.cloudStatus === 'synced'
                 ? `已同步 · ${time(this.cloudLastSync)}` : time(this.cloudLastSync) },
@@ -3847,7 +3848,8 @@
           const issueFields = ['id', 'type', 'code', 'severity', 'title', 'message', 'at', 'source', 'date', 'sourceEventId',
             'orderId', 'customerId', 'customerIds', 'customerName', 'serviceName', 'amount', 'unmatchedServices', 'count', 'affectedCount', 'duration', 'price'];
           return {
-            ...pick(report, ['syncedAt', 'period', 'received', 'merged', 'updated', 'unchanged', 'cancelled', 'skipped', 'warnings', 'quarantined']),
+            ...pick(report, ['syncedAt', 'period', 'received', 'merged', 'updated', 'unchanged', 'cancelled', 'skipped', 'warnings', 'quarantined',
+              'cloudAppendOnly', 'cloudConfirmed', 'cloudDeferred', 'localDeferred', 'localAppended', 'cloudAppendUnavailable']),
             diagnostics: Object.fromEntries(Object.entries(report.diagnostics || {}).filter(([, value]) => Number.isFinite(value))),
             issues: (Array.isArray(report.issues) ? report.issues : [])
               .filter(issue => issue?.type && issue.type !== 'missing_description').map(issue => pick(issue, issueFields)),
@@ -8208,7 +8210,7 @@
           if (this.authConfig.required && !this.authSession?.access_token) return { run: false, reason: 'auth' };
           if (this.calendarSyncConfigured === false) return { run: false, reason: 'calendar_not_configured' };
           if (this.cloudConflict) return { run: false, reason: 'conflict' };
-          if (this.cloudReceiveReview) return { run: false, reason: 'migration' };
+          if (this.cloudReceiveReview && !this.canAppendCalendarWhileReviewing(this.authUser?.id)) return { run: false, reason: 'migration' };
           if (this.cloudMigrationNeeded) return { run: false, reason: 'migration' };
           if (state.lastAttemptResult === 'error' && lastAttemptAt && now - lastAttemptAt < minRetryInterval) return { run: false, reason: 'recent_error' };
           if (state.period !== period || state.lastSuccessDate !== today) return { run: true, reason: 'new_day_or_period' };
@@ -8253,12 +8255,17 @@
         markCalendarSyncSuccess(options = {}) {
           const syncedAt = new Date();
           const timeText = syncedAt.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+          const last = this.calendarAutoSyncState;
           this.persistCalendarAutoSyncState({
             period: this.calendarAutoSyncPeriod(),
             lastSuccessAt: syncedAt.toISOString(),
             lastSuccessDate: syncedAt.toLocaleDateString('sv-SE'),
             lastAttemptAt: syncedAt.toISOString(),
             lastAttemptResult: 'success',
+            cloudAppendOnly: Boolean(options.cloudAppendOnly),
+            lastSavedAt: options.cloudAppendOnly && !options.localAppended
+              ? last?.lastSavedAt || (!last?.cloudAppendOnly && last?.lastSuccessAt) || null
+              : syncedAt.toISOString(),
             source: options.automatic ? 'auto' : 'manual'
           });
           this.calendarAutoSyncStatus = 'synced';
@@ -8894,7 +8901,8 @@
               }
             }
             const error = new Error(`Supabase ${table} ${method} 失敗 (${response.status})${detail ? `：${detail.slice(0, 180)}` : ''}`);
-            if (table === 'data_backups' && response.status === 409) error.code = safeParse(detail, {})?.code;
+            error.httpStatus = response.status;
+            if (response.status === 400 || response.status === 409) error.code = safeParse(detail, {})?.code;
             throw error;
           }
           if (response.status === 204) return null;
@@ -9877,6 +9885,36 @@
             return applied;
           });
         },
+        cloudOrderLocalRow(row, customer) {
+          return {
+            id: row.id,
+            date: row.order_date,
+            customerId: row.customer_id,
+            customerName: customer?.name || row.customer_name_snapshot || '未知顧客',
+            gender: customer?.gender || '女',
+            serviceName: row.service_name,
+            category: row.category || '',
+            amount: Number(row.amount) || 0,
+            paymentMethod: row.payment_method,
+            cashAmount: row.cash_amount === null ? null : Number(row.cash_amount),
+            topupChannel: row.topup_channel || (row.payment_method === '儲值進帳' ? '現金' : null),
+            source: row.source === MANUAL_ORDER_CANCELLATION_SOURCE ? (row.source_event_id ? 'google_calendar' : 'manual') : row.source || null,
+            correctionSlip: Boolean(row.correction_slip),
+            correctionForOrderId: row.correction_for_order_id || null,
+            correctionForDate: row.correction_for_date || null,
+            correctionReason: row.correction_reason || '',
+            calendarStart: row.calendar_start_at || null,
+            calendarEnd: row.calendar_end_at || null,
+            calendarDurationMinutes: this.normalizeMinutes(row.calendar_duration_minutes),
+            actualDurationMinutes: this.normalizeMinutes(row.actual_duration_minutes),
+            sourceEventId: row.source_event_id || null,
+            orderId: row.external_order_id || row.id,
+            syncStatus: row.sync_status || 'active',
+            ...(row.source === MANUAL_ORDER_CANCELLATION_SOURCE ? { deletedAt: row.updated_at || row.created_at } : {}),
+            lastSyncedAt: row.updated_at || row.created_at,
+            version: Number(row.version) || 1
+          };
+        },
         applyCloudSnapshot(snapshot, options = {}) {
           if (this.cloudRestorePending && !options.force) return false;
           if (!options.commit) throw new Error('尚未建立雲端載入前的保護副本，未改動本機資料');
@@ -9896,37 +9934,7 @@
               version: Number(row.version) || 1
             }));
             const customerById = new Map(this.customers.map(customer => [customer.id, customer]));
-            this.orders = (snapshot.orders || []).map(row => {
-              const customer = customerById.get(row.customer_id);
-              return {
-                id: row.id,
-                date: row.order_date,
-                customerId: row.customer_id,
-                customerName: customer?.name || row.customer_name_snapshot || '未知顧客',
-                gender: customer?.gender || '女',
-                serviceName: row.service_name,
-                category: row.category || '',
-                amount: Number(row.amount) || 0,
-                paymentMethod: row.payment_method,
-                cashAmount: row.cash_amount === null ? null : Number(row.cash_amount),
-                topupChannel: row.topup_channel || (row.payment_method === '儲值進帳' ? '現金' : null),
-                source: row.source === MANUAL_ORDER_CANCELLATION_SOURCE ? (row.source_event_id ? 'google_calendar' : 'manual') : row.source || null,
-                correctionSlip: Boolean(row.correction_slip),
-                correctionForOrderId: row.correction_for_order_id || null,
-                correctionForDate: row.correction_for_date || null,
-                correctionReason: row.correction_reason || '',
-                calendarStart: row.calendar_start_at || null,
-                calendarEnd: row.calendar_end_at || null,
-                calendarDurationMinutes: this.normalizeMinutes(row.calendar_duration_minutes),
-                actualDurationMinutes: this.normalizeMinutes(row.actual_duration_minutes),
-                sourceEventId: row.source_event_id || null,
-                orderId: row.external_order_id || row.id,
-                syncStatus: row.sync_status || 'active',
-                ...(row.source === MANUAL_ORDER_CANCELLATION_SOURCE ? { deletedAt: row.updated_at || row.created_at } : {}),
-                lastSyncedAt: row.updated_at || row.created_at,
-                version: Number(row.version) || 1
-              };
-            });
+            this.orders = (snapshot.orders || []).map(row => this.cloudOrderLocalRow(row, customerById.get(row.customer_id)));
             this.prepaidLedger = (snapshot.prepaid_ledger || []).map(this.cloudPrepaidLocalRow);
             const maskedExpenses = this.pendingRowDeletionIds(this.authUser?.id, 'expenses', true);
             const expenseRows = (snapshot.expenses || []).filter(row => !maskedExpenses.has(row.id));
@@ -10900,10 +10908,6 @@
             if (!syncOptions.silent) this.showToast('本機還原受保護，請先決定是否改用雲端版本', 'info');
             return Promise.resolve(false);
           }
-          if (this.cloudReceiveReview) {
-            if (!syncOptions.silent) this.showToast('本機與雲端版本不同，請先在資料安全查看', 'info');
-            return Promise.resolve(false);
-          }
           if (this.storageRecoveryBlocked) {
             if (!syncOptions.silent) this.showToast('資料回復尚未完成，行事曆同步已暫停', 'error', 8000);
             return Promise.resolve(false);
@@ -11030,12 +11034,16 @@
                clearTimeout(slowResponseTimer);
                this.persistCalendarAutoSyncState({ lastReadAt: new Date().toISOString() });
                this.calendarAutoSyncMessage = '正在保存到這台裝置…';
-               const report = await this.commitCalendarSyncToDevice(orders, cancelledEventIds, {
+               const calendarOptions = {
                 silent,
                 missingDescriptionEvents,
                 quarantinedEventIds,
                 quarantinedOrderIds
-              });
+              };
+              const appendOnly = Boolean(this.cloudReceiveReview || this.cloudConflict);
+              const report = appendOnly
+                ? await this.appendCalendarWhileReviewing(orders, cancelledEventIds, calendarOptions)
+                : await this.commitCalendarSyncToDevice(orders, cancelledEventIds, calendarOptions);
               const normalizedBackendIssues = (Array.isArray(backendIssues) ? backendIssues : []).filter(issue => issue.type !== 'missing_description').map((issue, index) => ({
                 ...issue,
                 id: issue.id || `${new Date().toISOString()}-backend-${index + 1}`,
@@ -11058,7 +11066,14 @@
               });
               this.queueLocalDiagnosticRecord('calendar', this.syncReport);
               this.clearCalendarSyncError();
-              this.markCalendarSyncSuccess(syncOptions);
+              this.markCalendarSyncSuccess({ ...syncOptions, cloudAppendOnly: appendOnly, localAppended: report.localAppended });
+              if (appendOnly) {
+                this.calendarAutoSyncMessage = report.cloudConfirmed
+                  ? `已確認雲端新增 ${report.cloudConfirmed} 筆${report.localDeferred ? '，本機仍保留原帳' : ''}`
+                  : report.cloudAppendUnavailable ? '行事曆已讀取，這台裝置目前不能安全寫入雲端' : '行事曆已讀取，本次沒有新增到雲端';
+                if (!silent) this.showToast(this.calendarAutoSyncMessage + (report.cloudDeferred ? `；${report.cloudDeferred} 筆先保留原帳` : ''),
+                  report.cloudDeferred || report.localDeferred ? 'info' : 'success', 7000);
+              }
               this.runIntegrityCheck(false);
               return true;
             } else {
@@ -11078,6 +11093,204 @@
           }
         },
 
+        canAppendCalendarWhileReviewing(owner) {
+          return Boolean(owner && this.authUser?.id === owner && this.authSession?.access_token && this.online &&
+            localStorage.getItem(this.cloudMigrationKey()) === '1' && !this.storageRecoveryBlocked && !this.cloudRestorePending &&
+            !this.deviceRecoveryBusy && !this.cloudApplying && !this.cloudSyncInFlight && !this.formActionBusy?.order &&
+            !localStorage.getItem('momo_restore_in_progress') && !localStorage.getItem('momo_cloud_restore_pending'));
+        },
+        calendarAppendKeys(row) {
+          const event = String(row?.source_event_id || row?.sourceEventId || row?.eventId || '').trim();
+          const order = String(row?.external_order_id || row?.orderId || row?.order_id || '').trim().toLowerCase();
+          return [event && `event:${event}`, order && `order:${order}`].filter(Boolean);
+        },
+        calendarAppendDetailsMatch(a, b) {
+          return (a.date || a.order_date) === (b.date || b.order_date) &&
+            this.normalizeSyncServiceKey(a.serviceName || a.service_name || a.service) === this.normalizeSyncServiceKey(b.serviceName || b.service_name || b.service) &&
+            Number(a.amount) === Number(b.amount) && (a.paymentMethod || a.payment_method) === (b.paymentMethod || b.payment_method);
+        },
+        async appendCalendarWhileReviewing(rawOrders, cancelledIds, options = {}) {
+          const owner = this.authUser?.id;
+          const allowed = () => this.canAppendCalendarWhileReviewing(owner);
+          const report = { received: rawOrders.length, cloudAppendOnly: true, cloudConfirmed: 0, cloudDeferred: 0, localDeferred: 0,
+            localAppended: 0, merged: 0, updated: 0, cancelled: 0, unchanged: 0, skipped: 0, warnings: 0, issues: [], unmatchedServices: [] };
+          const defer = () => { report.cloudDeferred++; report.skipped++; };
+          if (!allowed()) {
+            report.cloudAppendUnavailable = true;
+            report.cloudDeferred = report.skipped = rawOrders.length;
+            return report; // Reading Calendar does not authorize new writes on an unverified device.
+          }
+          const [orders, customers, closeouts] = await Promise.all([
+            this.fetchCloudRows('orders'), this.fetchCloudRows('customers'), this.fetchCloudRows('closeouts', 'select=closeout_date')
+          ]);
+          if (!allowed()) throw new Error('登入或資料保護狀態已變更，沒有開始寫入行事曆帳目。');
+          const locks = new Set(closeouts.map(row => row.closeout_date));
+          const locked = date => locks.has(date) || this.isDateLocked(date);
+          const index = rows => {
+            const indexed = new Map();
+            for (const row of rows) for (const key of this.calendarAppendKeys(row)) {
+              if (!indexed.has(key)) indexed.set(key, []);
+              indexed.get(key).push(row);
+            }
+            return indexed;
+          };
+          const local = this.orders;
+          const savedLocal = localStorage.getItem('momo_orders');
+          const localIndex = index(local);
+          const remoteIndex = index(orders);
+          const storedPending = safeParse(localStorage.getItem('momo_cloud_pending_write'), null);
+          const validOldPending = storedPending?.ownerId === owner && storedPending.reason === 'calendar_sync' &&
+            Date.parse(storedPending.at) >= Date.parse(this.cloudLastSync);
+          const missingIds = new Set((options.missingDescriptionEvents || []).map(row => row.sourceEventId));
+          const noWriteKeys = new Set([
+            ...[...cancelledIds, ...(options.quarantinedEventIds || []), ...missingIds].map(id => `event:${id}`),
+            ...(options.quarantinedOrderIds || []).map(id => `order:${id}`)
+          ]);
+          for (const key of noWriteKeys) {
+            const active = [...(remoteIndex.get(key) || []), ...(localIndex.get(key) || [])]
+              .find(row => row.source === 'google_calendar' && (row.sync_status || row.syncStatus) !== 'cancelled');
+            if (!active) continue;
+            if (key.startsWith('event:') && missingIds.has(key.slice(6))) {
+              report.warnings++;
+              report.issues.push({ id: `calendar-description-${key}`, sourceEventId: key.slice(6),
+                type: 'booked_description_cleared', severity: 'warning',
+                message: '這筆已入帳的預約現在沒有描述，原帳保留。請確認行事曆是否誤刪了描述。' });
+            } else defer();
+          }
+          const oldByDate = new Map();
+          // Older Calendar rows without source IDs cannot safely be counted again.
+          for (const row of [...orders, ...local]) {
+            if (!String(row.id).startsWith('sync_') || row.source_event_id || row.sourceEventId) continue;
+            const date = row.date || row.order_date;
+            if (!oldByDate.has(date)) oldByDate.set(date, []);
+            oldByDate.get(date).push(row);
+          }
+          const plannedKeys = new Set();
+          const alreadyInCloud = [];
+          const candidates = rawOrders.filter(row => {
+            const keys = this.calendarAppendKeys(row);
+            const date = row.date;
+            if (keys.length !== 2 || keys.some(key => noWriteKeys.has(key))) { defer(); return false; }
+            const remote = [...new Set(keys.flatMap(key => remoteIndex.get(key) || []))];
+            const previous = [...new Set(keys.flatMap(key => localIndex.get(key) || []))];
+            if (remote.length) {
+              const found = remote[0];
+              if (remote.length === 1 && found.source === 'google_calendar' && found.sync_status === 'active' &&
+                MomoCore.isDirectPayment(found.payment_method) && keys.every(key => this.calendarAppendKeys(found).includes(key)) &&
+                this.calendarAppendDetailsMatch(found, row)) {
+                report.unchanged++;
+                if (!previous.length && !locked(date)) alreadyInCloud.push(found);
+              } else defer();
+              return false;
+            }
+            if (!MomoCore.isDirectPayment(row.paymentMethod) || locked(date) || keys.some(key => plannedKeys.has(key)) ||
+              (oldByDate.get(date) || []).some(old => this.calendarAppendDetailsMatch(old, row))) { defer(); return false; }
+            if (previous.length) {
+              const found = previous[0];
+              // Resume only recognizable unsent Calendar rows. A known cloud row that
+              // disappeared, a manual cancellation, or a locally edited row is not a new booking.
+              if (previous.length !== 1 || !validOldPending || found.id !== `gcal_${keys[0].slice(6)}` || found.version != null ||
+                found.deletedAt || found.syncStatus !== 'active' || found.source !== 'google_calendar' ||
+                Date.parse(found.lastSyncedAt) < Date.parse(this.cloudLastSync) || !Number.isFinite(Date.parse(found.lastSyncedAt)) ||
+                !keys.every(key => this.calendarAppendKeys(found).includes(key)) || !this.calendarAppendDetailsMatch(found, row) ||
+                MomoCore.customerTitleKey(found.customerName) !== MomoCore.customerTitleKey(row.customerName || row.name)) { defer(); return false; }
+            }
+            keys.forEach(key => plannedKeys.add(key));
+            return true;
+          });
+          const original = { orders: this.orders, customers: this.customers };
+          let payloads = [];
+          if (candidates.length) {
+            try {
+              // Reuse the existing parser/validation but don't mutate existing orders,
+              // allocate customer accounts, or reconcile prepaid balances in this path.
+              this.orders = [];
+              this.customers = customers.filter(row => !row.archived_at && !row.merged_into_customer_id)
+                .map(row => ({ id: row.id, name: row.name, gender: row.gender }));
+              const planned = this.washAndMergeOrders(candidates, [], { silent: true, noNewCalendarCustomers: true });
+              payloads = this.buildCloudPayloads().orders;
+              report.skipped += planned.skipped;
+              report.warnings += planned.warnings;
+              report.issues.push(...planned.issues);
+              report.unmatchedServices = planned.unmatchedServices;
+            } finally {
+              Object.assign(this, original);
+            }
+          }
+          const receipts = [...alreadyInCloud];
+          const send = async batch => {
+            if (!allowed() || localStorage.getItem('momo_orders') !== savedLocal) { batch.forEach(defer); return; }
+            const live = index(this.orders);
+            const eligible = batch.filter(row => {
+              const time = this.calendarAppendKeys(row);
+              // Don't initialize a row if the device changed it during the network read.
+              if (locked(row.order_date) || time.some(key => (live.get(key) || []).some(saved =>
+                !localIndex.get(key)?.includes(saved) || saved.deletedAt || saved.syncStatus === 'cancelled' ||
+                !this.calendarAppendDetailsMatch(saved, row)))) { defer(); return false; }
+              return true;
+            });
+            if (!eligible.length) return;
+            try {
+              const written = await this.cloudRequest('orders', { method: 'POST', query: 'on_conflict=id',
+                prefer: 'resolution=ignore-duplicates,return=representation', body: eligible.map(row => ({ ...row, version: 1 })) });
+              if (this.authUser?.id !== owner) return;
+              const saved = new Map((Array.isArray(written) ? written : []).map(row => [row.id, row]));
+              for (const row of eligible) {
+                const receipt = saved.get(row.id);
+                if (receipt?.owner_id !== owner || !this.comparableCloudRow('orders', row, receipt)) { defer(); continue; }
+                receipts.push(receipt);
+                report.cloudConfirmed++;
+              }
+            } catch (error) {
+              // A concurrent import can win one of the Calendar uniqueness constraints,
+              // or lock one date. Retry the other rows without changing the winner.
+              if (!['23505', '23503', '55000'].includes(error.code)) throw error;
+              if (eligible.length === 1) { defer(); return; }
+              for (const row of eligible) await send([row]);
+            }
+          };
+          for (let offset = 0; offset < payloads.length; offset += 20) {
+            const batch = payloads.slice(offset, offset + 20);
+            try { await send(batch); }
+            catch (error) {
+              if (!report.cloudConfirmed) throw error;
+              payloads.slice(offset).forEach(defer);
+              break;
+            }
+          }
+          report.merged = report.cloudConfirmed;
+          if (!receipts.length || this.authUser?.id !== owner) return report;
+          if (this.cloudReceiveReview) {
+            const previous = this.cloudReceiveReview;
+            const cloudOrderRows = new Map(orders.map(row => [row.id, row]));
+            receipts.forEach(row => cloudOrderRows.set(row.id, row));
+            this.setCloudReceiveReview({ orders: [...cloudOrderRows.values()], customers, expenses: [] }, previous.pendingChecked
+              ? { conflicts: [previous.pendingConflict], uploaded: previous.otherEditsPending } : null);
+            this.cloudReceiveReview.expenses = previous.expenses;
+          }
+          // At most one atomic local key changes; old rows, pending marker, customers,
+          // and the prepaid ledger all keep their original values.
+          const currentIndex = index(this.orders);
+          const additions = receipts.filter(row => !this.calendarAppendKeys(row).some(key => currentIndex.has(key)));
+          if (!additions.length) return report;
+          const locallySafe = additions.filter(row => !row.customer_id || this.rawCustomerMap[row.customer_id]);
+          report.localDeferred = additions.length - locallySafe.length;
+          if (!locallySafe.length) return report;
+          if (!allowed() || this.orders !== local || localStorage.getItem('momo_orders') !== savedLocal) {
+            report.localDeferred += locallySafe.length;
+            return report;
+          }
+          const receivedRows = locallySafe.map(row => this.cloudOrderLocalRow(row, this.rawCustomerMap[row.customer_id]));
+          const next = [...this.orders, ...receivedRows];
+          try {
+            localStorage.setItem('momo_orders', JSON.stringify(next));
+            this.orders = next;
+            report.localAppended = receivedRows.length;
+          } catch (_) {
+            report.localDeferred += locallySafe.length;
+          }
+          return report;
+        },
         async commitCalendarSyncToDevice(rawOrders, cancelledEventIds, options) {
           let archive, original;
           let changed = false;
@@ -11459,7 +11672,7 @@
                 return;
               } else if (nameMatches.length < 2) {
                 syncedCustomer = nameMatches[0] || null;
-                if (!syncedCustomer && directPayment && incomingTitle && !(existing && this.isDateLocked(existing.date))) {
+                if (!syncedCustomer && directPayment && incomingTitle && !options.noNewCalendarCustomers && !(existing && this.isDateLocked(existing.date))) {
                   syncedCustomer = this.findOrCreateCustomer(MomoCore.customerTitle(customerName), gender);
                 }
               }
