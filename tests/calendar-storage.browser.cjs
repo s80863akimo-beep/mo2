@@ -8,8 +8,56 @@ const path = require('node:path');
   const browser = await engine.launch({ executablePath: browserName === 'chromium' ? process.env.MOMO_CHROMIUM : undefined, headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 850 }, serviceWorkers: 'block' });
+    const owner = 'fixture-calendar-owner';
+    const event = (id, extra = {}) => ({date:'2026-11-03', customerName:'測試既有客 ABC123', serviceName:'剪髮',
+      amount:800,paymentMethod:'現金',orderId:id,sourceEventId:`event-${id}`,...extra});
+    const cloudOrder = (id, extra = {}) => ({id:`gcal_event-${id}`, owner_id:owner, order_date:'2026-11-03',
+      amount:650, payment_method:'現金',service_name:'剪髮',source:'google_calendar',sync_status:'active',
+      source_event_id:`event-${id}`,external_order_id:id,version:4,...extra});
+    const cloudOrders = [cloudOrder('UNCHANGED'),cloudOrder('CANCEL'),cloudOrder('CLEARED'),cloudOrder('DUPLICATE')];
+    const cloudCustomers = [{id:'fixture-customer',name:'測試既有客',gender:'女',owner_id:owner}];
+    const successfulWrites = [];
+    let calendarReads=0, postAttempts=0, injectRace=true;
+    let freshOrders=[event('NEW'),event('quota-123',{sourceEventId:'new-calendar-order',customerName:'測試新顧客',amount:700}),
+      event('RACING'),event('duplicate',{sourceEventId:'second-copy-of-existing'}), event('UNCHANGED'),
+      event('LOCKED',{date:'2026-11-01'}), event('PREPAID',{paymentMethod:'儲值扣款'})];
     await context.route('**/*', route => {
       const url = new URL(route.request().url());
+      const request=route.request();
+      if (url.origin==='http://localhost' && url.pathname==='/api/sync') {
+        assert.equal(request.method(),'POST');
+        assert.equal(request.headers().authorization,'Bearer fixture-token');
+        assert.equal(url.searchParams.get('month'),'11');
+        calendarReads++;
+        return route.fulfill({json:{orders:freshOrders,cancelledEventIds:['event-CANCEL'],missingDescriptionEvents:[{sourceEventId:'event-CLEARED'}]}});
+      }
+      if (url.origin==='http://localhost' && url.pathname.startsWith('/fixture-supabase/rest/v1/')) {
+        assert.equal(request.headers().authorization,'Bearer fixture-token');
+        const table=url.pathname.split('/').at(-1);
+        if(request.method()==='GET') {
+          assert.equal(url.searchParams.get('owner_id'),'eq.'+owner);
+          const rows={orders:cloudOrders,customers:cloudCustomers,closeouts:[{closeout_date:'2026-11-01'}]}[table];
+          assert.ok(rows,`Unexpected cloud read ${table}`);
+          return route.fulfill({json:rows.slice(Number(url.searchParams.get('offset'))||0)});
+        }
+        assert.equal(request.method(),'POST');
+        assert.equal(table,'orders');
+        assert.equal(url.searchParams.get('on_conflict'),'id');
+        assert.match(request.headers().prefer,/ignore-duplicates,return=representation/);
+        const batch=request.postDataJSON();
+        assert.ok(batch.every(row=>row.owner_id===owner&&row.source==='google_calendar'&&row.version===1));
+        postAttempts++;
+        if (batch.some(row=>row.external_order_id==='RACING')) {
+          if (injectRace) {
+            injectRace=false;
+            cloudOrders.push(cloudOrder('RACING',{id:'won-on-desktop',source_event_id:'different-calendar-event'}));
+          }
+          return route.fulfill({status:409,json:{code:'23505'}});
+        }
+        cloudOrders.push(...batch);
+        successfulWrites.push(...batch);
+        return route.fulfill({json:batch});
+      }
       if (url.origin === 'http://127.0.0.1:8000' && url.pathname === '/api/config') {
         return route.fulfill({ headers: { 'Access-Control-Allow-Origin': 'http://localhost' },
           json: { auth_required: false, calendar_configured: false } });
@@ -120,7 +168,71 @@ const path = require('node:path');
         backup:payload.momo_orders[0]?.id };
     },archiveId);
     assert.deepEqual(recovered,{archive:false,marker:null,pending:'calendar_sync',orders:1847,backup:'archived-older-order'});
-    console.log('Calendar under storage pressure: rollback, retry, repeat, and interrupted-write recovery passed');
+
+    const state = await page.evaluate(async owner=>{
+      const app=window.__MOMO_QA_APP__;
+      Object.assign(app,{selectedYear:'2026',selectedMonth:'11',apiBaseUrl:location.origin,
+        authUser:{id:owner},authSession:{access_token:'fixture-token'},
+        authConfig:{configured:true,required:true,supabaseUrl:location.origin+'/fixture-supabase'},
+        cloudLastSync:'2026-11-01T00:00:00Z',cloudReady:false,cloudStatus:'receive_review',online:true});
+      // The price and the pending flag were already on this phone before the fix.
+      const pending=JSON.parse(localStorage.getItem('momo_cloud_pending_write'));
+      pending.ownerId=owner;
+      localStorage.setItem('momo_cloud_pending_write',JSON.stringify(pending));
+      localStorage.setItem(app.cloudMigrationKey(),'1');
+      app.cloudPendingWrite=pending;
+      app.setCloudReceiveReview({orders:[],expenses:[],customers:[]},{uploaded:false,conflicts:[]});
+      window.beforeCalendarRows=JSON.stringify(app.orders);
+      window.beforeCalendarOther=Object.fromEntries(['momo_cloud_pending_write','momo_prepaidLedger','momo_customers','momo_expenses','momo_inventory']
+        .map(key=>[key,localStorage.getItem(key)]));
+      return {ready: app.canAppendCalendarWhileReviewing(owner), pending:app.cloudPendingWrite.reason};
+    },owner);
+    assert.deepEqual(state,{ready:true,pending:'calendar_sync'});
+    await page.locator('.mobile-sync-button').click();
+    await page.waitForFunction(()=>window.__MOMO_QA_APP__?.syncReport?.cloudAppendOnly && !window.__MOMO_QA_APP__.syncing);
+    const limited = await page.evaluate(()=>{
+      const app=window.__MOMO_QA_APP__;
+      return {report:JSON.parse(JSON.stringify(app.syncReport)), original:JSON.stringify(app.orders.slice(0,1847))===window.beforeCalendarRows,
+        other:Object.entries(window.beforeCalendarOther).every(([key,val])=>localStorage.getItem(key)===val),
+        preview:app.cloudReceiveReview.allOrders.map(row=>row.id),count:app.orders.length,pending:!!app.cloudPendingWrite};
+    });
+    assert.equal(limited.report.cloudConfirmed,2);
+    assert.equal(limited.report.cloudAppendOnly,true);
+    assert.equal(limited.report.updated,0);
+    assert.equal(limited.report.cancelled,0);
+    assert.ok(limited.report.cloudDeferred>=5);
+    assert.equal(limited.report.issues.find(row=>row.type==='booked_description_cleared').sourceEventId,'event-CLEARED');
+    assert.equal(limited.original&&limited.other&&limited.pending,true);
+    assert.ok(limited.preview.includes('gcal_event-NEW'));
+    assert.equal(limited.count,1847,'a cloud-only customer profile must not replace local customer or order records');
+    assert.deepEqual(successfulWrites.map(row=>[row.external_order_id,row.amount,row.customer_id]),[['NEW',800,'fixture-customer'],['quota-123',700,null]]);
+    assert.equal(cloudOrders.find(row=>row.external_order_id==='UNCHANGED').amount,650);
+    assert.equal(cloudOrders.find(row=>row.external_order_id==='CANCEL').sync_status,'active');
+    assert.equal(cloudOrders.filter(row=>row.external_order_id==='RACING').length,1);
+    const previousAttempts=postAttempts;
+    const again=await page.evaluate(()=>window.__MOMO_QA_APP__.syncFromApi({silent:true}));
+    assert.equal(again,true);
+    assert.equal(postAttempts,previousAttempts,'rerunning Calendar must not send the same IDs again');
+
+    freshOrders=[event('DISPLAY',{customerName:'只有稱號，不新建顧客'})];
+    const appended=await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      const result=await app.syncFromApi({silent:true});
+      return {result, model:app.orders.find(row=>row.orderId==='DISPLAY')?.customerName,
+        saved:JSON.parse(localStorage.getItem('momo_orders')).some(row=>row.orderId==='DISPLAY'),
+        other:Object.entries(window.beforeCalendarOther).every(([key,val])=>localStorage.getItem(key)===val)};
+    });
+    assert.deepEqual(appended,{result:true,model:'只有稱號，不新建顧客',saved:true,other:true});
+    assert.deepEqual(successfulWrites.at(-1).customer_id,null);
+    freshOrders=[event('UNVERIFIED')];
+    await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      localStorage.removeItem(app.cloudMigrationKey());
+      if(!await app.syncFromApi({silent:true}) || !app.syncReport.cloudAppendUnavailable) throw Error('Unverified device should read only');
+    });
+    assert.equal(successfulWrites.length,3);
+    assert.equal(calendarReads,4);
+    console.log('Calendar sync: storage rollback, real isolated uploads during review, Order ID dedupe and protected rows passed in '+browserName);
   } finally {
     await browser.close();
   }
