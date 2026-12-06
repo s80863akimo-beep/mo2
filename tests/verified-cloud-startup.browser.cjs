@@ -24,6 +24,20 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
     await context.route('**/*',route=>{
       const req=route.request(),url=new URL(req.url());
       if(req.method()!=='GET'){
+        const table=url.pathname.split('/').at(-1);
+        if(allowEdits && req.method()==='POST' && ['expenses','orders','customers'].includes(table) && url.pathname.startsWith('/cloud-fixture/rest/v1/')) {
+          assert.equal(req.headers().authorization,'Bearer fixture-access');
+          assert.equal(url.searchParams.get('on_conflict'),'id');
+          assert.match(req.headers().prefer,/ignore-duplicates/);
+          const confirmed=[];
+          for(const row of req.postDataJSON()) {
+            assert.equal(row.owner_id,owner);
+            const existing=(tableRows[table]||[]).some(item=>item.id===row.id);
+            writes.push({table,id:row.id,amount:row.amount,method:'POST',changed:!existing});
+            if(!existing) { (tableRows[table] ||= []).push(row); confirmed.push(row); }
+          }
+          return route.fulfill({json:confirmed});
+        }
         const row=tableRows.orders[0];
         if(allowEdits && req.method()==='PATCH' && url.pathname==='/cloud-fixture/rest/v1/orders'){
           assert.equal(url.searchParams.get('owner_id'),'eq.'+owner);
@@ -33,6 +47,14 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
           writes.push({table:'orders',version:expected,amount:req.postDataJSON().amount,changed});
           if(changed) Object.assign(row,req.postDataJSON(),{version:row.version+1});
           return route.fulfill({json:changed?[row]:[]});
+        }
+        if(allowEdits && req.method()==='PATCH' && url.pathname==='/cloud-fixture/rest/v1/expenses'){
+          assert.equal(url.searchParams.get('owner_id'),'eq.'+owner);
+          const id=url.searchParams.get('id')?.slice(3), version=Number(url.searchParams.get('version')?.slice(3));
+          const matched=tableRows.expenses.find(row=>row.id===id && row.version===version);
+          writes.push({table:'expenses',id,version,amount:req.postDataJSON().amount,method:'PATCH',changed:!!matched});
+          if(matched) Object.assign(matched,req.postDataJSON(),{version:version+1});
+          return route.fulfill({json:matched?[matched]:[]});
         }
         writes.push(req.method());return route.abort();
       }
@@ -233,6 +255,49 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
     assert.deepEqual(writes.at(-1),{table:'orders',version:6,amount:1010,changed:true});
     assert.ok(writes.every(write=>write.table==='orders'),'No ledger, unrelated row, or backup writes');
     assert.equal(tableRows.expenses[0].amount,175);
-    console.log('Verified startup, automatic save, offline resume, independent updates, explicit conflict and legacy pending edits passed in '+browserName);
+    const newExpense=await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      app.online=false;
+      await app.cloudStartupProofStore('readwrite',store=>store.delete(app.cloudStartupProofId(app.authUser.id)));
+      Object.assign(app.newExpense,{date:'2026-11-05',category:'進貨',amount:360,paymentMethod:'現金',notes:'手機離線支出'});
+      await app.addExpense();
+      return app.expenses.find(row=>row.notes==='手機離線支出').id;
+    });
+    assert.ok(!tableRows.expenses.some(row=>row.id===newExpense));
+    await page.reload();
+    await page.waitForFunction(()=>{
+      const app=window.__MOMO_QA_APP__;
+      return app?.cloudReady && app.cloudStatus==='synced' && !app.authLoading && !app.cloudPendingWrite;
+    });
+    assert.equal(tableRows.expenses.find(row=>row.id===newExpense).amount,360);
+    assert.deepEqual(writes.filter(row=>row.id===newExpense),[{table:'expenses',id:newExpense,amount:360,method:'POST',changed:true}]);
+
+    const newOrder=await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      app.online=false;
+      await app.cloudStartupProofStore('readwrite',store=>store.delete(app.cloudStartupProofId(app.authUser.id)));
+      const expense=app.expenses.find(row=>row.id==='fixture-expense');
+      app.beginExpenseDraft(expense).amount=205;
+      if(!app.saveExpenseDraft(expense)) throw Error('Ordinary expense edit did not save');
+      Object.assign(app.newOrder,{date:'2026-11-05',customerId:'',customerName:'新測試顧客',gender:'女',serviceName:'剪髮',paymentMethod:'現金'});
+      await app.$nextTick();
+      app.newOrder.amount=23000;
+      const saved=await app.addOrder();
+      if(!saved || app.confirmModal.show) throw Error('Ordinary cash entry did not save directly: '+app.toast.message);
+      return app.orders.find(row=>row.amount===23000).id;
+    });
+    Object.assign(tableRows.orders.find(row=>row.id==='fixture-order'),{amount:1320,version:8});
+    await page.reload();
+    await page.waitForFunction(()=>window.__MOMO_QA_APP__?.cloudReceiveReview?.otherEditsPending===true);
+    assert.equal(tableRows.orders.find(row=>row.id===newOrder).amount,23000);
+    assert.equal(tableRows.orders.find(row=>row.id==='fixture-order').amount,1320);
+    assert.equal(tableRows.expenses.find(row=>row.id==='fixture-expense').amount,205);
+    assert.deepEqual(writes.filter(row=>row.id==='fixture-expense'),[{table:'expenses',id:'fixture-expense',version:2,amount:205,method:'PATCH',changed:true}]);
+    assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.orders.find(row=>row.id==='fixture-order').amount),1010);
+    assert.equal(tableRows.customers.filter(row=>row.name==='新測試顧客').length,1);
+    await page.evaluate(()=>window.__MOMO_QA_APP__.retryDeviceCloudSync());
+    assert.equal(writes.filter(row=>row.id===newOrder).length,1);
+    assert.equal(tableRows.orders.filter(row=>row.id===newOrder).length,1);
+    console.log('Verified startup and actual ordinary uploads without a restart proof; independent cloud edits and retry deduplication preserved in '+browserName);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
