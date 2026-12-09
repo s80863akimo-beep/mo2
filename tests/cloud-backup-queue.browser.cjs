@@ -78,6 +78,7 @@ async function wireFixture(page) {
       return route.abort();
     });
     await context.addInitScript(()=>{
+      Object.defineProperty(window, '__MOMO_QA_APP__', { configurable:true, set(app) { app.manualCloudMode=false; Object.defineProperty(window, '__MOMO_QA_APP__', {value:app, configurable:true}); } });
       if(localStorage.getItem('fixture_cloud_backup')) return;
       localStorage.setItem('fixture_cloud_backup','1');
       localStorage.setItem('momo_data_schema_version','4');

@@ -21,7 +21,7 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
   try {
     const context=await browser.newContext({viewport:{width:390,height:850},serviceWorkers:'block'});
     const reads=[], writes=[];
-    await context.route('**/*',route=>{
+    const routeFixture = route=>{
       const req=route.request(),url=new URL(req.url());
       if(req.method()!=='GET'){
         const table=url.pathname.split('/').at(-1);
@@ -83,8 +83,10 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
       if(url.pathname==='/'||/^\/(assets|icons)\/[\w.-]+$/.test(url.pathname))
         return route.fulfill({path:path.resolve(__dirname,'..',url.pathname==='/'?'index.html':url.pathname.slice(1))});
       return route.abort();
-    });
+    };
+    await context.route('**/*',routeFixture);
     await context.addInitScript(()=>{
+      Object.defineProperty(window, '__MOMO_QA_APP__', { configurable:true, set(app) { app.manualCloudMode=false; Object.defineProperty(window, '__MOMO_QA_APP__', {value:app, configurable:true}); } });
       if(localStorage.getItem('momo_startup_fixture')) return;
       localStorage.setItem('momo_startup_fixture','1');
       localStorage.setItem('momo_examples_removed_v1','1');
@@ -364,6 +366,51 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
     ]);
     assert.equal(tableRows.orders[0].amount,1110);
     assert.equal(tableRows.expenses[0].amount,410);
+
+    const openDevice=async()=>{
+      const client=await browser.newContext({viewport:{width:390,height:850},serviceWorkers:'block'});
+      await client.route('**/*',routeFixture);
+      await client.addInitScript(()=>{
+        localStorage.setItem('momo_examples_removed_v1','1');
+        localStorage.setItem('momo_data_schema_version','4');
+        localStorage.setItem('momo_automatic_cloud_backup','off');
+        localStorage.setItem('momo_auth_session',JSON.stringify({access_token:'fixture-access',expires_at:Math.floor(Date.now()/1000)+3600}));
+      });
+      const device=await client.newPage();
+      await device.goto('http://localhost/');
+      await device.waitForFunction(()=>window.__MOMO_QA_APP__?.cloudReady && !window.__MOMO_QA_APP__.authLoading);
+      return device;
+    };
+    const sending=await openDevice(), receiving=await openDevice();
+    const beforeManual=writes.length;
+    await sending.evaluate(()=>{
+      const app=window.__MOMO_QA_APP__;
+      const row=app.expenses.find(item=>item.id==='fixture-expense');
+      app.beginExpenseDraft(row).amount=460;
+      app.saveExpenseDraft(row);
+    });
+    await receiving.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      const row=app.orders.find(item=>item.id==='fixture-order');
+      row.amount=1120;
+      await app.saveOrders();
+    });
+    await sending.reload();
+    await sending.waitForFunction(()=>window.__MOMO_QA_APP__?.cloudReceiveReview && !window.__MOMO_QA_APP__.authLoading);
+    assert.equal(writes.length,beforeManual,'Saving and reopening must not write cloud data');
+    assert.equal(tableRows.expenses[0].amount,410);
+    await sending.evaluate(()=>{window.__MOMO_QA_APP__.activeTab='safety';});
+    await sending.getByRole('button',{name:'上傳',exact:true}).click();
+    await sending.waitForFunction(()=>window.__MOMO_QA_APP__?.manualUploadReceipt?.count===1 && !window.__MOMO_QA_APP__.manualUpload);
+    assert.equal(tableRows.expenses[0].amount,460);
+    assert.equal(writes.length,beforeManual+1);
+    revision='00000000-0000-4000-a000-000000000020';
+    await receiving.evaluate(()=>window.__MOMO_QA_APP__.checkRemoteVersions());
+    assert.deepEqual(await receiving.evaluate(()=>{
+      const app=window.__MOMO_QA_APP__;
+      return [app.expenses.find(row=>row.id==='fixture-expense').amount,app.orders.find(row=>row.id==='fixture-order').amount,!!app.cloudPendingWrite];
+    }),[460,1120,true]);
+    assert.equal(tableRows.orders[0].amount,1110);
     console.log('Verified independent uploads and single-row decisions in '+browserName);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
