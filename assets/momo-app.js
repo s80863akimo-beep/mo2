@@ -9616,6 +9616,7 @@
           try { proof = await this.cloudStartupProofStore('readonly', store => store.get(id)); } catch (_) {}
           if (!canResume()) return false;
           const trusted = proof?.id === id && proof.syncAt === this.cloudLastSync && this.validCloudStartupBaseline(proof.baseline);
+          if (this.manualCloudMode && !trusted) return false; // Old version numbers alone do not prove an intended edit.
           const payloads = this.buildCloudPayloads();
           const initial = this.findCloudReceiveConflict(snapshot);
           if (initial && !initial.table) return false; // Missing local IDs/relationships can't prove a safe edit.
@@ -9771,7 +9772,7 @@
               // Without a log, accept only a verified local change or an existing row whose
               // original server version is still current; never infer a creation or a deletion.
               if ((prior?.localFingerprint && prior.localFingerprint !== this.cloudFingerprint(row)) ||
-                (!prior && other && Number.isSafeInteger(version) && version > 0 && version === Number(other.version)))
+                (!this.manualCloudMode && !prior && other && Number.isSafeInteger(version) && version > 0 && version === Number(other.version)))
                 intents.set(key, { table, id, insert: false });
             }
           }
