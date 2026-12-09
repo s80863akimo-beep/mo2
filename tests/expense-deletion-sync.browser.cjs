@@ -99,6 +99,7 @@ let loseLedgerResponse = false;
       return route.abort();
     });
     await context.addInitScript(()=>{
+      Object.defineProperty(window, '__MOMO_QA_APP__', { configurable:true, set(app) { app.manualCloudMode=false; Object.defineProperty(window, '__MOMO_QA_APP__', {value:app, configurable:true}); } });
       if(localStorage.getItem('momo_expense_fixture')) return;
       localStorage.setItem('momo_expense_fixture','1');
       localStorage.setItem('momo_automatic_cloud_backup','off');

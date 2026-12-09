@@ -36,7 +36,8 @@ const path = require('node:path');
         const table=url.pathname.split('/').at(-1);
         if(request.method()==='GET') {
           assert.equal(url.searchParams.get('owner_id'),'eq.'+owner);
-          const rows={orders:cloudOrders,customers:cloudCustomers,closeouts:[{closeout_date:'2026-11-01'}]}[table];
+          const rows={orders:cloudOrders,customers:cloudCustomers,closeouts:[{closeout_date:'2026-11-01'}],
+            expenses:[],inventory:[],crm_profiles:[],prepaid_ledger:[],service_configs:[],momo_cloud_sync_markers:[]}[table];
           assert.ok(rows,`Unexpected cloud read ${table}`);
           return route.fulfill({json:rows.slice(Number(url.searchParams.get('offset'))||0)});
         }
@@ -68,6 +69,7 @@ const path = require('node:path');
       return route.abort();
     });
     await context.addInitScript(() => {
+      Object.defineProperty(window, '__MOMO_QA_APP__', { configurable:true, set(app) { app.manualCloudMode=false; Object.defineProperty(window, '__MOMO_QA_APP__', {value:app, configurable:true}); } });
       if (localStorage.getItem('momo_calendar_storage_fixture')) return;
       localStorage.setItem('momo_calendar_storage_fixture', '1');
       localStorage.setItem('momo_data_schema_version', '4');
@@ -232,6 +234,19 @@ const path = require('node:path');
     });
     assert.equal(successfulWrites.length,3);
     assert.equal(calendarReads,4);
+    freshOrders=[event('LOCALFIRST',{customerName:'等上傳的稱號'})];
+    await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      app.manualCloudMode=true;
+      localStorage.setItem(app.cloudMigrationKey(),'1');
+      if(!await app.syncFromApi({silent:true}) || app.syncReport.localAppended!==1 || !app.cloudPendingWrite)
+        throw Error('Calendar should only stage a local order: '+JSON.stringify({report:app.syncReport,error:app.syncError?.title,message:app.syncError?.message,detail:app.syncError?.detail,review:!!app.cloudReceiveReview}));
+      await app.retryDeviceCloudSync();
+    });
+    assert.equal(successfulWrites.length,3,'Neither Calendar nor a background retry may write business data');
+    await page.evaluate(()=>window.__MOMO_QA_APP__.uploadDeviceChanges());
+    assert.equal(successfulWrites.at(-1).external_order_id,'LOCALFIRST');
+    assert.equal(successfulWrites.length,4);
     console.log('Calendar sync: storage rollback, real isolated uploads during review, Order ID dedupe and protected rows passed in '+browserName);
   } finally {
     await browser.close();

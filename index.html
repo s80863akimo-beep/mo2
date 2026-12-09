@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.06-independent-calendar-sync-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.10-manual-cloud-upload-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.06-independent-calendar-sync-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.10-manual-cloud-upload-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.06-independent-calendar-sync-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.10-manual-cloud-upload-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1128,7 +1128,7 @@
           <div v-if="cloudReceiveReview || cloudPendingWrite" class="momo-surface bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2">
             <p class="text-sm text-slate-600" role="status">{{ safetySyncLine || '目前顯示本機版，和雲端未合併。' }}</p>
             <div class="flex flex-wrap gap-2">
-              <button v-if="cloudPendingWrite && (cloudStatus === 'error' || cloudReceiveReview)" type="button" @click="retryDeviceCloudSync" :disabled="cloudStatus === 'loading' || cloudSyncInFlight || !online" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black disabled:opacity-50">重試上傳</button>
+              <button v-if="manualCloudMode && manualChangesPending" type="button" @click="activeTab = 'safety'; scrollToTopForNavigation()" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">查看上傳狀態</button>
               <button v-if="cloudReceiveReview && (!cloudReceiveReview.pendingChecked || cloudReceiveReview.pendingConflict)" type="button" @click="openCloudReceiveConflict" class="min-h-[38px] px-3 rounded-xl border border-amber-200 text-xs font-black">{{ cloudReceiveReview.pendingConflict ? '比較這一筆' : '核對資料差異' }}</button>
               <button v-if="cloudReceiveReview" type="button" @click="showLocalOrdersDuringReview = false" class="min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-black">看雲端業績</button>
             </div>
@@ -3257,6 +3257,14 @@
               </div>
             </div>
             <div class="px-4 py-3 sm:px-6">
+              <div v-if="manualCloudMode" class="mb-3 pb-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 class="text-sm font-black text-slate-800">雲端同步</h3>
+                  <p class="text-xs text-slate-600" role="status">{{ manualUpload ? '上傳中…' : !online && manualChangesPending ? '離線：修改已存本機' : manualChangesPending ? '有修改待上傳' : '沒有待上傳的修改' }}</p>
+                  <p v-if="currentManualUploadReceipt" class="text-xs text-slate-500">雲端確認 {{ currentManualUploadReceipt.count }} 筆 · {{ formatDateTime(currentManualUploadReceipt.at) }}</p>
+                </div>
+                <button type="button" @click="uploadDeviceChanges" :disabled="!manualChangesPending || !!manualUpload || !online || syncing || cloudVersionChecking || cloudStatus === 'loading' || !!cloudConflict || !!cloudRestorePending || !!storageRecoveryBlocked" class="momo-state-button min-h-[44px] px-4 rounded-xl bg-slate-900 text-white text-sm font-black disabled:opacity-50">{{ manualUpload ? '上傳中…' : '上傳' }}</button>
+              </div>
               <dl class="grid gap-2 sm:grid-cols-3 mb-3 pb-3 border-b border-slate-100" aria-label="同步進度">
                 <div v-for="stage in syncStageRows" :key="stage.key" class="flex sm:block items-baseline justify-between gap-2 text-xs">
                   <dt class="text-slate-500 font-bold">{{ stage.label }}</dt>
@@ -3275,9 +3283,9 @@
             </header>
           <section v-if="cloudReceiveReview" class="momo-surface bg-white border border-slate-200 rounded-none border-x-0 border-t-0 px-4 py-4 sm:px-6 space-y-3">
             <h3 class="text-base font-black text-slate-800">本機與雲端資料不同</h3>
-            <p class="text-xs text-slate-600">{{ cloudReceiveReview.otherEditsPending ? '可安全送出的修改已上傳；其餘差異仍保留，沒有覆蓋兩邊的資料。' : '待確認的舊帳保留原狀。行事曆仍可補入能確認的新帳。' }}</p>
+            <p class="text-xs text-slate-600">{{ cloudReceiveReview.otherEditsPending ? '可安全送出的修改已上傳；其餘差異仍保留。' : '待確認的舊帳保留原狀。新帳先存本機，按上傳才送出。' }}</p>
             <p v-if="syncReport?.cloudAppendOnly" class="text-xs font-bold text-slate-700" role="status">
-              行事曆已讀取：雲端確認新增 {{ syncReport.cloudConfirmed || 0 }} 筆。<span v-if="syncReport.cloudAppendUnavailable"> 這台裝置目前不能安全寫入雲端。</span><span v-else-if="syncReport.cloudDeferred"> {{ syncReport.cloudDeferred }} 筆保留原狀。</span><span v-if="syncReport.localDeferred"> 有些雲端帳目只顯示在雲端預覽，本機原帳未被覆蓋。</span>
+              行事曆已讀取：<span v-if="manualCloudMode">這次新增 {{ syncReport.localAppended || 0 }} 筆到本機。</span><span v-else>雲端確認新增 {{ syncReport.cloudConfirmed || 0 }} 筆。</span><span v-if="syncReport.cloudAppendUnavailable"> 這台裝置尚未核對，帳目未動。</span><span v-else-if="syncReport.cloudDeferred"> {{ syncReport.cloudDeferred }} 筆保留原狀。</span>
             </p>
             <details class="text-sm text-slate-700">
               <summary class="cursor-pointer font-black">查看雲端最新明細（唯讀）</summary>
@@ -4286,9 +4294,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.06-independent-calendar-sync-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.10-manual-cloud-upload-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.06-independent-calendar-sync-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.10-manual-cloud-upload-1"></script>
 </body>
 </html>
