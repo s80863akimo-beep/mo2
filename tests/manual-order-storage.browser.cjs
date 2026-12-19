@@ -88,7 +88,8 @@ const protectedKeys = ['momo_orders','momo_customers','momo_prepaidLedger','momo
     await page.getByRole('button',{name:'＋記業績',exact:true}).click();
     await page.evaluate(()=>window.makeDraft('成功測試'));
     await page.locator('.daily-form-dialog').getByRole('button',{name:'新增業績',exact:true}).click();
-    await page.getByText('業績新增成功',{exact:true}).waitFor();
+    await page.locator('.momo-toast').getByText('已存本機，待上傳',{exact:true}).waitFor();
+    await page.locator('.studio-upload-bar').getByRole('button',{name:'上傳',exact:true}).waitFor();
     const successful=await page.evaluate(()=>{
       const app=window.__MOMO_QA_APP__;
       const orders=JSON.parse(localStorage.getItem('momo_orders'));

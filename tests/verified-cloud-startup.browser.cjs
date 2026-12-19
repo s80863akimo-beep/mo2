@@ -400,8 +400,16 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
     assert.equal(writes.length,beforeManual,'Saving and reopening must not write cloud data');
     assert.equal(tableRows.expenses[0].amount,410);
     await sending.evaluate(()=>{window.__MOMO_QA_APP__.activeTab='safety';});
-    await sending.getByRole('button',{name:'上傳',exact:true}).click();
+    const safety = sending.locator('.momo-safety-page');
+    await safety.getByText('已存本機，待上傳',{exact:true}).waitFor();
+    assert.doesNotMatch(await safety.innerText(),/本機與雲端資料不同|已處理可安全上傳|項待確認/);
+    assert.ok(await safety.getByRole('button',{name:'上傳',exact:true}).isEnabled());
+    await sending.evaluate(()=>{window.__MOMO_QA_APP__.activeTab='expenses';});
+    const quickUpload=sending.locator('.studio-upload-bar');
+    await quickUpload.getByRole('button',{name:'上傳',exact:true}).click();
     await sending.waitForFunction(()=>window.__MOMO_QA_APP__?.manualUploadReceipt?.count===1 && !window.__MOMO_QA_APP__.manualUpload);
+    await quickUpload.waitFor({state:'detached',timeout:5000});
+    await sending.getByText(/^已上傳 \d\d:\d\d · 雲端確認 1 筆/).waitFor({timeout:5000});
     assert.equal(tableRows.expenses[0].amount,460);
     assert.equal(writes.length,beforeManual+1);
     revision='00000000-0000-4000-a000-000000000020';

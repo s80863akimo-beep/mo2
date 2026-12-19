@@ -172,11 +172,11 @@ const fetchRows = vm.runInNewContext(`({${method[0].replace(/,\n        async fe
   const makeEntry = (id, date, calendarStart) => ({id,date,calendarStart,customerName:'測試'});
   const entries = [makeEntry('old','2026-01-01'), makeEntry('before','2026-01-03','2026-01-03T09:00:00+08:00'),
     makeEntry('after','2026-01-03','2026-01-03T15:00:00+08:00'), makeEntry('last','2026-01-04')];
-  assert.equal(recent.call({accountingOrders:entries, isBlockedSlot:()=>false}).map(row=>row.id).join(','),'last,after,before');
+  assert.equal(recent.call({accountingOrders:[...entries,makeEntry('future','2026-02-01')],cloudOrdersPeriod:'2026-01-', isBlockedSlot:()=>false}).map(row=>row.id).join(','),'last,after,before');
   assert.equal(entries[0].id,'old');
   const home = appMethod('homeMonthSummary').call({
-    ...ctxVisits, activeTab:'dashboard', selectedYear:'2025', selectedMonth:'12',
-    homeCurrentPeriod:()=>({year:'2026',month:'01',prefix:'2026-01'}),
+    ...ctxVisits, activeTab:'dashboard', selectedYear:'2026', selectedMonth:'01',
+    homeCurrentPeriod:appMethod('homeCurrentPeriod'),
     expensesForSettlementPeriod:()=>[],
     settlementRowsForPeriod:(prefix, rows)=>{
       assert.equal(prefix,'2026-01');

@@ -55,8 +55,25 @@ const legacyLedger = [
       await daily.locator('summary').click();
       assert.notEqual(await daily.getAttribute('open'), null);
       await daily.getByText('今日營收').waitFor();
+      await page.evaluate(()=>{Object.assign(window.__MOMO_QA_APP__,{selectedYear:'2026',selectedMonth:'07'});});
+      await home.getByText('2026 年 7 月',{exact:true}).waitFor();
+      assert.equal(await home.locator('.studio-recent li').count(),1);
+      await page.getByRole('button',{name:'下一個月',exact:true}).click();
+      await home.getByText('2026 年 8 月',{exact:true}).waitFor();
+      assert.equal(await home.locator('.studio-recent li').count(),0);
+      assert.match(await home.locator('.momo-today-overview').innerText(),/NT\$ 0/);
+      await page.evaluate(()=>{window.__MOMO_QA_APP__.selectedMonth='12';});
       await home.getByRole('button', { name: /查看月報/ }).click();
-      await page.locator('.momo-report-page').getByRole('heading', { name: /^本月營運/ }).waitFor();
+      await page.locator('.momo-report-page').getByRole('heading', { name: /^本月營運.*2026\/12/ }).waitFor();
+      await page.waitForFunction(()=>{
+        const node=document.querySelector('.report-month-button[aria-pressed=true]');
+        if (!node) return false;
+        const box=node.getBoundingClientRect(), strip=node.parentElement.getBoundingClientRect();
+        return box.left>=strip.left-1 && box.right<=strip.right+1;
+      });
+      await page.getByRole('button',{name:'年度分析',exact:true}).click();
+      await page.locator('.report-annual-panel').waitFor();
+      assert.equal(await page.locator('.report-yield-panel').count(),0);
       const originalYieldStorage = await page.evaluate(() => [localStorage.getItem('momo_orders'),localStorage.getItem('momo_servicesConfig')]);
       await page.evaluate(() => {
         const app = window.__MOMO_QA_APP__;
@@ -74,9 +91,9 @@ const legacyLedger = [
           {...base,id:'time-topup',serviceName:'儲值進帳',paymentMethod:'儲值進帳'}
         ];
         app.selectedYear = '2026';
-        app.reportViewMode = 'annual';
         app.reportYieldMinCount = 2;
       });
+      await page.getByRole('button',{name:'服務產值',exact:true}).click();
       const durationPanel = page.locator('.report-yield-panel');
       await durationPanel.getByRole('heading',{name:'服務產值明細'}).waitFor();
       await durationPanel.getByText('實際記錄 2 筆 · 標準估算 2 筆 · 未納入 3 筆',{exact:true}).waitFor();
@@ -100,6 +117,13 @@ const legacyLedger = [
         window.__originalYieldFixture = null;
       });
       const nav = page.locator(width < 640 ? '.mobile-primary-nav' : '.desktop-full-nav');
+      await page.evaluate(()=>{window.__MOMO_QA_APP__.activeTab='crm';});
+      const directory=page.getByRole('searchbox',{name:'搜尋顧客、服務或配方'});
+      await directory.waitFor();
+      assert.ok((await directory.boundingBox()).y<500);
+      assert.equal(await page.locator('.customer-operation-kpi-panel').count(),0);
+      await page.getByRole('button',{name:'經營分析',exact:true}).click();
+      await page.locator('.customer-operation-kpi-panel').waitFor();
       await page.evaluate(() => {
         Object.assign(window.__MOMO_QA_APP__, {activeTab:'expenses', selectedYear:'2026', selectedMonth:'07'});
       });
