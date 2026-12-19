@@ -1161,12 +1161,12 @@
 
     /* iOS-inspired visual system: grouped background, white surfaces, semantic color. */
     :root {
-      --momo-canvas: #F2F2F7;
+      --momo-canvas: #F6F4F3;
       --momo-surface: #FFFFFF;
-      --momo-surface-muted: #F7F7FA;
+      --momo-surface-muted: #F8F7F6;
       --momo-ink: #1C1C1E;
-      --momo-muted: #6E6E73;
-      --momo-line: #E5E5EA;
+      --momo-muted: #585B65;
+      --momo-line: #E9E6E5;
       --momo-line-strong: #D1D1D6;
       --momo-brand: #C93464;
       --momo-brand-hover: #A82A54;
@@ -1879,7 +1879,7 @@
 
     @media (max-width: 640px) {
       body.momo-polish {
-        background: #F2F4F6 !important;
+        background: var(--momo-canvas) !important;
       }
 
       body.momo-polish main {
@@ -2736,9 +2736,9 @@
 
     body.momo-polish .report-view-switcher {
       display: grid;
-      width: min(100%, 280px);
+      width: min(100%, 360px);
       flex: 0 0 auto;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 3px;
       padding: 3px;
       border: 1px solid var(--momo-line);
@@ -8760,10 +8760,10 @@
     /* Shared typography, empty states and primary form dialogs. */
     body.momo-polish {
       --momo-type-compact: 0.6875rem;
-      --momo-type-label: 0.71875rem;
+      --momo-type-label: 0.75rem;
       --momo-type-note: 0.78125rem;
       --momo-type-body: 0.875rem;
-      --momo-type-title: 1rem;
+      --momo-type-title: 1.125rem;
       --momo-type-value: 1.25rem;
       --momo-leading-label: 1.35;
       --momo-leading-note: 1.5;
@@ -9543,7 +9543,7 @@
     body.momo-polish .text-\[10px\].font-black,
     body.momo-polish .text-\[11px\].font-black,
     body.momo-polish .text-xs.font-black {
-      font-weight: 700 !important;
+      font-weight: 600 !important;
     }
 
     body.momo-polish .momo-status-badge,
@@ -9986,4 +9986,132 @@
       gap: 0.5rem;
     }
 
+
+    /* Day-to-day work: one status, one action, no persistent success banner. */
+    .studio-upload-bar, .studio-month-foot, .studio-export {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .5rem 1rem;
+      font-size: 13px;
+      color: var(--momo-muted);
+    }
+    .studio-upload-bar {
+      max-width: 80rem;
+      margin: .45rem auto 0;
+      border-top: 1px solid var(--momo-line);
+      padding-top: .45rem;
+    }
+    .studio-upload-info {
+      min-height: 44px;
+      text-align: left;
+      color: var(--momo-brand-ink);
+      font-weight: 600;
+    }
+    body.momo-polish .studio-upload {
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+      gap: 6px;
+      min-height: 44px;
+      border-radius: 13px;
+      padding: 0 1rem;
+      background: var(--momo-brand);
+      color: white;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .studio-upload:disabled { opacity: .6; }
+    @media (max-width: 640px) {
+      body.momo-polish .mobile-header-content { grid-template-columns: minmax(0, 1fr) auto; }
+      body.momo-polish .mobile-header-controls .mobile-sync-button {
+        width: auto !important;
+        padding: 0 .55rem !important;
+        gap: 5px !important;
+      }
+      body.momo-polish .mobile-sync-button .studio-calendar-label {
+        display: inline !important;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+    }
+    @media (max-width: 375px) {
+      body.momo-polish .mobile-header-brand h1 { display: none; }
+      body.momo-polish .mobile-sync-button .momo-sync-state-icon { display: none; }
+    }
+
+    body.momo-polish main > :is(.fade-enter-active, .fade-leave-active) {
+      transition: opacity .12s ease !important;
+      transform: none !important;
+      will-change: auto;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      body.momo-polish main > :is(.fade-enter-active, .fade-leave-active) { transition: none !important; }
+    }
+    body.momo-polish #app main :is(.momo-surface, .momo-page-overview, .momo-command-bar, .report-panel) {
+      border-radius: 18px !important;
+    }
+    body.momo-polish main :is(.text-slate-400, .momo-page-subtitle, .momo-command-subtitle) {
+      color: var(--momo-muted) !important;
+    }
+    body.momo-polish main :is(.momo-form-primary, .momo-command-primary, .momo-home-soft-button, .momo-command-secondary, .momo-state-button) {
+      min-height: 44px !important;
+      border-radius: 13px !important;
+    }
+    body.momo-polish main .momo-page-overview .tabular-nums { letter-spacing: -.02em !important; }
+    body.momo-polish .momo-dashboard-page .momo-primary-actions .momo-home-soft-button {
+      color: var(--momo-brand-ink) !important;
+      font-size: 14px;
+    }
+    body.momo-polish .momo-dashboard-page .momo-primary-actions .momo-home-soft-button:first-child {
+      background: var(--momo-brand) !important;
+      border-color: var(--momo-brand) !important;
+      color: white !important;
+    }
+    @media (min-width: 900px) {
+      body.momo-polish .momo-dashboard-page {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.16fr);
+        gap: 1rem;
+      }
+      body.momo-polish main .momo-dashboard-page > :not([hidden]) ~ :not([hidden]) { margin-top: 0 !important; }
+      .momo-dashboard-page > * { grid-column: 1 / -1; min-width: 0; }
+      .momo-dashboard-page > .momo-today-overview { grid-area: 1 / 1; }
+      .momo-dashboard-page > .momo-primary-actions { grid-area: 2 / 1; }
+      .momo-dashboard-page > .studio-recent { grid-area: 1 / 2 / 3 / 3; }
+      body.momo-polish .momo-today-overview .momo-revenue-text { font-size: clamp(2rem, 3vw, 2.65rem); line-height: 1.25; }
+    }
+
+    .studio-formula { font-size: 13px; margin-top: 4px; color: var(--momo-brand-ink); }
+    .studio-month-foot, .studio-export { flex-wrap: wrap; padding: 14px 16px; border-top: 1px solid var(--momo-line); }
+    .studio-month-foot strong { color: var(--momo-ink); font-variant-numeric: tabular-nums; }
+    body.momo-polish .report-operations-metric[data-metric="profit"] > div:nth-child(2) { color: var(--momo-success-ink); }
+    body.momo-polish .report-operations-metric[data-metric="profit"] > .is-loss { color: var(--momo-danger-ink); }
+    body.momo-polish .report-operations-metric > div:nth-child(2) { overflow-wrap: anywhere; }
+    body.momo-polish .report-month-strip { padding-bottom: .75rem !important; }
+    body.momo-polish .report-operations-grid { border-top: 1px solid var(--momo-line); }
+    .studio-stepper, .studio-stock-tools { display: flex; align-items: center; gap: 6px; }
+    .studio-stock-tools { display: grid; grid-template-columns: repeat(2, auto); }
+    .studio-stock-more, .studio-refill button, .studio-mark-out, .studio-stock-tools button, .studio-restock-reset {
+      font-size: 13px;
+      font-weight: 600;
+      min-height: 40px;
+      white-space: nowrap;
+      color: var(--momo-brand-ink);
+      padding: 0 .55rem;
+      border-radius: 12px;
+    }
+    .studio-refill { padding: 0 12px 12px; }
+    .studio-refill button, .studio-restock-reset { color: var(--momo-warning-ink); background: var(--momo-warning-soft); width: 100%; grid-column: 1 / -1; }
+    .studio-mark-out { width: 100%; background: var(--momo-surface-muted); }
+    .studio-stock-tools button { background: var(--momo-surface-muted); }
+    .studio-stock-tools button:disabled, .inventory-stock-controls button:disabled { opacity: .45; }
+    .studio-stock-value { font-size: 16px; min-width: 3em; text-align: center; font-variant-numeric: tabular-nums; }
+    body.momo-polish .inventory-mobile-item .studio-stepper button {
+      width: 44px !important;
+      height: 44px !important;
+      border-radius: 14px !important;
+    }
+    body.momo-polish .inventory-table .inventory-stock-controls button { min-height: 36px !important; min-width: 36px; }
+    body.momo-polish .inventory-table .studio-stock-tools button { min-width: 56px; }
     [v-cloak] { display: none !important; }

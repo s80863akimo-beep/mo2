@@ -113,10 +113,13 @@ const businessKeys = ['momo_expenses','momo_inventory','momo_orders','momo_custo
     const mobileInventoryEditor = inventory.locator('.inventory-mobile-editor');
     assert.equal(await mobileInventoryEditor.getByLabel('庫存數量').inputValue(),'10');
     await mobileInventoryEditor.getByLabel('商品備註').fill('測試補貨修正');
+    await inventory.getByRole('button',{name:'洗髮精 庫存加一'}).click();
+    assert.equal(await mobileInventoryEditor.getByLabel('商品備註').inputValue(),'測試補貨修正');
     assert.deepEqual(await readBusiness(),saved,'inventory draft must not write');
     await resize(1280);
     await verifyInventory(true,1);
     const desktopInventoryRow = inventory.locator('.inventory-table-row');
+    assert.equal(await desktopInventoryRow.getByText(/補到安全/).count(),0);
     assert.equal(await desktopInventoryRow.locator('td').nth(2).locator('input[type=text]').inputValue(),'測試補貨修正');
     await desktopInventoryRow.getByRole('button',{name:'儲存',exact:true}).click();
     const inventorySaved = await readBusiness();
@@ -130,6 +133,21 @@ const businessKeys = ['momo_expenses','momo_inventory','momo_orders','momo_custo
     await resize(390);
     await verifyInventory(false);
     assert.deepEqual(await readBusiness(),inventorySaved,'layout changes must not write');
+    const stocked = inventory.locator('.inventory-mobile-item').filter({hasText:'洗髮精'});
+    assert.equal(await stocked.getByText(/補到安全/).count(),0);
+    await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      await app.refillInventoryToSafety(app.inventory.find(row=>row.id==='stock-1'));
+    });
+    assert.deepEqual(await readBusiness(),inventorySaved,'refill must never reduce stock');
+    await inventory.getByRole('button',{name:'查看待補貨'}).click();
+    assert.equal(await inventory.locator('.inventory-mobile-item').count(),1,'out-of-stock items need replenishment too');
+    await inventory.locator('.inventory-mobile-item').getByRole('button',{name:/補到安全量/}).click();
+    assert.equal(await inventory.locator('.inventory-replenishment-panel').count(),0);
+    const afterRefill=await readBusiness();
+    assert.deepEqual(JSON.parse(afterRefill[1]).map(row=>row.stock),[10,3,7]);
+    assert.deepEqual(afterRefill.slice(2),inventorySaved.slice(2));
+    assert.equal(afterRefill[0],inventorySaved[0]);
     assert.deepEqual(unexpectedWrites,[]);
     console.log('Responsive lists: single layout, search, drafts, expense totals and stock verified in '+browserName);
   } finally {

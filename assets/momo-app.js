@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.10-manual-cloud-upload-1';
+    const APP_VERSION = '2026.12.10-studio-flow-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -133,7 +133,7 @@
             { id: 'inventory', label: '庫存管理', description: '補貨與安全庫存' },
             { id: 'crm', label: '顧客 CRM', description: '顧客紀錄與配方' },
             { id: 'report', label: '報表', description: '月結與營運分析' },
-            { id: 'safety', label: '資料安全', description: '異常、備份與還原' }
+            { id: 'safety', label: '資料安全', description: '上傳、備份與還原' }
           ],
           showMobileMorePages: false,
           orders: [],
@@ -519,11 +519,11 @@
         headerSyncLabel() {
           return {
             offline: '離線',
-            syncing: '同步中',
-            success: '已存此裝置',
-            error: '同步失敗',
-            idle: '同步'
-          }[this.headerSyncState] || '同步';
+            syncing: '抓取中',
+            success: '已存本機',
+            error: '抓取失敗',
+            idle: '抓行事曆'
+          }[this.headerSyncState] || '抓行事曆';
         },
         headerSyncTitle() {
           if (this.headerSyncState === 'offline') return '目前離線，恢復網路後即可同步行事曆';
@@ -818,15 +818,36 @@
           if (this.systemStatusTone === 'warn') return '目前可使用，但建議先完成提醒項目。';
           return '版本、資料、備份與雲端狀態都正常。';
         },
+        deletionReviewTab() {
+          if (!this.manualCloudMode || this.cloudPendingWrite || this.pendingCloseoutUnlocks.some(row => row.owner === this.authUser?.id)
+            || this.visibleRowDeletionQueue.some(row => row.state === 'pending')) return '';
+          const review = this.visibleRowDeletionQueue.find(row => row.state === 'review');
+          return review ? (review.table === 'inventory' ? 'inventory' : 'expenses') : '';
+        },
+        waitingForUpload() {
+          return Boolean(this.manualCloudMode && this.manualChangesPending && !this.cloudConflict &&
+            !this.cloudRestorePending && !this.storageRecoveryBlocked && !this.cloudMigrationNeeded && !this.deletionReviewTab &&
+            (!this.cloudReceiveReview || this.cloudReceiveReview.waitingForUpload));
+        },
+        uploadBusy() {
+          return Boolean(this.manualUpload || this.syncing || this.cloudVersionChecking || this.cloudSyncInFlight ||
+            this.cloudStatus === 'loading' || this.rowDeletionSyncing || this.deviceRecoveryBusy);
+        },
+        uploadBlocked() {
+          return Boolean(this.cloudConflict || this.cloudRestorePending || this.storageRecoveryBlocked || this.cloudMigrationNeeded);
+        },
         safetySyncLine() {
           if (this.storageRecoveryBlocked || this.cloudRestorePending) return '本機資料受保護，同步已暫停';
           if (this.cloudConflict || this.cloudStatus === 'conflict') return '雲端版本衝突，請確認後再同步';
-          if (this.cloudStatus === 'error') return '雲端同步失敗，本機資料保留';
           if (this.manualCloudMode && this.manualUpload) return '正在上傳這台的修改';
-          if (this.manualCloudMode && this.manualChangesPending && !this.cloudReceiveReview) return '有修改待上傳';
+          if (this.deletionReviewTab) return this.deletionReviewTab === 'expenses' ? '支出刪除待核對' : '庫存刪除待核對';
+          if (this.cloudStatus === 'error') return '雲端同步失敗，本機資料保留';
+          if (this.rowDeletionError && this.visibleRowDeletionQueue.length) return this.rowDeletionError;
+          if (this.waitingForUpload) return this.online ? '已存本機，待上傳' : '離線中，修改已存本機';
           if (this.cloudReceiveReview) {
-            if (this.cloudReceiveReview.pendingConflict) return '同一筆在手機和雲端都有修改，請選擇這筆要用哪個版本';
-            if (this.cloudReceiveReview.pendingChecked) return '已處理可安全上傳的修改；無法核實來源的舊差異仍保留';
+            if (this.cloudReceiveReview.pendingConflict) return '同一筆在兩台裝置都有修改，請選擇要保留的版本';
+            if (this.cloudReceiveReview.pendingChecked) return this.cloudReceiveReview.otherEditsPending
+              ? '已部分上傳，其餘差異保留在本機' : '還有無法核對的差異，兩邊資料都已保留';
             return this.cloudPendingWrite ? '本機修改等待比對，兩邊都已保留' : '本機與雲端不同，均已保留';
           }
           if (this.cloudPullIssue) return '讀取雲端更新卡住，本機資料仍保留';
@@ -864,7 +885,7 @@
             { key: 'calendar', label: '行事曆已讀取', value: time(this.calendarAutoSyncState?.lastReadAt || this.calendarAutoSyncState?.lastSuccessAt) },
             { key: 'device', label: '此裝置已保存', value: time(this.calendarAutoSyncState?.lastSavedAt ||
               (!this.calendarAutoSyncState?.cloudAppendOnly && this.calendarAutoSyncState?.lastSuccessAt)) },
-            { key: 'cloud', label: '最近雲端同步', value: this.cloudPendingWrite || this.cloudSyncInFlight
+            { key: 'cloud', label: '最近雲端同步', value: this.manualChangesPending || this.cloudSyncInFlight
               ? '本機已存，待完成上傳' : this.cloudLastSync && this.cloudStatus === 'synced'
                 ? `已同步 · ${time(this.cloudLastSync)}` : time(this.cloudLastSync) },
             { key: 'backup', label: '雲端備份', value: this.backupStatus === 'error' ? '尚未完成，將另行重試'
@@ -873,7 +894,7 @@
         },
         safetyPageSummary() {
           const errors = this.safetyActionRows.filter(item => item.severity === 'error').length;
-          const warnings = this.safetyActionRows.length - errors + (this.cloudReceiveReview ? 1 : 0);
+          const warnings = this.safetyActionRows.length - errors + (this.cloudReceiveReview && !this.waitingForUpload ? 1 : 0);
           return { tone: errors ? 'error' : warnings ? 'warn' : 'ok',
             text: errors ? `${errors} 項錯誤待處理` : warnings ? `${warnings} 項待確認` : '目前沒有待辦' };
         },
@@ -1649,7 +1670,7 @@
         homeRecentEntries() {
           const withinDay = order => Date.parse(order.calendarStart || order.createdAt || '') || 0;
           return this.accountingOrders
-            .filter(order => order.customerName && !this.isBlockedSlot(order.customerName))
+            .filter(order => order.date?.startsWith(this.cloudOrdersPeriod) && order.customerName && !this.isBlockedSlot(order.customerName))
             .sort((a, b) => b.date.localeCompare(a.date) || withinDay(b) - withinDay(a) || String(b.id).localeCompare(String(a.id)))
             .slice(0, 3);
         },
@@ -3035,6 +3056,13 @@
                 tone: 'brand'
               },
               {
+                key: 'profit',
+                label: '淨利',
+                value: `NT$ ${this.formatNumber(s.netProfit)}`,
+                detail: `支出 NT$ ${this.formatNumber(s.expenses)}`,
+                tone: s.netProfit < 0 ? 'loss' : 'profit'
+              },
+              {
                 key: 'orders',
                 label: '服務筆數',
                 value: `${s.ordersCount} 筆`,
@@ -3049,14 +3077,11 @@
                 detail: compare(s.avgTicket, previousAverage),
                 tone: 'neutral'
               },
-              {
-                key: 'yield',
-                label: '每小時產值',
-                value: y.average ? `NT$ ${this.formatNumber(y.average)}` : '尚無',
-                detail: y.average ? `${y.actualAverage ? '實際工時' : '預估工時'} · 覆蓋 ${y.actualCoverage}%` : '尚無可用工時',
-                tone: 'info'
-              }
-            ]
+            ],
+            hourly: {
+              value: y.average ? `NT$ ${this.formatNumber(y.average)}` : '尚無',
+              detail: y.average ? `${y.actualAverage ? '實際工時' : '預估工時'} · 實際記錄 ${y.actualCoverage}%` : '尚無可用工時'
+            }
           };
         },
         reportComparisons() {
@@ -3210,6 +3235,7 @@
                 || String(item.notes || '').toLowerCase().includes(query);
               const statusMatch = this.inventoryFilterMode === 'all'
                 || (this.inventoryFilterMode === 'low' && this.isInventoryLow(item))
+                || (this.inventoryFilterMode === 'restock' && stock < this.inventorySafetyStock(item))
                 || (this.inventoryFilterMode === 'out' && stock === 0);
               return searchMatch && statusMatch;
             })
@@ -3691,14 +3717,12 @@
             .sort((a, b) => a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)));
         },
         homeCurrentPeriod() {
-          const [year, month] = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }).split('-');
-          return { year, month, prefix: `${year}-${month}` };
+          const year = this.selectedYear;
+          const month = this.selectedMonth;
+          return { year, month, prefix: month === 'All' ? year + '-' : year + '-' + month };
         },
         openHomeMonthReport() {
-          const { year, month } = this.homeCurrentPeriod();
-          this.selectedYear = year;
-          this.selectedMonth = month;
-          this.setReportViewMode('monthly');
+          this.setReportViewMode(this.selectedMonth === 'All' ? 'annual' : 'monthly');
           this.activeTab = 'report';
           this.scrollToTopForNavigation();
         },
@@ -5324,7 +5348,7 @@
           });
           this.clearOrderDraft(order.id);
           this.runIntegrityCheck(false);
-          this.showToast('業績修正已儲存');
+          this.showToast(this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : '業績修正已儲存');
           return true;
         },
         cloneExpenseForDraft(expense = {}) {
@@ -5397,7 +5421,7 @@
           this.recordOperation('expense_update', '修改支出', `${expense.date} ${expense.category || ''} NT$ ${this.formatNumber(expense.amount || 0)} · ${changed.join('、')}`, { expenseId: expense.id });
           this.clearExpenseDraft(expense.id);
           this.runIntegrityCheck(false);
-          this.showToast('支出修正已儲存');
+          this.showToast(this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : '支出修正已儲存');
           return true;
         },
         cloneInventoryForDraft(item = {}) {
@@ -5465,7 +5489,7 @@
           this.saveInventory();
           this.recordOperation('inventory_update', '修改庫存', `${item.name} · ${changed.join('、')}`, { itemId: item.id });
           this.clearInventoryDraft(item.id);
-          this.showToast('庫存修正已儲存');
+          this.showToast(this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : '庫存修正已儲存');
           return true;
         },
         buildCrmDraft(customer = {}) {
@@ -5566,7 +5590,7 @@
             customerId: customer.id,
             changed: Object.keys(draft).filter(key => JSON.stringify(before?.[key]) !== JSON.stringify(draft?.[key]))
           });
-          this.showToast('CRM 修正已儲存');
+          this.showToast(this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : 'CRM 修正已儲存');
           return true;
         },
         async guardedSaveOrder(order) {
@@ -8711,6 +8735,7 @@
           this.cloudReceiveReview = {
             checkedAt: new Date().toISOString(),
             pendingChecked: Boolean(pending), pendingConflict: pending?.conflicts?.[0] || null,
+            waitingForUpload: Boolean(pending?.waitingForUpload && !pending?.conflicts?.length),
             otherEditsPending: Boolean(pending?.uploaded),
             allOrders,
             orders: allOrders.slice(0, 16),
@@ -10213,7 +10238,7 @@
             }
             if (cloudHasData && (this.manualCloudMode && !this.manualUpload && this.cloudPendingWrite || this.findCloudReceiveConflict(snapshot, migratedHere && !this.cloudPendingWrite
               && startup !== 'review_local' && !localStorage.getItem('momo_cloud_pending_write'), pendingPass?.baseline))) {
-              this.setCloudReceiveReview(snapshot, pendingPass || (this.manualCloudMode && this.cloudPendingWrite ? { conflicts: [] } : null));
+              this.setCloudReceiveReview(snapshot, pendingPass || (this.manualCloudMode && this.cloudPendingWrite ? { conflicts: [], waitingForUpload: migratedHere && !this.manualUpload } : null));
               return;
             }
             this.cloudReceiveReview = null;
@@ -10563,9 +10588,10 @@
           }
         },
         async uploadDeviceChanges() {
-          if (!this.manualChangesPending || this.syncing || this.cloudVersionChecking || this.cloudStatus === 'loading' || this.deviceRecoveryBusy) return;
+          if (!this.manualChangesPending || this.uploadBusy || !this.online || this.uploadBlocked || this.deletionReviewTab || this.cloudReceiveReview?.pendingConflict) return;
           if (!this.authUser) { this.showAuthSheet = true; return; }
-          if (this.cloudConflict) return;
+          if (!this.authSession?.access_token) { this.showAuthSheet = true; return; }
+          const priorReceipt = this.manualUploadReceipt;
           if (this.cloudPendingWrite?.ownerId && this.cloudPendingWrite.ownerId !== this.authUser.id) {
             this.showToast('這批修改屬於另一個登入帳號，本機資料已保留。', 'warning');
             return;
@@ -10576,7 +10602,21 @@
             if (!this.cloudPendingWrite || !this.canWriteManualBatch()) return;
             if (this.cloudReady && !this.cloudReceiveReview) await this.pushCloudSnapshot();
             else await this.initializeCloudData();
-          }).catch(error => this.showToast(error.message || '上傳未完成，本機資料保留', 'error'));
+          }).catch(error => {
+            this.showToast(error.message || '上傳未完成，本機資料保留', 'error');
+            return false;
+          }).then(result => {
+            if (result === false || this.cloudConflict || this.cloudReceiveReview?.pendingConflict) return;
+            const receipt = this.manualUploadReceipt;
+            if (this.manualChangesPending || this.cloudReceiveReview || this.cloudStatus === 'error') {
+              this.showToast(this.safetySyncLine || '尚未全部上傳，請查看資料安全', 'warning');
+            } else if (receipt && receipt !== priorReceipt && receipt.owner === this.authUser?.id) {
+              const time = new Date(receipt.at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+              this.showToast(`已上傳 ${time} · 雲端確認 ${receipt.count} 筆`);
+            } else if (this.cloudReady && this.cloudStatus === 'synced') {
+              this.showToast('已核對，雲端資料一致');
+            }
+          });
         },
         async uploadCloseoutUnlocks() {
           const owner = this.authUser?.id;
@@ -11103,7 +11143,7 @@
         },
         syncFromApi(options = {}) {
           const syncOptions = this.normalizeCalendarSyncOptions(options);
-          if (this.deviceRecoveryBusy) return Promise.resolve(false);
+          if (this.deviceRecoveryBusy || this.manualUpload) return Promise.resolve(false);
           if (this.cloudRestorePending) {
             if (!syncOptions.silent) this.showToast('本機還原受保護，請先決定是否改用雲端版本', 'info');
             return Promise.resolve(false);
@@ -12303,11 +12343,23 @@
 
         // --- 損益報表 ---
         setReportViewMode(mode) {
-          const nextMode = mode === 'annual' ? 'annual' : 'monthly';
+          const nextMode = ['annual', 'yield'].includes(mode) ? mode : 'monthly';
+          if (nextMode === 'monthly' && this.selectedMonth === 'All') this.selectedMonth = this.reportSettlementMonth;
           if (nextMode === this.reportViewMode) return;
           this.reportViewMode = nextMode;
           this.reportShowPrepaidDetails = false;
           this.reportShowYieldDetails = false;
+        },
+        alignReportMonth(strip) {
+          if (!strip || strip.dataset.aligned === this.reportSettlementMonth) return;
+          strip.dataset.aligned = this.reportSettlementMonth;
+          requestAnimationFrame(() => {
+            const target = strip.querySelector('[aria-pressed="true"]');
+            if (!strip.isConnected || !target || strip.scrollWidth <= strip.clientWidth) return;
+            // Scroll the strip only, never move the page or dismiss an open editor.
+            strip.scrollLeft += target.getBoundingClientRect().left - strip.getBoundingClientRect().left
+              - (strip.clientWidth - target.offsetWidth) / 2;
+          });
         },
         prevReportYear() {
           const y = parseInt(this.selectedYear) - 1;
@@ -12744,7 +12796,7 @@
             this.activeTab = 'orders';
             try {
               this.queueCloudSync(1200, { pendingStored: Boolean(pending) });
-              this.showToast('業績新增成功');
+              this.showToast(this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : '業績新增成功');
             } catch (error) {
               console.warn('Manual order saved; could not start cloud sync:', error);
               this.showToast('業績已存到這台裝置；雲端同步稍後再確認', 'warning', 7500);
@@ -12897,7 +12949,7 @@
 
           this.saveExpenses();
           this.recordOperation('expense_create', '新增支出', `${expense.date} ${expense.category} · ${expense.paymentMethod} NT$ ${this.formatNumber(expense.amount)}`, { expenseId: id });
-          this.showToast('支出新增成功！');
+          this.showToast(this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : '支出新增成功！');
 
           // Reset inputs except date
           this.newExpense.notes = '';
@@ -12967,7 +13019,8 @@
           const target = this[table].find(row => row.id === id);
           if (!target || (!inventory && !this.assertDateUnlocked(target.date))) return;
           const expected = JSON.stringify(target);
-          this.showConfirm(`確定要刪除這筆${label}嗎？如果雲端暫時忙碌，會在稍後自動同步。`, async () => {
+          const syncNote = this.manualCloudMode ? '先從這台移除，按「上傳」才會同步刪除。' : '如果雲端暫時忙碌，會在稍後自動同步。';
+          this.showConfirm(`確定要刪除這筆${label}嗎？${syncNote}`, async () => {
             const validate = () => {
               if (JSON.stringify(this[table].find(row => row.id === id)) !== expected || (!inventory && this.isDateLocked(target.date)))
                 throw new Error(`這筆${label}剛被修改${inventory ? '' : '或鎖帳'}，未刪除。`);
@@ -13190,6 +13243,10 @@
           }
         },
         async adjustStock(item, diff) {
+          if (this.inventoryEditDrafts[item.id] && this.inventoryDraftHasChanges(item)) {
+            this.showToast('此商品有未儲存的修正，請先儲存或取消', 'info');
+            return;
+          }
           this.clearInventoryDraft(item?.id);
           const previousStock = Number(item.stock) || 0;
           item.stock = Math.max(0, previousStock + diff);
@@ -13232,13 +13289,12 @@
             this.showToast('庫存數量未變更', 'info');
             return;
           }
-          this.adjustStock(item, diff);
+          return this.adjustStock(item, diff);
         },
         refillInventoryToSafety(item) {
-          this.setInventoryStock(item, this.inventorySafetyStock(item));
-        },
-        markInventoryOut(item) {
-          this.setInventoryStock(item, 0);
+          const target = this.inventorySafetyStock(item);
+          if (!item?.id || Number(item.stock) >= target) return;
+          return this.setInventoryStock(item, target);
         },
         toggleInventoryEditor(id) {
           if (this.expandedInventoryId === id) {
