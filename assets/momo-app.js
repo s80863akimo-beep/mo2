@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.10-studio-flow-1';
+    const APP_VERSION = '2026.12.10-calendar-guard-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -6222,9 +6222,10 @@
             { title: '儲值帳本反向沖銷', subtitle: '原始分錄會保留供日後對帳', tone: 'warning', confirmLabel: '建立反向分錄', loadingLabel: '建立中…' }
           );
         },
-        reconcilePrepaidLedger(deletionIds = null) {
+        reconcilePrepaidLedger(deletionIds = null, changedOrderIds = null) {
           const today = new Date().toLocaleDateString('sv-SE');
           this.orders.forEach(order => {
+            if (changedOrderIds && !changedOrderIds.has(order?.id)) return;
             if (!order || !order.id || !order.customerName || this.isBlockedSlot(order.customerName)) return;
             if (!order.customerId && MomoCore.isDirectPayment(order.paymentMethod)) return;
             let customer = order.customerId ? this.rawCustomerMap[order.customerId] : null;
@@ -6244,6 +6245,7 @@
           });
           const ledgerIds = deletionIds ? new Set(this.prepaidLedger.map(entry => entry.id)) : null;
           planned.forEach(payload => {
+            if (changedOrderIds && !changedOrderIds.has(payload.sourceOrderId)) return;
             if (deletionIds?.has(payload.sourceOrderId)) {
               // Two devices computing the same deletion adjustment use the same insert-only key.
               payload.id = 'txn_order_delete_' + encodeURIComponent(JSON.stringify([payload.sourceOrderId, payload.customerId,
@@ -7555,6 +7557,7 @@
             blocked_slot: '封鎖時段',
             missing_description: '缺少描述',
             booked_description_cleared: '已入帳預約的描述被清空',
+            calendar_source_difference: '新行事曆與原帳不同',
             missing_order_id: '缺少 Order ID',
             duplicate_event: '重複事件',
             cloud_backup_error: '雲端備份異常',
@@ -7918,6 +7921,7 @@
           const configured = new Set(this.servicesConfig.map(s => MomoCore.normalizeServiceName(s.name)));
           serviceConfigs.push(...this.calendarPriceDefaults().filter(s => !configured.has(MomoCore.normalizeServiceName(s.name))));
           return {
+            calendarSourceGuard: 1,
             serviceConfigs,
             serviceConfigUpdatedAt: localStorage.getItem('momo_servicesConfigUpdatedAt') || null
           };
@@ -8161,6 +8165,9 @@
             title = '登入已過期';
             message = '請重新登入 Supabase，再按「重新同步」。';
             this.showAuthSheet = true;
+          } else if (status === 503 && String(detail).startsWith('私人行事曆')) {
+            title = '行事曆授權需要處理';
+            message = detail;
           } else if (status >= 500) {
             title = '雲端伺服器暫時異常';
             message = 'Google Calendar 或 Render 暫時無法回應，請稍後重新同步。';
@@ -8236,7 +8243,8 @@
           });
         },
         handleCalendarSyncFailure(error, options = {}, status = 0, detail = '') {
-          const retryable = error?.code !== 'CALENDAR_LOCAL_STORAGE' && MomoCore.shouldRetryCalendarSync({
+          const needsAuthorization = status === 503 && String(detail).startsWith('私人行事曆');
+          const retryable = !needsAuthorization && error?.code !== 'CALENDAR_LOCAL_STORAGE' && MomoCore.shouldRetryCalendarSync({
             online: navigator.onLine,
             errorName: error?.name,
             status,
@@ -11276,6 +11284,7 @@
                this.calendarAutoSyncMessage = '正在保存到這台裝置…';
                const calendarOptions = {
                 silent,
+                preserveExistingCalendarOrders: (resData.preserveExistingCalendarOrders ?? resData.data?.preserveExistingCalendarOrders) === true,
                 missingDescriptionEvents,
                 quarantinedEventIds,
                 quarantinedOrderIds
@@ -11349,6 +11358,21 @@
             this.normalizeSyncServiceKey(a.serviceName || a.service_name || a.service) === this.normalizeSyncServiceKey(b.serviceName || b.service_name || b.service) &&
             Number(a.amount) === Number(b.amount) && (a.paymentMethod || a.payment_method) === (b.paymentMethod || b.payment_method);
         },
+        calendarSourceDifference(saved, incoming) {
+          if (saved.deletedAt || (saved.syncStatus || saved.sync_status) === 'cancelled') return null;
+          const name = saved.customerName || saved.customer_name_snapshot;
+          const payment = incoming.paymentMethod;
+          const sameCustomer = (!name || MomoCore.customerTitleKey(name) === MomoCore.customerTitleKey(incoming.customerName || incoming.name)) &&
+            (!incoming.customerId || incoming.customerId === (saved.customerId || saved.customer_id));
+          if (this.calendarAppendDetailsMatch(saved, incoming) && sameCustomer &&
+              (payment !== '現金＋儲值扣款' || Number(saved.cashAmount ?? saved.cash_amount) === Number(incoming.cashAmount)) &&
+              (payment !== '儲值進帳' || (saved.topupChannel || saved.topup_channel) === incoming.topupChannel)) return null;
+          const orderId = incoming.orderId || incoming.order_id;
+          const amount = Number(saved.amount) !== Number(incoming.amount) ? `（原帳 NT$ ${saved.amount}，新行事曆 NT$ ${incoming.amount}）` : '';
+          return { type: 'calendar_source_difference', severity: 'warning', id: `calendar-source-${orderId}`,
+            date: saved.date || saved.order_date, orderId, sourceEventId: incoming.sourceEventId,
+            message: `預約 ${orderId} 的內容不同${amount}，已保留原帳。` };
+        },
         async appendCalendarWhileReviewing(rawOrders, cancelledIds, options = {}) {
           const owner = this.authUser?.id;
           const allowed = () => this.canAppendCalendarWhileReviewing(owner);
@@ -11387,6 +11411,7 @@
             ...(options.quarantinedOrderIds || []).map(id => `order:${id}`)
           ]);
           for (const key of noWriteKeys) {
+            if (options.preserveExistingCalendarOrders && key.startsWith('order:')) continue;
             const active = [...(remoteIndex.get(key) || []), ...(localIndex.get(key) || [])]
               .find(row => row.source === 'google_calendar' && (row.sync_status || row.syncStatus) !== 'cancelled');
             if (!active) continue;
@@ -11413,6 +11438,17 @@
             if (keys.length !== 2 || keys.some(key => noWriteKeys.has(key))) { defer(); return false; }
             const remote = [...new Set(keys.flatMap(key => remoteIndex.get(key) || []))];
             const previous = [...new Set(keys.flatMap(key => localIndex.get(key) || []))];
+            // A different calendar may carry the same booking under a new event ID.
+            // Neither stage a copy nor import the cloud row over pending local edits.
+            if (options.preserveExistingCalendarOrders) {
+              const saved = [...previous, ...remote].find(order => !this.calendarAppendKeys(order).includes(keys[0]));
+              if (saved) {
+                const issue = this.calendarSourceDifference(saved, row);
+                if (issue) { report.issues.push(issue); report.warnings++; }
+                report.unchanged++;
+                return false;
+              }
+            }
             if (remote.length) {
               const found = remote[0];
               if (remote.length === 1 && found.source === 'google_calendar' && found.sync_status === 'active' &&
@@ -11572,8 +11608,9 @@
             this.prepaidLedger = [...this.prepaidLedger];
             report = this.washAndMergeOrders(rawOrders, cancelledEventIds, {
               ...options, silent: true, manualCalendarOwner: this.manualCloudMode ? archive.owner : null,
-              persist: () => {
-                this.reconcilePrepaidLedger();
+              persist: changedOrderIds => {
+                if (changedOrderIds?.size === 0) return;
+                this.reconcilePrepaidLedger(null, changedOrderIds);
                 const entries = [
                   ['momo_orders', JSON.stringify(this.orders)],
                   ['momo_customers', JSON.stringify(this.customers)],
@@ -11668,6 +11705,9 @@
               .map(order => [String(order.orderId).trim().toLocaleLowerCase('zh-TW'), order])
           );
           const seenIncomingOrderIds = new Set();
+          const preserveExisting = options.preserveExistingCalendarOrders === true;
+          const changedOrderIds = preserveExisting ? new Set() : null;
+          const retainedOrders = new Set();
 
           rawOrders.forEach(raw => {
             // Backend output is already accounting-normalized. Preserve legitimate
@@ -11849,9 +11889,15 @@
               );
               if (legacyCandidates.length === 1) existing = legacyCandidates[0];
             }
-            if (existing?.deletedAt && existing.syncStatus === 'cancelled') {
-              // A staff cancellation is not a temporary Calendar quarantine.
+            const differentEvent = preserveExisting && existing && existing.sourceEventId !== sourceEventId;
+            if (differentEvent || (existing?.deletedAt && existing.syncStatus === 'cancelled')) {
+              // Order ID identifies the booking; only its original event may revise the ledger.
               seenIncomingOrderIds.add(normalizedOrderId);
+              if (preserveExisting) retainedOrders.add(existing);
+              if (differentEvent) {
+                const issue = this.calendarSourceDifference(existing, { ...raw, customerName, serviceName, orderId, sourceEventId });
+                if (issue) { issues.push(issue); warningCount++; }
+              }
               unchangedCount++;
               return;
             }
@@ -12021,6 +12067,7 @@
                 ...syncedFields
               };
               this.orders.push(newOrder);
+              changedOrderIds?.add(newOrder.id);
               bySourceEventId.set(sourceEventId, newOrder);
               byExternalOrderId.set(normalizedOrderId, newOrder);
               mergedCount++;
@@ -12033,7 +12080,10 @@
               };
               const changed = ['date', 'customerId', 'customerName', 'gender', 'serviceName', 'amount', 'paymentMethod', 'cashAmount', 'topupChannel', 'sourceEventId', 'orderId', 'calendarStart', 'calendarEnd', 'calendarDurationMinutes', 'actualDurationMinutes', 'pricingSource', 'pricingUnmatchedServices', 'serviceConfigUpdatedAt', 'syncStatus']
                 .some(key => JSON.stringify(existing[key] ?? null) !== JSON.stringify(mergedFields[key] ?? null));
-              if (changed) Object.assign(existing, mergedFields);
+              if (changed) {
+                Object.assign(existing, mergedFields);
+                changedOrderIds?.add(existing.id);
+              }
               bySourceEventId.set(sourceEventId, existing);
               byExternalOrderId.set(normalizedOrderId, existing);
               changed ? updatedCount++ : unchangedCount++;
@@ -12047,11 +12097,12 @@
             .map(value => String(value || '').trim().toLocaleLowerCase('zh-TW'))
             .filter(Boolean));
           this.orders.forEach(order => {
+            if (retainedOrders.has(order)) return;
             const sourceEventId = String(order.sourceEventId || '');
             const externalOrderId = String(order.orderId || '').trim().toLocaleLowerCase('zh-TW');
             const shouldDeactivate = cancelledSet.has(sourceEventId)
               || quarantinedSet.has(sourceEventId)
-              || (externalOrderId && quarantinedOrderSet.has(externalOrderId));
+              || (!preserveExisting && externalOrderId && quarantinedOrderSet.has(externalOrderId));
             if (!shouldDeactivate && order.source === 'google_calendar' && order.syncStatus !== 'cancelled' && blankIds.delete(sourceEventId)) {
               warningCount++;
               addIssue('booked_description_cleared', 'warning', '這筆已入帳的預約現在沒有描述，原帳保留。請確認行事曆是否誤刪了描述。', {
@@ -12079,10 +12130,11 @@
               order.syncStatus = 'cancelled';
               order.syncQuarantineReason = quarantineReason;
               order.lastSyncedAt = new Date().toISOString();
+              changedOrderIds?.add(order.id);
             }
           });
 
-          options.persist?.();
+          options.persist?.(changedOrderIds);
           if (!options.silent) {
             if (mergedCount || updatedCount || cancelledCount) {
               this.showToast(`同步完成：新增 ${mergedCount}、更新 ${updatedCount}、取消 ${cancelledCount} 筆`);

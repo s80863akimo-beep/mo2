@@ -1,8 +1,9 @@
 # main.py  —  摸摸頭 momohair × Google Calendar 同步後端
 # 依賴：fastapi uvicorn google-api-python-client python-dotenv
 # 啟動：uvicorn main:app --reload --port 8000
-# 前提：Google Calendar 行事曆必須設為「公開」才能用 API Key 讀取
+# 私人日曆使用唯讀 OAuth；舊版公開來源保留至正式切換。
 
+import json
 import re
 from html import unescape
 import os
@@ -11,11 +12,14 @@ from pathlib import Path
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from collections import defaultdict
+from uuid import UUID
 
 import httpx
-from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
+from google.auth.exceptions import RefreshError
+from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from dotenv import load_dotenv
@@ -40,8 +44,36 @@ def supabase_auth_configured() -> bool:
     return bool(SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY)
 
 
+CALENDAR_READ_SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly"
+
+
+def private_calendar_config() -> dict[str, str] | None:
+    """One server-side secret switches identity, calendar and credentials together."""
+    raw = os.getenv("GOOGLE_CALENDAR_OAUTH_JSON")
+    if not raw:
+        return None
+    try:
+        config = json.loads(raw)
+        keys = ("calendar_id", "owner_id", "client_id", "client_secret", "refresh_token")
+        if not isinstance(config, dict) or not all(
+            isinstance(config.get(k), str) and config[k].strip() for k in keys
+        ):
+            raise ValueError
+        if not re.fullmatch(r"[0-9a-f]{64}@group\.calendar\.google\.com", config["calendar_id"]):
+            raise ValueError
+        config["owner_id"] = str(UUID(config["owner_id"]))
+    except (TypeError, ValueError, RecursionError):
+        raise RuntimeError("私人行事曆授權設定不完整，請重新設定。") from None
+    if not REQUIRE_AUTH or not supabase_auth_configured():
+        raise RuntimeError("私人行事曆必須先啟用工作室登入驗證。")
+    return config
+
+
 def calendar_sync_configured() -> bool:
-    return bool(os.getenv("GOOGLE_API_KEY") and os.getenv("CALENDAR_ID"))
+    try:
+        return bool(private_calendar_config() or (os.getenv("GOOGLE_API_KEY") and os.getenv("CALENDAR_ID")))
+    except RuntimeError:
+        return False
 
 
 async def get_current_user(
@@ -175,6 +207,14 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def prevent_sync_caching(request, call_next):
+    response = await call_next(request)
+    if request.url.path in {"/api/sync", "/api/config"}:
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 # ─────────────────────────────────────────────
@@ -512,7 +552,18 @@ def get_event_completion_issue(event: dict, now: datetime) -> str | None:
 
 
 def get_calendar_service():
-    """建立 Google Calendar API 服務（API Key，行事曆需設為公開）。"""
+    """Use only the selected source. A failed refresh must never pull the old calendar."""
+    config = private_calendar_config()
+    if config:
+        credentials = Credentials(
+            token=None,
+            refresh_token=config["refresh_token"],
+            client_id=config["client_id"],
+            client_secret=config["client_secret"],
+            token_uri="https://oauth2.googleapis.com/token",
+            scopes=[CALENDAR_READ_SCOPE],
+        )
+        return build("calendar", "v3", credentials=credentials, cache_discovery=False)
     api_key = os.getenv("GOOGLE_API_KEY")
     if not api_key:
         raise RuntimeError("缺少 GOOGLE_API_KEY 環境變數")
@@ -525,6 +576,9 @@ def get_calendar_service():
 
 
 def get_calendar_id() -> str:
+    config = private_calendar_config()
+    if config:
+        return config["calendar_id"]
     calendar_id = os.getenv("CALENDAR_ID")
     if not calendar_id:
         raise RuntimeError("缺少 CALENDAR_ID 環境變數")
@@ -578,6 +632,7 @@ def sync_calendar(
     year: int | None = Query(default=None, ge=2020, le=2100),
     month: int | None = Query(default=None, ge=1, le=12),
     _current_user: dict | None = Depends(get_current_user),
+    request: Request = None,
 ):
     """
     拉取指定年月（預設本月）的 Google Calendar 事件，
@@ -626,6 +681,17 @@ def sync_calendar(
         }
     }
     """
+    try:
+        private_config = private_calendar_config()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    if private_config:
+        if not _current_user or _current_user.get("id") != private_config["owner_id"]:
+            raise HTTPException(status_code=403, detail="只有工作室管理員可以同步此日曆。")
+        # An old PWA can overwrite earlier orders when Google assigns new event IDs.
+        guard = payload.get("calendarSourceGuard") if isinstance(payload, dict) else None
+        if not request or request.method != "POST" or type(guard) is not int or guard != 1:
+            raise HTTPException(status_code=409, detail="日曆來源已更新，請關閉並重新開啟 App 後再同步。")
     now = datetime.now(tz=TW)
     y = year  or now.year
     m = month or now.month
@@ -654,15 +720,18 @@ def sync_calendar(
     try:
         service = get_calendar_service()
         events = fetch_calendar_events(service, get_calendar_id(), time_min, time_max)
-    except RuntimeError as exc:
-        logger.error("Calendar configuration error: %s", exc)
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except RefreshError:
+        logger.warning("Google Calendar authorization requires renewal")
+        raise HTTPException(status_code=503, detail="私人行事曆授權已失效，請重新授權。") from None
+    except RuntimeError:
+        logger.error("Calendar configuration error")
+        raise HTTPException(status_code=503, detail="行事曆尚未設定完成。") from None
     except HttpError as exc:
-        logger.exception("Google Calendar API error")
-        raise HTTPException(status_code=502, detail="Google Calendar API 回應失敗，請檢查金鑰與行事曆權限") from exc
-    except Exception as exc:
-        logger.exception("Unexpected Google Calendar sync error")
-        raise HTTPException(status_code=502, detail="Google Calendar 連線失敗，請稍後再試") from exc
+        logger.warning("Google Calendar request failed (HTTP %s)", exc.resp.status)
+        raise HTTPException(status_code=502, detail="Google Calendar 讀取失敗，請檢查日曆存取權限。") from None
+    except Exception:
+        logger.error("Unexpected Google Calendar sync error")
+        raise HTTPException(status_code=502, detail="Google Calendar 連線失敗，請稍後再試") from None
 
     seen_orders: set[str] = set()
     orders: list[dict] = []
@@ -1049,6 +1118,7 @@ def sync_calendar(
     return {
         "year":            y,
         "month":           m,
+        "preserveExistingCalendarOrders": bool(private_config),
         "range": {
             "from": f"{prev_y:04d}-{prev_m:02d}-01",
             "to_exclusive": f"{y + 1:04d}-01-01" if m == 12 else f"{y:04d}-{m + 1:02d}-01",
