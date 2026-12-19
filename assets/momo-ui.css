@@ -10054,6 +10054,10 @@
     body.momo-polish main :is(.text-slate-400, .momo-page-subtitle, .momo-command-subtitle) {
       color: var(--momo-muted) !important;
     }
+    body.momo-polish main input::placeholder {
+      color: #697180 !important;
+      opacity: 1;
+    }
     body.momo-polish main :is(.momo-form-primary, .momo-command-primary, .momo-home-soft-button, .momo-command-secondary, .momo-state-button) {
       min-height: 44px !important;
       border-radius: 13px !important;
@@ -10085,8 +10089,8 @@
     .studio-formula { font-size: 13px; margin-top: 4px; color: var(--momo-brand-ink); }
     .studio-month-foot, .studio-export { flex-wrap: wrap; padding: 14px 16px; border-top: 1px solid var(--momo-line); }
     .studio-month-foot strong { color: var(--momo-ink); font-variant-numeric: tabular-nums; }
-    body.momo-polish .report-operations-metric[data-metric="profit"] > div:nth-child(2) { color: var(--momo-success-ink); }
-    body.momo-polish .report-operations-metric[data-metric="profit"] > .is-loss { color: var(--momo-danger-ink); }
+    body.momo-polish .report-operations-metric[data-metric="profit"] > div:nth-child(2) { color: var(--momo-success-ink) !important; }
+    body.momo-polish .report-operations-metric[data-metric="profit"] > div.is-loss:nth-child(2) { color: var(--momo-danger-ink) !important; }
     body.momo-polish .report-operations-metric > div:nth-child(2) { overflow-wrap: anywhere; }
     body.momo-polish .report-month-strip { padding-bottom: .75rem !important; }
     body.momo-polish .report-operations-grid { border-top: 1px solid var(--momo-line); }
