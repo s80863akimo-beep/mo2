@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-salary-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-salary-2">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.20-salary-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.20-salary-2"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-salary-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-salary-2">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1028,8 +1028,9 @@
               <div class="mt-2 text-sm font-bold text-slate-700">{{ homeMonthSummary.count }} 筆服務 · {{ homeMonthSummary.attendance.label }}</div>
               <p v-if="homeMonthSummary.attendance.note" class="mt-1 text-[11px] font-bold text-slate-500">{{ homeMonthSummary.attendance.note }}</p>
               <div class="studio-totals">
-                <div>淨利<strong :class="{'is-loss':homeMonthSummary.profit<0}">NT$ {{ formatNumber(homeMonthSummary.profit) }}</strong></div>
-                <div>支出<strong>NT$ {{ formatNumber(homeMonthSummary.expenses) }}</strong></div>
+                <div>薪資<strong>NT$ {{ formatNumber(homeMonthSummary.salary) }}</strong></div>
+                <div>其他支出<strong>NT$ {{ formatNumber(homeMonthSummary.expenses-homeMonthSummary.salary) }}</strong></div>
+                <div>工作室淨利{{ fixedPending?'（暫估）':'' }}<strong :class="{'is-loss':homeMonthSummary.profit<0}">NT$ {{ formatNumber(homeMonthSummary.profit) }}</strong></div>
               </div>
               <div class="day-stats" aria-label="營業日統計">
                 <span>營業日<b>{{ homeOperating.open }} 天</b></span>
@@ -1831,19 +1832,25 @@
                         <span>{{ r.name }} · NT$ {{ formatNumber(r.amount) }}<small>{{ r.category }} · {{ {1:'每月',2:'每兩月',12:'每年'}[r.every] }} · {{ r.start }} 起{{ r.end?' 至 '+r.end:'' }}</small></span> 編輯
                       </button>
                       <button v-if="!fixedDraft" :disabled="fixedBusy || !online" @click="editFixed(null)">＋ 新增固定支出</button>
-                      <form v-else class="fixed-fields" @submit.prevent="saveFixed()">
+                      <dialog v-else ref="fixedDialog" class="fixed-dialog" aria-labelledby="fixed-title" @cancel.prevent="!fixedBusy && (fixedDraft=null)">
+                        <h3 id="fixed-title">{{ fixedDraft.id?'編輯':'新增' }}固定支出</h3>
+                      <form class="fixed-fields" @submit.prevent="saveFixed()">
                         <label>項目名稱<input v-model.trim="fixedDraft.name" maxlength="48" required placeholder="例如工作室房租"></label>
                         <label>金額（NT$）<input v-model.number="fixedDraft.amount" type="number" inputmode="numeric" required min="1" step="1"></label>
                         <label>分類<select v-model="fixedDraft.category"><option v-for="cat in expenseCategories.filter(c=>c!=='薪資')" :key="cat">{{ cat }}</option></select></label>
                         <label>週期<select v-model.number="fixedDraft.every"><option value="1">每月</option><option value="2">每兩月</option><option value="12">每年</option></select></label>
                         <label>開始月份<input v-model="fixedDraft.start" type="month" required :min="fixedMonth" placeholder="YYYY-MM"></label>
                         <label>結束月份（選填）<input v-model="fixedDraft.end" type="month" :min="fixedDraft.start" placeholder="YYYY-MM"></label>
+                        <button v-if="fixedDraft.id" type="button" :disabled="fixedBusy || !online || !!fixedError" @click="saveFixed(true)">本月起停用</button>
+                        <footer>
+                          <p v-if="fixedError || fixedNotice" role="alert">{{ fixedError || fixedNotice }}</p>
                         <button type="button" :disabled="fixedBusy" @click="fixedDraft=null;fixedNotice=''">取消</button>
                         <button class="studio-solid" :disabled="fixedBusy || !online || !!fixedError">{{ fixedBusy?'同步中…':'儲存並同步' }}</button>
-                        <button v-if="fixedDraft.id" type="button" :disabled="fixedBusy || !online || !!fixedError" @click="saveFixed(true)">本月起停用</button>
+                        </footer>
                       </form>
+                      </dialog>
                     </template>
-                    <p role="status" v-if="fixedNotice">{{ fixedNotice }}</p>
+                    <p role="status" v-if="fixedNotice && !fixedDraft">{{ fixedNotice }}</p>
                   </details>
                   <section class="rounded-2xl border border-slate-200 bg-slate-50/60 px-3 py-2">
                     <h4 class="text-xs font-black text-slate-700">分類小計</h4>
@@ -1884,6 +1891,7 @@
               </div>
                 </div>
                 <p v-if="fixedError" role="alert" class="fixed-alert">{{ fixedError }}</p>
+                <p v-else-if="fixedPending" class="fixed-alert">固定支出待更新，損益暫估</p>
                 <p v-for="s in fixedSkipped" :key="s.month+s.name" class="fixed-alert">{{ s.month }} · {{ s.name }} 未另計：{{ s.reason }}</p>
                 <div v-if="expenseFilterActive" class="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-600">
                   <span>{{ expenseFilterCategory === 'All' ? '全部分類' : expenseFilterCategory }}<template v-if="expenseSearchQuery"> · {{ expenseSearchQuery }}</template> · {{ filteredExpenses.length }} 筆 · 小計 NT$ {{ formatNumber(filteredExpensesTotal) }}</span>
@@ -1902,6 +1910,14 @@
                 </div>
               </div>
 
+              <section v-if="autoExpenses.length" class="auto-costs">
+                <h3>自動計入 NT$ {{ formatNumber(autoTotal) }} · 手動 NT$ {{ formatNumber(filteredExpensesTotal-autoTotal) }}</h3>
+                <div v-for="e in autoExpenses" :key="e.id" :data-expense-match="expenseMatch?.id===e.id">
+                  <small>{{ e.date.slice(0,7) }}</small>
+                  <span>{{ e.accruedSalary?'薪資 · 45%':e.notes }}</span>
+                  <strong>NT$ {{ formatNumber(e.amount) }}</strong>
+                </div>
+              </section>
               <div v-for="group in groupedExpenses" :key="group.date" class="expense-day-group space-y-2">
                 <button type="button" @click="toggleExpenseDate(group.date)"
                         class="expense-day-header w-full flex items-center justify-between rounded-2xl px-3 sm:px-4 py-2.5 bg-rose-50/35 border border-rose-100/50 text-left">
@@ -3340,6 +3356,13 @@
 
         <!-- Tab 7: Data Safety -->
         <div v-else-if="activeTab === 'safety'" key="safety" class="momo-list-page momo-safety-page">
+          <section v-if="missingFixed.length" class="fixed-manager">
+            <h3>備份中另有固定支出設定</h3>
+            <p v-for="r in missingFixed" :key="r.id+r.start">{{ r.name }} · NT$ {{ formatNumber(r.amount) }} · {{ r.start }} 至 {{ r.end || '持續' }}</p>
+            <button :disabled="fixedBusy || fixedPending || !!fixedDraft" @click="requestFixed([...fixedRules,...missingFixed])">只補回缺少的設定並同步</button>
+            <button :disabled="fixedBusy" @click="fixedImport=null">略過</button>
+            <p role="alert" v-if="fixedError">{{ fixedError }}</p>
+          </section>
           <section class="safety-overview-panel momo-surface momo-page-overview bg-white rounded-3xl sm:rounded-4xl border border-slate-200 macaron-shadow overflow-hidden">
             <div class="safety-overview-header momo-page-overview-header p-4 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="momo-page-overview-copy min-w-0">
@@ -4399,9 +4422,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.20-salary-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.20-salary-2"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.20-salary-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.20-salary-2"></script>
 </body>
 </html>

@@ -512,10 +512,10 @@
         const month = Math.floor(n/12)+'-'+String(n%12+1).padStart(2,'0');
         const id='fixed:'+rule.id+':'+month;
         const fingerprint=key(rule.name)+':'+month;
-        if(used.has(fingerprint)) continue;
-        used.add(fingerprint);
+        if(used.has(id) || used.has("name:"+fingerprint)) continue;
+        used.add(id); used.add("name:"+fingerprint);
         const duplicate=projection.rows.some(e=>e.id===id || (e.date?.startsWith(month+'-') &&
-          (key(e.notes)===key(rule.name) || (e.category===rule.category && Number(e.amount)===rule.amount))));
+          (key(e.notes)===key(rule.name) || key(e.notes)===key('固定支出 · '+rule.name))));
         const maxDay=month===today.slice(0,7) ? +today.slice(8) : new Date(Date.UTC(Math.floor(n/12),n%12+1,0)).getUTCDate();
         let date;
         for(let day=1;day<=maxDay;day++) {
@@ -523,7 +523,7 @@
           if (!locks[candidate]) { date=candidate; break; }
         }
         if(duplicate || !date) {
-          skipped.push({month,name:rule.name,reason:duplicate?'已有相同名稱或同分類同金額支出':'日期已鎖帳'});
+          skipped.push({month,name:rule.name,reason:duplicate?'已有相同名稱或編號的支出':'日期已鎖帳'});
           continue;
         }
         rows.push({id,date,category:rule.category,amount:rule.amount,notes:'固定支出 · '+rule.name,
@@ -1031,7 +1031,7 @@
     ];
     const optionalArrays = ['momo_servicesConfig', 'momo_operationLogs'];
     const requiredRecords = ['momo_crmNotes'];
-    const optionalRecords = ['momo_crmFormulas', 'momo_closeoutRecords'];
+    const optionalRecords = ['momo_crmFormulas', 'momo_closeoutRecords', 'momo_fixedSettings'];
 
     requiredArrays.forEach(key => {
       if (!Array.isArray(payload[key])) errors.push(`${key} 必須是陣列`);
@@ -1304,6 +1304,18 @@
     if (payload.createdAt !== undefined) {
       const createdAt = String(payload.createdAt || '');
       if (!createdAt || Number.isNaN(Date.parse(createdAt))) errors.push('createdAt 格式不正確');
+    }
+    if (payload.momo_fixedSettings !== undefined) {
+      const fixed = payload.momo_fixedSettings;
+      const month = value => typeof value==='string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+      const text = value => typeof value==='string' && value.trim();
+      if (!text(fixed?.owner_id) || !Number.isSafeInteger(fixed.revision) || fixed.revision<0 ||
+          !Array.isArray(fixed.rules) || fixed.rules.some(r=>
+            !text(r?.id) || !text(r.name) || !text(r.category) || r.category==='薪資' ||
+            !Number.isSafeInteger(r.amount) || r.amount<=0 || ![1,2,12].includes(r.every) ||
+            !month(r.start) || !month(r.anchor) || (r.end!=='' && (!month(r.end) || r.end<r.start)))) {
+        errors.push('固定支出設定不完整');
+      }
     }
     if (payload.momo_servicesConfigUpdatedAt !== undefined
       && payload.momo_servicesConfigUpdatedAt !== null
