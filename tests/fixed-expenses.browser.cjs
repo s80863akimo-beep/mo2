@@ -27,7 +27,7 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
         const a=window.__MOMO_QA_APP__;
         Object.assign(a,{authConfig:{configured:true,supabaseUrl:'http://localhost',publishableKey:'fixture'},
           authSession:{access_token:'fixture'},authUser:{id:'test-owner'},selectedYear:'2026',selectedMonth:'12',
-          activeTab:'expenses',operatingToday:'2026-12-20',expenses:[],orders:[{id:'test',date:'2026-12-02',amount:94800,customerName:'Test',paymentMethod:'現金'}]});
+          activeTab:'expenses',operatingToday:'2026-12-20',expenses:[],orders:[{id:'test',date:'2026-12-02',serviceName:'剪髮',amount:94800,customerName:'Test',paymentMethod:'現金'}]});
       });
       await page.waitForFunction(()=>window.__MOMO_QA_APP__.fixedReady);
       return page;
@@ -42,6 +42,8 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
     await phone.getByText('已同步固定支出設定').waitFor();
     const state=page=>page.evaluate(()=>{const a=window.__MOMO_QA_APP__;return [a.expensesSummary.total,a.monthlySettlementSummary.expenses,a.annualMonthlyData[11].expenses,a.expenses.length]});
     assert.deepEqual(await state(phone),[54660,54660,54660,0]);
+    const backup=await phone.evaluate(()=>JSON.parse(JSON.stringify(window.__MOMO_QA_APP__.buildBackupData())));
+    assert.equal(backup.momo_fixedSettings.rules.length,1);
     await desktop.evaluate(async()=>{const a=window.__MOMO_QA_APP__; await a.requestFixed();await a.requestFixed();});
     assert.deepEqual(await state(desktop),await state(phone));
     await desktop.evaluate(async()=>{const a=window.__MOMO_QA_APP__;a.editFixed(a.currentFixedRules[0]);a.fixedDraft.amount=10000;await a.saveFixed();});
@@ -49,9 +51,25 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
     await phone.evaluate(async()=>{const a=window.__MOMO_QA_APP__;a.editFixed(a.currentFixedRules[0]);await a.saveFixed(true);});
     assert.equal(saved.revision,2);
     assert.ok(await phone.evaluate(()=>window.__MOMO_QA_APP__.fixedError));
+    assert.deepEqual(await phone.evaluate(()=>{const a=window.__MOMO_QA_APP__;return [a.monthlyReportCompleteness.ready,a.expensesSummary.total]}),[false,54660]);
     await phone.evaluate(async()=>{const a=window.__MOMO_QA_APP__;await a.requestFixed();a.editFixed(a.currentFixedRules[0]);await a.saveFixed(true);});
     assert.equal(saved.revision,3);
     assert.deepEqual(await state(phone),[42660,42660,42660,0]);
+    await phone.evaluate(async data=>{
+      const a=window.__MOMO_QA_APP__;
+      a.fixedDraft=null;
+      await a.restoreBackupOnThisDevice(data,'json_import_restore');
+      a.activeTab='safety';
+    },backup);
+    await phone.getByText('只補回缺少的設定並同步').click();
+    await phone.waitForFunction(()=>window.__MOMO_QA_APP__.fixedRevision===4);
+    assert.deepEqual(await state(phone),[54660,54660,54660,0]);
+    assert.equal(await phone.evaluate(async data=>{
+      const a=window.__MOMO_QA_APP__;
+      await a.restoreBackupOnThisDevice(data,'json_import_restore');
+      return a.missingFixed.length;
+    },backup),0);
+    assert.deepEqual(await state(phone),[54660,54660,54660,0]);
     console.log('Fixed settings, monthly costs and stale-write protection passed');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

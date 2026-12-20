@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.20-salary-1';
+    const APP_VERSION = '2026.12.20-salary-2';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -109,15 +109,25 @@
     const fixedExpensesUI = {
       data() {
         return {fixedRules:[], fixedOwner:'', fixedRevision:0, fixedBusy:false, fixedReady:false,
-          fixedError:'', fixedDraft:null, fixedNotice:''};
+          fixedImport:null, fixedVerified:false, fixedError:'', fixedDraft:null, fixedNotice:''};
       },
       computed:{
         fixedMonth(){ return this.operatingToday.slice(0,7); },
+        fixedPending(){return !!this.fixedOwner && (!this.fixedVerified || !this.online || !!this.fixedError);},
+        autoExpenses(){return this.filteredExpenses.filter(e=>e.accruedSalary || e.accruedFixed);},
+        autoTotal(){return this.autoExpenses.reduce((n,e)=>n+Number(e.amount),0);},
+        missingFixed(){
+          const snapshot=this.fixedImport;
+          if(!this.fixedReady || !snapshot || snapshot.owner_id!==this.fixedOwner) return [];
+          const key=s=>s.normalize('NFKC').replace(/\s/g,'').toLowerCase();
+          return snapshot.rules.filter(r=>!this.fixedRules.some(x=>x.id===r.id || key(x.name)===key(r.name)));
+        },
         currentFixedRules(){ return this.fixedRules.filter(r=>!r.end || r.end>=this.fixedMonth); },
         fixedSkipped(){ return this.salaryProjection.skipped.filter(s=>s.month.startsWith(this.cloudOrdersPeriod.slice(0,-1))); }
       },
       watch:{
         'authUser.id':function(){ this.changeFixedOwner(); },
+        fixedDraft(value){ if(value) this.$nextTick(()=>this.$refs.fixedDialog?.showModal()); },
         online(value){ if(value) this.refreshFixed(); },
         expenseToolsPanel(value){ if(value==='more') this.refreshFixed(); }
       },
@@ -138,6 +148,7 @@
           if(owner===this.fixedOwner) return;
           this.fixedOwner=owner;
           this.fixedRules=[]; this.fixedRevision=0; this.fixedReady=false;
+          this.fixedVerified=false; this.fixedImport=null;
           this.fixedDraft=null; this.fixedError=''; this.fixedBusy=false; this.fixedNotice='';
           if(!owner) return;
           try {
@@ -163,7 +174,7 @@
           if(!owner || this.authUser?.id!==owner || this.fixedBusy || !this.online) return;
           const revision=this.fixedRevision;
           this.fixedBusy=true;
-          this.fixedError='';
+          // Keep the last failure visible until a successful read.
           try {
             const method=!rules?'GET':revision?'PATCH':'POST';
             const query=method==='POST'?'':'owner_id=eq.'+encodeURIComponent(owner)+(rules?'&revision=eq.'+revision:'');
@@ -179,8 +190,10 @@
             if(owner!==this.fixedOwner) return;
             if(!Array.isArray(data) || data.length>1 || (rules && !data.length)) throw Error('版本已變更');
             this.acceptFixed(data[0] || {owner_id:owner,revision:0,rules:[]});
+            this.fixedVerified=true; this.fixedError="";
             if(rules){ this.fixedDraft=null; this.fixedNotice='已同步固定支出設定'; }
           } catch {
+            if(owner===this.fixedOwner) this.fixedVerified=false;
             if(owner===this.fixedOwner) this.fixedError=rules?'未確認儲存，請重新讀取後核對，避免覆蓋其他裝置。':'固定支出尚未更新，暫用本機設定。';
           } finally { if(owner===this.fixedOwner) this.fixedBusy=false; }
         },
@@ -1997,6 +2010,7 @@
         groupedExpenses() {
           const groups = {};
           this.filteredExpenses.forEach(expense => {
+            if(expense.accruedSalary || expense.accruedFixed) return;
             if (!groups[expense.date]) {
               groups[expense.date] = {
                 date: expense.date,
@@ -2085,7 +2099,8 @@
           if (this.activeTab !== 'dashboard') return null;
           const { year, month, prefix } = this.homeCurrentPeriod();
           const orders = this.ordersForSettlementPeriod(prefix);
-          const days = this.settlementRowsForPeriod(prefix, orders, this.expensesForSettlementPeriod(prefix));
+          const costs=this.expensesForSettlementPeriod(prefix);
+          const days = this.settlementRowsForPeriod(prefix, orders, costs);
           const trend = Array(month==='All' ? 12 : new Date(+year,+month,0).getDate()).fill(0);
           const counts = trend.slice();
           for (const day of days) {
@@ -2096,6 +2111,7 @@
           const peak = Math.max(1,...trend.map(Math.abs));
           return {
             year, month,
+            salary: costs.filter(e=>e.category==='薪資').reduce((n,e)=>n+Number(e.amount),0),
             profit:days.reduce((sum,day)=>sum+(day.netProfit || 0),0),
             expenses:days.reduce((sum,day)=>sum+(day.expenses || 0),0),
             trend:trend.map((amount,i)=>({ index:i, count:counts[i], label:(i+1)+(month==='All'?' 月':' 日'), amount, height:Math.abs(amount)/peak*100 })),
@@ -2577,6 +2593,7 @@
         crmFilters() {
           return [
             { value: 'all', label: '全部顧客' },
+            { value:'first', label:'初次來店' }, { value:'returned', label:'已回流' },
             { value: 'stable', label: '穩定回流' },
             { value: 'upcoming', label: '快到週期' },
             { value: 'overdue', label: '超過週期' },
@@ -2596,6 +2613,7 @@
         crmPrimaryFilters() {
           const shortLabels = {
             all: '全部',
+            first:'初次來店', returned:'已回流',
             stable: '穩定',
             upcoming: '快到',
             overdue: '超期'
@@ -2700,7 +2718,7 @@
         },
         crmReturnMatrix() {
           const list = this.crmList.filter(c => c.count > 0);
-          const active = customer => !['overdue', 'inactive', 'dormant', 'prepaidDormant'].includes(customer.returnGroup);
+          const active = customer => ['stable','upcoming'].includes(customer.returnGroup);
           const matrix = [
             {
               key: 'core',
@@ -3051,7 +3069,7 @@
 
             let filterMatch = true;
             if (this.crmFilterMode === 'vip') filterMatch = c.totalSpent >= 8000 || c.count >= 5;
-            if (this.crmFilterMode === 'stable') filterMatch = c.returnGroup === 'stable';
+            if (['first','returned','stable'].includes(this.crmFilterMode)) filterMatch = c.returnGroup === this.crmFilterMode;
             if (this.crmFilterMode === 'upcoming') filterMatch = c.returnGroup === 'upcoming';
             if (this.crmFilterMode === 'overdue') filterMatch = c.returnGroup === 'overdue';
             if (this.crmFilterMode === 'dormant') filterMatch = c.returnGroup === 'dormant';
@@ -3432,8 +3450,9 @@
           const pricingFromSync = Math.max(0, Number(this.syncIssueSummary.pricing) || 0);
           const issueCount = syncTotal + Math.max(0, pricing - pricingFromSync);
           const expenseMissing = s.serviceRevenue > 0 && s.expenses === 0;
-          const ready = s.businessDays > 0 && !expenseMissing && issueCount === 0 && p.balanced;
+          const ready = !this.fixedPending && s.businessDays > 0 && !expenseMissing && issueCount === 0 && p.balanced;
           const items = [
+            ...(this.fixedPending?[{key:'fixed',label:'固定支出',value:'待更新',detail:'設定尚未核對，淨利暫估',tone:'warn'}]:[]),
             {
               key: 'expenses',
               label: '支出紀錄',
@@ -3458,7 +3477,7 @@
           ];
           return {
             ready,
-            label: ready ? '資料完整' : !s.businessDays && !issueCount && p.balanced ? '尚無資料' : '需確認',
+            label: this.fixedPending ? "淨利暫估" : ready ? '資料完整' : !s.businessDays && !issueCount && p.balanced ? '尚無資料' : '需確認',
             className: ready ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700',
             expenseMissing,
             issueCount,
@@ -7924,8 +7943,8 @@
             };
           }
           return {
-            group: 'stable',
-            label: '穩定回流',
+            group: count===1?'first':count===2?'returned':'stable',
+            label: count===1?'初次來店':count===2?'已回流':'穩定回流',
             reason: `仍在常見 ${cycle} 天週期內。`,
             className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
             progress,
@@ -13978,6 +13997,7 @@
             momo_crmFormulas: this.crmFormulas,
             momo_closeoutRecords: this.closeoutRecords,
             momo_servicesConfig: this.servicesConfig,
+            ...(this.fixedReady && this.fixedOwner ? {momo_fixedSettings:{owner_id:this.fixedOwner,revision:this.fixedRevision,rules:MomoCore.cloneJsonValue(this.fixedRules)}}:{}),
             momo_servicesConfigUpdatedAt: localStorage.getItem('momo_servicesConfigUpdatedAt') || null,
             momo_operationLogs: this.operationLogs
           });
@@ -14061,6 +14081,7 @@
             check();
             return this.applyBackupData(data, { source, archive, validation });
           });
+          this.fixedImport=validation.data.momo_fixedSettings || null;
           this.runDataSafetyCheck(false);
           return servicesIncluded;
         },
