@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.20-studio-3';
+    const APP_VERSION = '2026.12.20-studio-4';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -109,10 +109,12 @@
     const momoApp = createApp({
       mixins: [{
         data() {
-          return { tabOffsets:{}, locatedOrder:null, railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
+          return { operatingToday:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}), tabOffsets:{}, locatedOrder:null, railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
         },
         mounted() {
           this._scheme = window.matchMedia('(prefers-color-scheme: dark)');
+          this._dayClock = setInterval(this.refreshOperatingDay,60000);
+          document.addEventListener('visibilitychange',this.refreshOperatingDay);
           this.updateScheme();
           this.$watch('studioDark', dark => document.getElementById('app').classList.toggle('studio-dark',dark), {immediate:true});
           this.$watch('railSmall', small => document.getElementById('app').classList.toggle('rail-small',small));
@@ -121,6 +123,8 @@
           window.addEventListener('keydown',this.studioShortcut);
         },
         beforeUnmount() {
+          clearInterval(this._dayClock);
+          document.removeEventListener('visibilitychange',this.refreshOperatingDay);
           window.removeEventListener('keydown',this.studioShortcut);
           this._scheme?.removeEventListener?.('change',this.updateScheme);
         },
@@ -160,9 +164,49 @@
             }
             return rows;
           },
+          operatingRows() {
+            // Group once rather than scanning the entire ledger for each date.
+            const grouped = new Map();
+            const earliest = String(Number(this.selectedYear)-1)+'-11';
+            for (const o of this.accountingOrders) {
+              if (!o.date || o.date<earliest || o.date>this.operatingToday || o.date.slice(0,4)>this.selectedYear ||
+                  !this.isOrderActive(o) || !o.customerName || this.isBlockedSlot(o.customerName)) continue;
+              if (!grouped.has(o.date)) grouped.set(o.date,[]);
+              grouped.get(o.date).push(o);
+            }
+            const rows = [];
+            for (const [date, orders] of grouped) {
+              if (!this.closeoutRecords?.[date]) rows.push({date,...MomoCore.calculateCloseoutTotals(orders,[])});
+            }
+            for (const date of Object.keys(this.closeoutRecords || {})) {
+              if (date>=earliest && date<=this.operatingToday && date.slice(0,4)<=this.selectedYear)
+                rows.push(this.getSettlementCloseoutForDate(date));
+            }
+            return rows;
+          },
+          operatingYear() {
+            return Array.from({length:12},(_,i)=>this.operatingMonth(i+1))
+              .filter(m=>m.month<=this.operatingToday.slice(0,7));
+          },
+          homeOperating() {
+            return this.combineOperating(this.selectedMonth==='All' ? this.operatingYear : [this.operatingMonth(+this.selectedMonth)]);
+          },
+          operatingReport() {
+            const month = +this.reportSettlementMonth;
+            const current = this.operatingMonth(month);
+            const limit = current.month===this.operatingToday.slice(0,7) ? +this.operatingToday.slice(8) : 31;
+            const previous = this.operatingMonth(month-1,limit);
+            const recent = [this.operatingMonth(month-2),this.operatingMonth(month-1),current];
+            const weekdays = Array.from('一二三四五六日',(label,i)=>{
+              const days = recent.reduce((n,m)=>n+m.weekdays[i].days,0);
+              const revenue = recent.reduce((n,m)=>n+m.weekdays[i].revenue,0);
+              return {label,days,average:days ? Math.round(revenue/days) : null};
+            });
+            return {current,previous,weekdays,from:recent[0].month,peak:Math.max(1,...weekdays.map(w=>w.average || 0))};
+          },
           studioComparison() {
             const prefix = this.selectedYear + '-' + this.selectedMonth;
-            const today = new Date().toLocaleDateString('sv-SE');
+            const today = this.operatingToday;
             if (this.selectedMonth === 'All' || prefix > today.slice(0,7)) return null;
             const prev = new Date(+this.selectedYear,+this.selectedMonth-2,1).toLocaleDateString('sv-SE').slice(0,7);
             const cutoff = prefix === today.slice(0,7) ? today.slice(8) : '31';
@@ -184,6 +228,21 @@
           }
         },
         methods: {
+          refreshOperatingDay() {
+            this.operatingToday = new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+          },
+          operatingMonth(number,limit=31) {
+            const month = new Date(Date.UTC(+this.selectedYear,number-1,1)).toISOString().slice(0,7);
+            const stats = MomoCore.operatingDays(this.operatingRows,month,this.operatingToday,limit);
+            return {...stats,month,...this.combineOperating([stats])};
+          },
+          combineOperating(months) {
+            const sum = key=>months.reduce((n,m)=>n+m[key],0);
+            const open = sum('open');
+            return {open,rest:sum('rest'),adjustments:sum('adjustments'),
+              average:open ? 'NT$ '+this.formatNumber(Math.round(sum('revenue')/open)) : '—',
+              visits:open ? (sum('services')/open).toFixed(1)+' 筆' : '—'};
+          },
           updateScheme() { this.systemDark = this._scheme.matches; },
           cycleTheme() {
             this.themeChoice = ({system:'light',light:'dark',dark:'system'})[this.themeChoice] || 'system';

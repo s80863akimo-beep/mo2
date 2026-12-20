@@ -46,6 +46,16 @@ const legacyLedger = [
       await page.goto('http://localhost/');
       await page.waitForFunction(() => !!window.__MOMO_QA_APP__);
       const beforeStudio = await page.evaluate(()=>[localStorage.momo_orders,localStorage.momo_expenses]);
+      const originalDates = await page.evaluate(()=>{
+        const app=window.__MOMO_QA_APP__;
+        const {selectedMonth,selectedYear,operatingToday}=app;
+        Object.assign(app,{selectedMonth:'07',selectedYear:'2026',operatingToday:'2026-07-10'});
+        return {selectedMonth,selectedYear,operatingToday};
+      });
+      const stats=page.locator('.day-stats');
+      await stats.getByText('8 天',{exact:true}).waitFor();
+      assert.deepEqual(await stats.locator('b').allTextContents(),['1 天','8 天','NT$ 600']);
+      await page.evaluate(original=>{Object.assign(window.__MOMO_QA_APP__,original);},originalDates);
       const initialPeriod = await page.evaluate(()=> {
         const {selectedYear,selectedMonth}=window.__MOMO_QA_APP__;
         return {selectedYear,selectedMonth};

@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-studio-3">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-studio-4">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.20-studio-3"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.20-studio-4"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-studio-3">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-studio-4">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1021,6 +1021,12 @@
                 <div>淨利<strong :class="{'is-loss':homeMonthSummary.profit<0}">NT$ {{ formatNumber(homeMonthSummary.profit) }}</strong></div>
                 <div>支出<strong>NT$ {{ formatNumber(homeMonthSummary.expenses) }}</strong></div>
               </div>
+              <div class="day-stats" aria-label="營業日統計">
+                <span>營業日<b>{{ homeOperating.open }} 天</b></span>
+                <span>休假日<b>{{ homeOperating.rest }} 天</b></span>
+                <span>平均日營收<b>{{ homeOperating.average }}</b></span>
+              </div>
+              <small v-if="homeOperating.adjustments">另有 {{ homeOperating.adjustments }} 天為負額調整</small>
               <button v-if="homeMonthSummary.trend.some(bar=>bar.amount)" class="studio-trend" @click="openHomeMonthReport" aria-label="查看營收趨勢報表">
                 <span>{{ selectedMonth==='All'?'每月':'每日' }}營收 · {{ homeMonthSummary.trend[0].label }} – {{ homeMonthSummary.trend.at(-1).label }}</span>
                 <span class="studio-bars"><i v-for="bar in homeMonthSummary.trend" :key="bar.label" :title="bar.label+' · NT$ '+formatNumber(bar.amount)" :class="{'is-loss':bar.amount<0}" :style="{height:bar.height+'%'}"></i></span>
@@ -3017,6 +3023,23 @@
                 <span>淨利率 <strong>{{ monthlyReportCompleteness.expenseMissing ? '待確認' : monthlySettlementSummary.profitMargin + '%' }}</strong></span>
                 <span>每小時產值 <strong>{{ monthlyOperationsSummary.hourly.value }}</strong> {{ studioComparison?.changes.hourly }} · {{ monthlyOperationsSummary.hourly.detail }}</span>
               </div>
+            <section v-if="reportSettlementPrefix<=operatingToday.slice(0,7)" class="day-panel">
+              <h3>營業日分析</h3>
+              <div class="day-row"><span>期間</span><span>營業</span><span>休假</span><span>日均營收</span><span>日均服務</span></div>
+              <div class="day-row" v-for="m in [operatingReport.current,operatingReport.previous]" :key="m.month">
+                <b>{{ +m.month.slice(5) }} 月</b><span>{{ m.open }} 天</span><span>{{ m.rest }} 天</span><b>{{ m.average }}</b><span>{{ m.visits }}</span>
+              </div>
+              <small>依服務營業額計算 · {{ reportSettlementPrefix===operatingToday.slice(0,7) ? '上月比至同日或月底，今天無營收暫不算休假' : '與上個整月比較' }}</small>
+              <small v-if="operatingReport.current.adjustments">本月另有 {{ operatingReport.current.adjustments }} 天負額調整，不列入平均</small>
+              <details>
+                <summary>星期營收分析 · 近三個月</summary>
+                <small>{{ operatingReport.from }} 至 {{ reportSettlementPrefix }} · 按各星期的營業日平均</small>
+                <div v-for="w in operatingReport.weekdays" :key="w.label" class="weekday-line">
+                  <span>週{{ w.label }}</span><span class="day-track"><i :style="{width:100*w.average/operatingReport.peak+'%'}"></i></span>
+                  <small>{{ w.days }} 天</small><b>{{ w.average===null?'—':'NT$ '+formatNumber(w.average) }}</b>
+                </div>
+              </details>
+            </section>
             <details class="report-settlement-details">
               <summary class="report-settlement-details-summary">
                 <span class="report-settlement-details-copy">
@@ -3259,6 +3282,14 @@
 
           <!-- Monthly P&L table -->
           <section v-if="reportViewMode === 'annual' && reportAnalysisTab === 'monthly'" class="report-panel report-analysis-panel report-monthly-table-panel momo-surface bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
+            <details class="day-panel">
+              <summary>每月營業日與休假日</summary>
+              <div class="day-row"><span>月份</span><span>營業</span><span>休假</span><span>日均營收</span><span>日均服務</span></div>
+              <div class="day-row" v-for="m in operatingYear" :key="m.month">
+                <b>{{ +m.month.slice(5) }} 月</b><span>{{ m.open }} 天</span><span>{{ m.rest }} 天</span><b>{{ m.average }}</b><span>{{ m.visits }}</span>
+              </div>
+              <small>零營收日算休假，今天無營收暫不計。未匯入的日期也會視為零營收。</small>
+            </details>
             <div class="report-panel-header momo-section-header px-4 py-4 sm:px-6 flex items-center justify-between border-b border-slate-100"><div><h2 class="text-base sm:text-lg font-black text-slate-800">每月損益表</h2><p class="text-[10px] font-bold text-slate-400 mt-0.5">點擊月份查看業績紀錄</p></div><span class="text-[10px] font-black text-slate-400">{{ reportMonthlyRows.length }} 個月</span></div>
             <div class="report-table-scroll overflow-x-auto">
               <table class="report-data-table report-monthly-table w-full min-w-[620px] text-left">
@@ -4340,9 +4371,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.20-studio-3"></script>
+  <script src="/assets/momo-core.js?v=2026.12.20-studio-4"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.20-studio-3"></script>
+  <script src="/assets/momo-app.js?v=2026.12.20-studio-4"></script>
 </body>
 </html>
