@@ -1666,6 +1666,31 @@
     return { detected: true, severity: lag >= errorMs ? 'error' : 'warning', lagMs: lag };
   }
 
+  // Rows are final daily settlements, including any locked snapshots.
+  function operatingDays(rows, month, today, limit = 31) {
+    const [year, number] = month.split('-').map(Number);
+    const end = Math.min(limit, new Date(Date.UTC(year, number, 0)).getUTCDate());
+    const byDate = new Map(rows.map(row => [row.date, row]));
+    const weekdays = Array.from({length:7}, () => ({days:0, revenue:0}));
+    let open = 0, rest = 0, revenue = 0, services = 0, adjustments = 0;
+    for (let day=1; day<=end; day++) {
+      const date = month + '-' + String(day).padStart(2,'0');
+      if (date > today) break;
+      const row = byDate.get(date);
+      const amount = Number(row?.serviceRevenue || 0);
+      if (amount > 0) {
+        open++;
+        revenue += amount;
+        services += Number(row.serviceOrdersCount || 0);
+        const bucket = weekdays[(new Date(date+'T00:00:00Z').getUTCDay()+6)%7];
+        bucket.days++;
+        bucket.revenue += amount;
+      } else if (amount < 0) adjustments++;
+      else if (date < today) rest++;
+    }
+    return {open, rest, revenue, services, adjustments, weekdays};
+  }
+
   return {
     PAYMENT,
     isDirectPayment,
@@ -1706,6 +1731,7 @@
     planPrepaidLedgerReconciliation,
     buildOrderPrepaidDateAdjustments,
     resolveEffectiveMinutes,
+    operatingDays,
     calculateEffectiveTimeYield,
     cloneJsonValue,
     isValidISODate,

@@ -1,6 +1,25 @@
 const assert = require('node:assert/strict');
 const MomoCore = require('../assets/momo-core.js');
 
+{
+  const rows = [
+    {date:'2024-02-01',serviceRevenue:1200,serviceOrdersCount:2},
+    {date:'2024-02-02',serviceRevenue:0,expenses:500},
+    {date:'2024-02-03',serviceRevenue:0,prepaidIn:500},
+    {date:'2024-02-05',serviceRevenue:500,serviceOrdersCount:1}
+  ];
+  const days = today=>MomoCore.operatingDays(rows,'2024-02',today);
+  assert.equal(days('2024-02-04').rest,2);
+  assert.equal(days('2024-02-04').open,1);
+  assert.equal(days('2024-02-05').open,2);
+  assert.equal(days('2024-02-05').rest,3);
+  assert.equal(days('2024-03-01').rest,27);
+  assert.equal(days('2024-03-01').services,3);
+  assert.equal(days('2024-03-01').weekdays[3].revenue,1200);
+  assert.equal(days('2024-01-01').rest,0);
+  assert.equal(MomoCore.operatingDays(rows,'2024-02','2024-03-01',4).rest,3);
+}
+
 const {
   PAYMENT,
   EXPENSE_PAYMENT,
