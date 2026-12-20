@@ -103,7 +103,10 @@ const businessKeys = ['momo_expenses','momo_inventory','momo_orders','momo_custo
     const inventory = page.locator('.momo-inventory-page');
     const verifyInventory = async (desktop,count=3)=>{
       await assertLayout(inventory,'.inventory-table-shell',desktop,'.inventory-mobile-list',['.inventory-table-row','.inventory-mobile-item'],count,1);
-      await inventory.getByText(`${count} 項 · 共 17 件`,{exact:true}).waitFor();
+      const overview = inventory.locator('.inventory-overview-grid');
+      await overview.getByText('3 項',{exact:true}).first().waitFor();
+      await overview.getByText('17 件',{exact:true}).waitFor();
+      if(count<3) await inventory.getByText(`${count} 項符合條件`,{exact:true}).waitFor();
     };
     await verifyInventory(false);
     const inventorySearch = inventory.getByPlaceholder('搜尋商品或備註...');

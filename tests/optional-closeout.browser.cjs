@@ -50,6 +50,11 @@ const legacyLedger = [
         const {selectedYear,selectedMonth}=window.__MOMO_QA_APP__;
         return {selectedYear,selectedMonth};
       });
+      if(width<640) {
+        const box = await page.locator('.studio-plus').boundingBox();
+        assert.ok(box.width>=44 && box.height>=44);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      }
       if (width >= 960) {
         await page.getByRole('button',{name:'收合側欄'}).click();
         await page.getByRole('button',{name:'展開側欄'}).click();
@@ -68,8 +73,10 @@ const legacyLedger = [
       await page.emulateMedia({colorScheme:'dark'});
       await page.locator('#app.studio-dark').waitFor();
       await page.evaluate(()=>{window.__MOMO_QA_APP__.activeTab='report';});
-      await page.locator('.studio-compare').getByText('600',{exact:true}).first().waitFor();
-      for (const selector of ['.report-operations-metric','.studio-compare']) {
+      await page.locator('[data-metric="revenue"]').getByText('NT$ 600',{exact:true}).waitFor();
+      assert.equal(await page.locator('.studio-compare').count(),0);
+      assert.match(await page.evaluate(()=>window.__MOMO_QA_APP__.ordersSearchQuery),/測試.*剪髮.*2026-07-02/);
+      for (const selector of ['.report-operations-metric','.report-operations-panel']) {
         const color = await page.locator(selector).first().evaluate(el=>getComputedStyle(el).backgroundColor);
         assert.match(color,/^rgb\((32|23),/);
       }

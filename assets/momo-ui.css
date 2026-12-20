@@ -10132,7 +10132,7 @@
   --paper:#202123; --wash:#171819; --ink:#f4f4f5; --sub:#bcbec1; --line:#414244; --hover:#343537;
 }
 body:has(.studio-dark) { background:#202123!important }
-#app.studio-dark :is(main,.momo-app-header,.momo-dialog,.ios-sheet) :is(div,section,article,button,label,details,header,footer,aside,summary,form,ul,li):not([style*="background"]):not([class*="chart"]):not([class*="bar"]):not([class*="bg-slate-900"]):not(.is-active):not(.studio-upload):not(.momo-dialog-overlay):not(.fixed) {
+#app.studio-dark :is(main,.momo-app-header,.momo-dialog,.ios-sheet) :is(div,section,article,button,label,details,header,footer,aside,summary,form,ul,li):not([style*="background"]):not([class*="chart"]):not([class*="bar"]):not([class*="bg-slate-900"]):not(.is-active):not(.studio-upload):not(.momo-dialog-overlay):not(.fixed):not(.momo-command-primary):not(.momo-empty-action--primary):not(.momo-primary-actions button:first-child):not(.crm-filter-button[aria-pressed=true]):not(.crm-view-tab.bg-white) {
   background-color:var(--paper)!important; background-image:none!important; border-color:var(--line)!important; color:var(--ink)!important;
 }
 #app.studio-dark :is(main,.momo-app-header,.momo-dialog) :is(.orders-ledger-toolbar,.report-operations-metric,.momo-header-icon-button,.mobile-month-label,.mobile-month-nav-button,.safety-maintenance-summary,.orders-mobile-button,.report-view-switcher) {
@@ -10144,19 +10144,19 @@ body:has(.studio-dark) { background:#202123!important }
 }
 #app.studio-dark main :is(.is-loss,.is-low,.text-rose-600,.text-rose-700,button.text-red-600) { color:#ffa1a8!important }
 #app.studio-dark :is(main,.momo-app-header) :is(.studio-calendar-label,.orders-mobile-service-name,.orders-mobile-amount,.orders-mobile-customer) { color:var(--ink)!important }
-#app :is(.glass-panel,.momo-surface,.momo-dialog,.ios-sheet,.crm-profile-panel,.crm-profile-panel-header,.crm-customer-card,.momo-section-header,.report-panel,.report-panel-header,.momo-page-overview-header,.studio-compare,.studio-dialog) {
+#app :is(.glass-panel,.momo-surface,.momo-dialog,.ios-sheet,.crm-profile-panel,.crm-profile-panel-header,.crm-customer-card,.momo-section-header,.report-panel,.report-panel-header,.momo-page-overview-header,.studio-dialog) {
   background:var(--paper)!important; color:var(--ink)!important; border-color:var(--line)!important;
   backdrop-filter:none!important; box-shadow:none!important;
 }
-#app :is(.momo-surface,.momo-dialog,.report-panel,.studio-compare,.studio-dialog,.crm-customer-card) { border-radius:14px!important }
+#app :is(.momo-surface,.momo-dialog,.report-panel,.studio-dialog,.crm-customer-card) { border-radius:14px!important }
 #app :is(button,input,select,textarea) { box-shadow:none!important; border-radius:9px!important }
 #app :is(.font-black,h1,h2,h3,button) { font-weight:600!important; letter-spacing:normal!important }
 #app :is(.text-slate-900,.text-slate-800,.text-slate-700,.momo-page-title,.momo-revenue-text,.momo-section-header h2) { color:var(--ink)!important }
 #app :is(.text-slate-400,.text-slate-500,.text-slate-600,.momo-page-subtitle,small) { color:var(--sub)!important }
 #app .momo-daily-home .text-3xl { font-size:clamp(26px,5vw,46px)!important; line-height:1.25; letter-spacing:-.04em!important; overflow-wrap:anywhere }
 #app :is(.studio-solid,.studio-plus,.studio-upload,.momo-primary-actions button:first-child,.report-view-button.is-active,.momo-dialog--auth button[type=submit],button.bg-slate-900) { background:var(--ink)!important; color:var(--paper)!important; border-color:var(--ink)!important }
-#app :is(.studio-find,.studio-plus) { display:grid; place-items:center; min-height:42px; min-width:34px }
-#app .studio-plus { align-self:center; justify-self:center; width:42px; font-size:24px }
+#app :is(.studio-find,.studio-plus) { display:grid; place-items:center; min-height:44px!important; min-width:44px!important }
+#app .studio-plus { align-self:center; justify-self:center; width:44px; font-size:24px }
 #app .mobile-primary-nav { grid-template-columns:repeat(5,minmax(0,1fr))!important }
 #app .mobile-primary-nav button:nth-child(3) { order:1 }
 #app .mobile-primary-nav button:last-child { order:2 }
@@ -10197,9 +10197,42 @@ body:has(.studio-dark) { background:#202123!important }
 .studio-list button { text-align:left; overflow-wrap:anywhere }
 .studio-list small { max-width:38%; flex-shrink:0 }
 .studio-list button:is(:hover,[data-selected=true]) { background:var(--hover)!important }
-.studio-compare { border:1px solid; padding:18px; font-size:14px; margin:14px 0 }
-.studio-compare>div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr)); gap:14px; margin-top:14px }
-.studio-compare b { display:block; font-size:22px; overflow-wrap:anywhere }
+#app .report-operations-panel .momo-page-subtitle { white-space:normal!important; overflow:visible!important; line-height:1.5 }
+#app.studio-dark .studio-month-foot strong { color:var(--ink)!important }
+#app.studio-dark .report-settlement-details summary span { color:var(--sub)!important }
+#app main .crm-view-tab.bg-white { background:var(--ink)!important; color:var(--paper)!important }
+#app.studio-dark main .crm-view-tab.bg-white { background:var(--ink)!important; color:var(--paper)!important }
+.studio-totals { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:16px 0; padding-top:14px; border-top:1px solid var(--line) }
+#app .studio-totals div,#app .studio-trend,#app .studio-delta { color:var(--sub)!important; font-size:12px!important }
+.studio-totals strong { display:block; color:var(--ink); font-size:clamp(15px,2vw,19px); overflow-wrap:anywhere }
+#app .studio-totals .is-loss { color:#dc5252 }
+#app .studio-trend { width:100%; text-align:left }
+.studio-bars { display:flex; align-items:end; height:42px; gap:3px; margin-top:6px }
+.studio-bars i { flex:1; min-height:2px; background:var(--sub); border-radius:3px }
+.studio-bars i.is-loss { background:#dc5252 }
+#app main :is(.inventory-add-button,.momo-empty-action--primary,.crm-filter-button[aria-pressed=true],.inventory-filter-button.is-active,.momo-command-primary) {
+  background:var(--ink)!important; color:var(--paper)!important; border-color:var(--ink)!important;
+}
+#app main .inventory-filter-button:not(.is-active),#app main .inventory-filter-count,#app main .inventory-overview-label svg {
+  color:var(--sub)!important; background:var(--wash)!important; border-color:var(--line)!important;
+}
+#app main .inventory-filter-button.is-active span { color:inherit!important; background:transparent!important }
+#app main :is(.orders-mobile-card,.expense-mobile-card,.inventory-mobile-item) {
+  box-shadow:none!important; border:0!important; border-bottom:1px solid var(--line)!important; border-radius:0!important;
+}
+#app main :is(.orders-mobile-amount,.expense-mobile-amount,.studio-stock-value) { font-variant-numeric:tabular-nums; text-align:right }
+#app.studio-dark :is(.momo-empty-description,.momo-empty-copy,.momo-settings-description,.mobile-tools-button svg,input::placeholder) { color:var(--sub)!important }
+#app.studio-dark input::placeholder { color:var(--sub)!important; opacity:1 }
+#app main .daily-form-actions { position:sticky; bottom:0; z-index:3; background:var(--paper)!important }
+@media(max-width:359px) {
+  #app .mobile-header-content { gap:2px!important }
+  #app .mobile-header-brand { gap:0!important }
+  #app .momo-app-header { padding-inline:6px!important }
+}
+@media(max-width:639px) {
+  #app main :is(.inventory-filter-button,.crm-filter-button,.crm-more-filter-toggle,.inventory-add-button) { min-height:44px!important }
+  #app .studio-line button { min-width:44px; min-height:44px }
+}
 #app.studio-dark :is([class*="bg-white"],[class*="bg-slate-50"],.bg-slate-100,.bg-slate-200,.bg-orange-50,.bg-rose-50,.bg-amber-50,.bg-emerald-50,.bg-blue-50,.momo-header-pill,.momo-header-button,.momo-home-soft-button,.report-view-button:not(.is-active),.momo-dialog-header,.momo-dialog-footer,.studio-upload-bar,input,select,textarea,table,th,td,tr,summary) {
   color:var(--ink)!important; background:var(--wash)!important; border-color:var(--line)!important;
 }

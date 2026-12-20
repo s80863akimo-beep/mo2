@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-studio-2">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-studio-3">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.20-studio-2"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.20-studio-3"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-studio-2">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-studio-3">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -544,7 +544,7 @@
     <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 flex-grow">
 
       <!-- Tab Contents -->
-      <transition name="fade" mode="out-in">
+      <transition name="fade" mode="out-in" @after-enter="restoreListOffset">
 
         <!-- Tab 1: Dashboard -->
         <div v-if="activeTab === 'dashboard'" key="dashboard" class="momo-dashboard-page space-y-6">
@@ -1017,6 +1017,14 @@
               <div class="momo-revenue-text text-3xl sm:text-4xl font-black tabular-nums mt-1">NT$ {{ formatNumber(homeMonthSummary.revenue) }}</div>
               <div class="mt-2 text-sm font-bold text-slate-700">{{ homeMonthSummary.count }} 筆服務 · {{ homeMonthSummary.attendance.label }}</div>
               <p v-if="homeMonthSummary.attendance.note" class="mt-1 text-[11px] font-bold text-slate-500">{{ homeMonthSummary.attendance.note }}</p>
+              <div class="studio-totals">
+                <div>淨利<strong :class="{'is-loss':homeMonthSummary.profit<0}">NT$ {{ formatNumber(homeMonthSummary.profit) }}</strong></div>
+                <div>支出<strong>NT$ {{ formatNumber(homeMonthSummary.expenses) }}</strong></div>
+              </div>
+              <button v-if="homeMonthSummary.trend.some(bar=>bar.amount)" class="studio-trend" @click="openHomeMonthReport" aria-label="查看營收趨勢報表">
+                <span>{{ selectedMonth==='All'?'每月':'每日' }}營收 · {{ homeMonthSummary.trend[0].label }} – {{ homeMonthSummary.trend.at(-1).label }}</span>
+                <span class="studio-bars"><i v-for="bar in homeMonthSummary.trend" :key="bar.label" :title="bar.label+' · NT$ '+formatNumber(bar.amount)" :class="{'is-loss':bar.amount<0}" :style="{height:bar.height+'%'}"></i></span>
+              </button>
             </div>
           </section>
 
@@ -1383,7 +1391,7 @@
                 </div>
                  <div class="flex items-center gap-2">
                    <div class="orders-search-shell relative min-w-0 flex-1">
-                     <input type="search" v-model="ordersSearchQuery" aria-label="搜尋顧客或服務" placeholder="搜尋顧客或服務" autocorrect="off" autocapitalize="words" autocomplete="off"
+                     <input type="search" @input="locatedOrder=null" v-model="ordersSearchQuery" aria-label="搜尋顧客或服務" placeholder="搜尋顧客或服務" autocorrect="off" autocapitalize="words" autocomplete="off"
                             class="orders-search-input w-full min-h-[44px] rounded-xl pl-9 pr-2 text-sm font-semibold text-slate-700 placeholder:text-slate-500">
                      <svg class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5"/></svg>
                    </div>
@@ -1919,7 +1927,7 @@
                           </span>
                           <span class="text-sm font-black text-slate-800 truncate">{{ expense.notes || '未填備註' }}</span>
                         </div>
-                        <div class="mt-0.5 text-[11px] font-semibold text-slate-400 truncate">{{ expense.date }} · {{ expense.paymentMethod === '現金' ? '抽屜現金' : '非現金' }}</div>
+                        <div class="mt-0.5 text-[11px] font-semibold text-slate-400 truncate">{{ expense.paymentMethod === '現金' ? '抽屜現金' : '非現金' }}</div>
                       </div>
                       <div class="shrink-0 text-sm font-black text-slate-800 tabular-nums">NT$ {{ formatNumber(expense.amount) }}</div>
                     </button>
@@ -2110,7 +2118,7 @@
                 <div class="momo-command-heading flex items-start sm:items-center justify-between gap-3">
                   <div class="momo-command-copy min-w-0">
                     <h3 class="momo-command-title font-black text-slate-800 text-base sm:text-lg">庫存商品</h3>
-                    <p class="momo-command-subtitle mt-0.5 text-[10px] font-bold text-slate-400">{{ filteredInventory.length }} 項 · 共 {{ inventorySummary.units }} 件</p>
+                    <p v-if="inventorySearchQuery || inventoryFilterMode!=='all'" class="momo-command-subtitle mt-0.5 text-[10px] font-bold text-slate-400">{{ filteredInventory.length }} 項符合條件</p>
                   </div>
                   <button @click="showInventoryForm = true" class="inventory-add-button momo-command-primary jelly-btn min-h-[34px] shrink-0 px-3.5 rounded-full bg-sky-50 border border-sky-100 text-sky-700 text-[11px] font-black shadow-sm">＋ 新增商品</button>
                 </div>
@@ -2346,7 +2354,7 @@
                   <span class="crm-search-marker absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true"></span>
                   <button v-if="crmSearchQuery" @click="crmSearchQuery = ''" aria-label="清除顧客搜尋" class="crm-search-clear absolute right-2.5 top-1/2 -translate-y-1/2 min-h-8 w-8 text-slate-400 font-black text-sm"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
                 </div>
-                <select v-model="crmSortMode" aria-label="顧客排序" class="crm-sort-select momo-command-filter-control min-h-[44px] jelly-input bg-white border border-orange-100 rounded-2xl px-3 text-xs font-black text-slate-600 sm:w-44">
+                <select v-if="crmShowMoreFilters || crmSortMode!=='lastDate'" v-model="crmSortMode" aria-label="顧客排序" class="crm-sort-select momo-command-filter-control min-h-[44px] jelly-input bg-white border border-orange-100 rounded-2xl px-3 text-xs font-black text-slate-600 sm:w-44">
                   <option value="observation">優先觀察</option>
                   <option value="lastDate">最近來訪</option>
                   <option value="totalSpent">消費最高</option>
@@ -2367,8 +2375,8 @@
                 </div>
                 <button @click="crmShowMoreFilters = !crmShowMoreFilters"
                         :aria-expanded="crmShowMoreFilters"
-                        :aria-label="crmSecondaryFilterActive ? '更多篩選，目前：' + crmSecondaryFilterLabel : '更多篩選'"
-                        title="更多篩選"
+                        :aria-label="crmSecondaryFilterActive ? '排序與更多篩選，目前：' + crmSecondaryFilterLabel : '排序與更多篩選'"
+                        title="排序與更多篩選"
                         class="crm-more-filter-toggle momo-command-filter-button relative min-h-[36px] w-10 border"
                         :class="crmShowMoreFilters || crmSecondaryFilterActive ? 'is-active' : ''">
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
@@ -2938,12 +2946,6 @@
             </div>
           </div>
           <!-- Report header -->
-          <section v-if="reportViewMode==='monthly' && studioComparison" class="studio-compare">
-            <strong>{{ studioComparison.caption }}</strong>
-            <div><div v-for="m in studioComparison.rows" :key="m.label">
-              <small>{{ m.label }}</small><b>{{ m.value }}</b><small>上月 {{ m.previous }} · {{ m.delta }}</small>
-            </div></div>
-          </section>
           <section v-if="reportViewMode === 'annual'" class="report-panel report-overview-panel report-annual-panel momo-surface momo-page-overview bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
             <div class="report-panel-header report-overview-header momo-section-header momo-page-overview-header px-4 py-4 sm:px-6 flex items-center justify-between gap-3 border-b border-slate-100">
               <div class="momo-page-overview-copy min-w-0">
@@ -2991,7 +2993,7 @@
             <div class="report-panel-header report-health-header momo-section-header px-4 py-4 sm:px-6 border-b border-slate-100 flex items-center justify-between gap-3">
               <div class="min-w-0">
                 <h2 class="text-base sm:text-lg font-black text-slate-800">本月營運 · {{ monthlySettlementSummary.label }}</h2>
-                  <p class="momo-page-subtitle">與前月比較 · 儲值進帳不計入營業額</p>
+                  <p class="momo-page-subtitle">{{ studioComparison?.caption || monthlySettlementSummary.label }} · 儲值進帳不計入營業額</p>
                 </div>
                   <span class="report-settlement-status momo-status-badge momo-status-tone min-h-[26px] inline-flex items-center px-2.5 rounded-lg text-[10px] font-black" :class="monthlyReportCompleteness.ready ? 'is-ok' : 'is-warn'">{{ monthlyReportCompleteness.label }}</span>
               </div>
@@ -3007,12 +3009,13 @@
                 <div class="text-[10px] font-black text-slate-400">{{ card.label }}</div>
                 <div class="mt-1 text-lg sm:text-xl font-black text-slate-800 tabular-nums" :class="{ 'momo-revenue-text': card.tone === 'brand', 'is-loss': card.tone === 'loss' }">{{ card.value }}</div>
                 <div v-if="card.attendance" class="mt-1 text-xs font-bold text-slate-700">{{ card.attendance.label }}<span class="block text-[10px] text-slate-500">{{ card.attendance.note || '同一人本月只算一次' }}</span></div>
-                <div class="mt-1 text-[10px] font-bold text-slate-400">{{ card.detail }}</div>
+                <div class="studio-delta" v-if="card.key==='profit'">{{ card.detail }}</div>
+                <div class="studio-delta" v-else-if="studioComparison?.changes[card.key]">{{ card.key==='orders'?'來店人數':'較上月' }} {{ studioComparison.changes[card.key] }}</div>
               </div>
             </div>
               <div class="studio-month-foot">
                 <span>淨利率 <strong>{{ monthlyReportCompleteness.expenseMissing ? '待確認' : monthlySettlementSummary.profitMargin + '%' }}</strong></span>
-                <span>每小時產值 <strong>{{ monthlyOperationsSummary.hourly.value }}</strong> · {{ monthlyOperationsSummary.hourly.detail }}</span>
+                <span>每小時產值 <strong>{{ monthlyOperationsSummary.hourly.value }}</strong> {{ studioComparison?.changes.hourly }} · {{ monthlyOperationsSummary.hourly.detail }}</span>
               </div>
             <details class="report-settlement-details">
               <summary class="report-settlement-details-summary">
@@ -3285,32 +3288,28 @@
                 <p v-if="!manualCloudMode || !manualChangesPending" class="momo-page-subtitle text-[11px] font-bold text-slate-500 mt-0.5" role="status">{{ safetySyncLine || (cloudReady && cloudStatus === 'synced' ? '雲端已同步' : cloudReady ? '已連接雲端' : '目前顯示本機資料') }}</p>
               </div>
               <div class="safety-overview-actions flex items-center gap-2 shrink-0">
-                <span v-if="safetyPageSummary.tone === 'ok' && !manualChangesPending" class="safety-overview-state">
-                  <span>{{ safetyPageSummary.tone === 'ok' ? '目前不需處理' : '' }}</span>
-                </span>
                 <button @click="runSystemStatusCheck(true)" :disabled="safetyChecking || pwaCheckingUpdate" :aria-busy="safetyChecking || pwaCheckingUpdate ? 'true' : 'false'" class="momo-state-button safety-check-button min-h-[38px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black disabled:opacity-50">
                   {{ safetyChecking || pwaCheckingUpdate ? '檢查中…' : '重新檢查' }}
                 </button>
               </div>
             </div>
             <div class="px-4 py-3 sm:px-6">
-              <div v-if="manualCloudMode" class="mb-3 pb-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              <div v-if="manualCloudMode && (manualChangesPending || manualUpload || currentManualUploadReceipt)" class="mb-3 pb-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 class="text-sm font-black text-slate-800">雲端同步</h3>
-                  <p class="text-xs text-slate-600" role="status">{{ manualChangesPending || manualUpload ? safetySyncLine : '沒有待上傳的修改' }}</p>
+                  <p class="text-xs text-slate-600" role="status">{{ manualChangesPending || manualUpload ? safetySyncLine : '已上傳' }}</p>
                   <p v-if="currentManualUploadReceipt" class="text-xs text-slate-500">雲端確認 {{ currentManualUploadReceipt.count }} 筆 · {{ formatDateTime(currentManualUploadReceipt.at) }}</p>
                 </div>
                 <button v-if="deletionReviewTab && !uploadBlocked" type="button" class="studio-upload" @click="activeTab = deletionReviewTab; scrollToTopForNavigation()">查看刪除</button>
                 <button v-else type="button" @click="uploadDeviceChanges" :disabled="!manualChangesPending || uploadBusy || !online || uploadBlocked || !!cloudReceiveReview?.pendingConflict" class="momo-state-button min-h-[44px] px-4 rounded-xl bg-slate-900 text-white text-sm font-black disabled:opacity-50">{{ manualUpload ? '上傳中…' : '上傳' }}</button>
               </div>
-              <dl class="grid gap-2 sm:grid-cols-3 mb-3 pb-3 border-b border-slate-100" aria-label="同步進度">
+              <dl class="grid gap-2 sm:grid-cols-4 mb-3 pb-3 border-b border-slate-100" aria-label="同步進度">
                 <div v-for="stage in syncStageRows" :key="stage.key" class="flex sm:block items-baseline justify-between gap-2 text-xs">
                   <dt class="text-slate-500 font-bold">{{ stage.label }}</dt>
                   <dd class="text-slate-700">{{ stage.value }}</dd>
                 </div>
               </dl>
-              <p class="text-sm font-bold text-slate-700">{{ lastCloudBackupAt ? '最近成功雲端備份：' + formatBackupTime(lastCloudBackupAt) : lastBackupAt ? '最近備份檔：' + formatBackupTime(lastBackupAt) : '尚無備份時間' }}</p>
-              <p class="mt-1 text-xs text-slate-500">讀取雲端更新不用還原備份。</p>
+              <p v-if="lastBackupAt && !lastCloudBackupAt" class="text-xs text-slate-500">最近備份檔：{{ formatBackupTime(lastBackupAt) }}</p>
             </div>
           </section>
 
@@ -3897,7 +3896,7 @@
 
     <!-- Mobile primary navigation -->
     <nav class="mobile-primary-nav glass-panel fixed floating-nav z-40 grid sm:hidden" aria-label="主要頁面">
-      <button v-for="tab in mobilePrimaryTabs" :key="'mobile-nav-' + tab.id" @click="activeTab = tab.id"
+      <button v-for="tab in mobilePrimaryTabs" :key="'mobile-nav-' + tab.id" @click="visitTab(tab.id)"
               class="momo-mobile-nav-button" :class="{ 'is-active': activeTab === tab.id }">
         <svg v-if="tab.id === 'dashboard'" class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"></path></svg>
         <svg v-else-if="tab.id === 'orders'" class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 3v18l2-1.5L9 21l2-1.5 2 1.5 2-1.5 2 1.5 2-1.5V3zM9 8h6M9 12h6"></path></svg>
@@ -3934,7 +3933,7 @@
                 <span class="momo-more-copy"><span class="momo-more-title">打烊對帳</span><span class="momo-more-description">選用：盤點現金，或依日期查看已鎖帳紀錄</span></span>
               </button>
               <button v-for="tab in mobileMoreTabs" :key="'mobile-more-' + tab.id"
-                      @click="activeTab = tab.id; showMobileMorePages = false"
+                      @click="visitTab(tab.id); showMobileMorePages = false"
                       class="momo-more-row" :class="{ 'is-current': activeTab === tab.id }">
                 <span class="momo-more-icon" aria-hidden="true">
                   <svg v-if="tab.id === 'inventory'" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m3.5 7 8.5 5 8.5-5M12 22V12M4 7l8-5 8 5v10l-8 5-8-5z"></path></svg>
@@ -3963,7 +3962,7 @@
         <button class="studio-solid" @click="openStudio('快速新增')" aria-label="快速新增">＋<span>快速新增</span></button>
         <button @click="openStudio('搜尋')" aria-label="全域搜尋"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>搜尋　⌘ / Ctrl K</span></button>
       </div>
-      <button v-for="tab in navTabs" :key="tab.id" @click="activeTab = tab.id" :aria-label="tab.label" :title="tab.label" :aria-current="activeTab===tab.id?'page':null"
+      <button v-for="tab in navTabs" :key="tab.id" @click="visitTab(tab.id)" :aria-label="tab.label" :title="tab.label" :aria-current="activeTab===tab.id?'page':null"
               class="relative h-9 min-h-9 rounded-full px-0 text-[11px] font-black transition-all"
               :class="activeTab === tab.id ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'">
         <svg class="studio-symbol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
@@ -4341,9 +4340,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.20-studio-2"></script>
+  <script src="/assets/momo-core.js?v=2026.12.20-studio-3"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.20-studio-2"></script>
+  <script src="/assets/momo-app.js?v=2026.12.20-studio-3"></script>
 </body>
 </html>
