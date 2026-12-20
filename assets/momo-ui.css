@@ -10225,6 +10225,37 @@ body:has(.studio-dark) { background:#202123!important }
 .studio-bars { display:flex; align-items:end; height:42px; gap:3px; margin-top:6px }
 .studio-bars i { flex:1; min-height:2px; background:var(--sub); border-radius:3px }
 .studio-bars i.is-loss { background:#dc5252 }
+
+#app .studio-bars { position:relative; height:58px; gap:2px }
+#app .studio-bars input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; margin:0; padding:0 }
+.studio-bars:focus-within { outline:2px solid var(--sub); outline-offset:3px }
+.studio-bars i:not(.trend-picked) { opacity:.42 }
+.studio-bars .trend-picked { background:var(--ink); min-height:5px }
+.trend-controls,.trend-axis,.result-tools { display:flex; align-items:center; justify-content:space-between; gap:4px }
+.trend-controls output { color:var(--ink); font-size:14px; text-align:center }
+.trend-axis { padding-top:6px; font-size:12px; color:var(--sub) }
+#app .trend-controls button,#app .result-tools button { min-height:44px; min-width:44px; background:var(--wash)!important; color:var(--ink)!important; font-size:22px }
+#app .result-tools button { font-size:13px; padding:0 9px }
+.result-tools { padding:6px 12px; border-bottom:1px solid var(--line) }
+.result-tools button:disabled,.trend-controls button:disabled { opacity:.38 }
+.studio-list .match-date { display:block; max-width:none; margin-top:3px }
+.studio-list b { flex-shrink:0; max-width:42% }
+#app .studio-list small,#app .result-tools small { font-size:13px }
+#app .day-panel h3 { font-size:16px; margin-bottom:5px }
+#app .day-panel small,#app .report-operations-metric>div:not(.tabular-nums),#app .studio-month-foot { font-size:13px!important; line-height:1.55!important }
+#app.studio-dark .day-panel small,#app.studio-dark .studio-list small,#app.studio-dark .report-operations-metric>div:not(.tabular-nums) { color:#d0d1d4!important }
+#app .day-row { min-height:42px }
+#app .day-panel summary { color:var(--ink)!important }
+html { scroll-padding-block:86px 100px }
+@media(max-width:959px) {
+  #app { padding-bottom:calc(110px + env(safe-area-inset-bottom))!important }
+  #app .studio-dialog input { font-size:16px!important }
+}
+@media(min-width:960px) {
+  #app .day-panel { padding-inline:24px }
+  #app .day-row { font-size:15px }
+  html { scroll-padding-bottom:32px }
+}
 #app main :is(.inventory-add-button,.momo-empty-action--primary,.crm-filter-button[aria-pressed=true],.inventory-filter-button.is-active,.momo-command-primary) {
   background:var(--ink)!important; color:var(--paper)!important; border-color:var(--ink)!important;
 }

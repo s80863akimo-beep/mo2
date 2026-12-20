@@ -55,6 +55,27 @@ const legacyLedger = [
       const homeDays=page.locator('.day-stats');
       await homeDays.getByText('8 天',{exact:true}).waitFor();
       assert.deepEqual(await homeDays.locator('b').allTextContents(),['1 天','8 天','NT$ 600']);
+      const chartOutput=page.locator('.trend-controls output');
+      assert.match(await chartOutput.innerText(),/2 日 · NT\$ 600 · 1 筆/);
+      await page.getByRole('button',{name:'下一格'}).click();
+      assert.match(await chartOutput.innerText(),/3 日 · NT\$ 0 · 0 筆/);
+      await page.getByRole('button',{name:'上一格'}).click();
+      await page.evaluate(()=>{
+        const app=window.__MOMO_QA_APP__;
+        window.originalChartOrders=app.orders;
+        app.orders=Array.from({length:34},(_,i)=>({...app.orders[0],id:'demo-'+i}));
+      });
+      await page.keyboard.press('Control+k');
+      await page.locator('dialog input').fill('剪髮');
+      const resultTools=page.locator('.result-tools');
+      await resultTools.getByText('共 34 筆').waitFor();
+      await resultTools.getByText('查看全部').click();
+      await resultTools.getByText('下一頁').click();
+      assert.equal(await page.locator('.studio-list button').count(),4);
+      assert.doesNotMatch(await page.locator('.studio-list').innerText(),/demo-/);
+      await page.keyboard.press('Escape');
+      await page.locator('dialog').waitFor({state:'hidden'});
+      await page.evaluate(()=>{window.__MOMO_QA_APP__.orders=window.originalChartOrders;delete window.originalChartOrders;});
       await page.evaluate(original=>{Object.assign(window.__MOMO_QA_APP__,original);},originalDates);
       const initialPeriod = await page.evaluate(()=> {
         const {selectedYear,selectedMonth}=window.__MOMO_QA_APP__;
@@ -121,6 +142,8 @@ const legacyLedger = [
       });
       await page.getByRole('button',{name:'年度分析',exact:true}).click();
       await page.locator('.report-annual-panel').waitFor();
+      await page.locator('.report-annual-panel .day-panel summary').click();
+      await page.locator('.report-annual-panel .day-row').first().waitFor();
       assert.equal(await page.locator('.report-yield-panel').count(),0);
       const originalYieldStorage = await page.evaluate(() => [localStorage.getItem('momo_orders'),localStorage.getItem('momo_servicesConfig')]);
       await page.evaluate(() => {
