@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-studio-4">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-studio-5">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.20-studio-4"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.20-studio-5"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-studio-4">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-studio-5">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -44,10 +44,20 @@
         </div>
         <input ref="studioInput" v-model="studioQuery" aria-label="搜尋項目" autocomplete="off"
           :placeholder="studioMode==='搜尋'?'顧客、服務、Order ID、支出、庫存或頁面':'輸入名稱篩選'"
-          @input="studioIndex=0" @keydown.down.prevent="studioMove(1)" @keydown.up.prevent="studioMove(-1)" @keydown.enter.prevent="studioPick(studioResults[studioIndex])">
+          @input="changeSearchPage(-1)" @keydown.down.prevent="studioMove(1)" @keydown.up.prevent="studioMove(-1)" @keydown.enter.prevent="studioPick(studioResults[studioIndex])">
+        <div v-if="studioQuery.trim() || studioMode==='儲值'" class="result-tools">
+          <small role="status">共 {{ searchMatches.length }} 筆</small>
+          <button v-if="searchPage<0 && searchMatches.length>studioResults.length" @click="changeSearchPage(0)">查看全部</button>
+          <template v-if="searchPage>=0 && searchMatches.length>30">
+            <button :disabled="!searchPage" @click="changeSearchPage(searchPage-1)">上一頁</button>
+            <small>{{ searchPage+1 }} / {{ Math.ceil(searchMatches.length/30) }}</small>
+            <button :disabled="(searchPage+1)*30>=searchMatches.length" @click="changeSearchPage(searchPage+1)">下一頁</button>
+          </template>
+        </div>
         <div class="studio-list">
           <button v-for="(r,i) in studioResults" :key="i" :data-selected="i===studioIndex" @click="studioPick(r)">
-            <small>{{ r.group }}</small><span>{{ r.label }}</span><small>{{ r.detail }}</small>
+            <small>{{ r.group }}</small><span>{{ r.label }}<small v-if="r.financial" class="match-date">{{ r.detail }}</small></span>
+            <b v-if="r.financial">NT$ {{ formatNumber(r.item.amount) }}</b><small v-else>{{ r.detail }}</small>
           </button>
           <p v-if="!studioResults.length">找不到符合的項目</p>
         </div>
@@ -1027,10 +1037,18 @@
                 <span>平均日營收<b>{{ homeOperating.average }}</b></span>
               </div>
               <small v-if="homeOperating.adjustments">另有 {{ homeOperating.adjustments }} 天為負額調整</small>
-              <button v-if="homeMonthSummary.trend.some(bar=>bar.amount)" class="studio-trend" @click="openHomeMonthReport" aria-label="查看營收趨勢報表">
-                <span>{{ selectedMonth==='All'?'每月':'每日' }}營收 · {{ homeMonthSummary.trend[0].label }} – {{ homeMonthSummary.trend.at(-1).label }}</span>
-                <span class="studio-bars"><i v-for="bar in homeMonthSummary.trend" :key="bar.label" :title="bar.label+' · NT$ '+formatNumber(bar.amount)" :class="{'is-loss':bar.amount<0}" :style="{height:bar.height+'%'}"></i></span>
-              </button>
+              <div v-if="trendPoint && homeMonthSummary.trend.some(bar=>bar.amount)" class="studio-trend">
+                <div class="trend-controls">
+                  <button aria-label="上一格" :disabled="!trendPoint.index" @click="trendIndex=trendPoint.index-1">‹</button>
+                  <output aria-live="polite">{{ trendPoint.label }} · NT$ {{ formatNumber(trendPoint.amount) }} · {{ trendPoint.count }} 筆</output>
+                  <button aria-label="下一格" :disabled="trendPoint.index===homeMonthSummary.trend.length-1" @click="trendIndex=trendPoint.index+1">›</button>
+                </div>
+                <div class="studio-bars">
+                  <i v-for="bar in homeMonthSummary.trend" :key="bar.label" :class="{'is-loss':bar.amount<0,'trend-picked':bar.index===trendPoint.index}" :style="{height:bar.height+'%'}"></i>
+                  <input type="range" min="0" :max="homeMonthSummary.trend.length-1" :value="trendPoint.index" @input="trendIndex=Number($event.target.value)" :aria-label="selectedMonth==='All'?'每月營收':'每日營收'" :aria-valuetext="trendPoint.label+'，'+trendPoint.amount+' 元，'+trendPoint.count+' 筆'">
+                </div>
+                <div class="trend-axis"><span>{{ homeMonthSummary.trend[0].label }}</span><span>點選或滑動查看</span><span>{{ homeMonthSummary.trend.at(-1).label }}</span></div>
+              </div>
             </div>
           </section>
 
@@ -2987,6 +3005,14 @@
                 <div class="text-[9px] font-bold mt-1 text-slate-400">{{ annualSummary.totalRevenue > 0 && annualSummary.totalExpenses === 0 ? '尚無支出資料' : '淨利 ÷ 營業額' }}</div>
               </div>
             </div>
+            <details class="day-panel">
+              <summary>每月營業日與休假日 · 營業 {{ operatingYear.reduce((n,m)=>n+m.open,0) }} 天</summary>
+              <div class="day-row"><span>月份</span><span>營業</span><span>休假</span><span>日均營收</span><span>日均服務</span></div>
+              <div class="day-row" v-for="m in operatingYear" :key="m.month">
+                <b>{{ +m.month.slice(5) }} 月</b><span>{{ m.open }} 天</span><span>{{ m.rest }} 天</span><b>{{ m.average }}</b><span>{{ m.visits }}</span>
+              </div>
+              <small>零營收日算休假，今天無營收暫不計。未匯入的日期也會視為零營收。</small>
+            </details>
             <div class="report-analysis-tabs grid grid-cols-3 border-t border-slate-100" role="tablist" aria-label="年度分析檢視">
               <button @click="reportAnalysisTab = 'trend'" class="report-analysis-tab" :class="reportAnalysisTab === 'trend' ? 'is-active' : ''" :aria-selected="reportAnalysisTab === 'trend'">趨勢</button>
               <button @click="reportAnalysisTab = 'structure'" class="report-analysis-tab" :class="reportAnalysisTab === 'structure' ? 'is-active' : ''" :aria-selected="reportAnalysisTab === 'structure'">結構</button>
@@ -3010,19 +3036,6 @@
                 {{ Number(m) }}月
               </button>
             </div>
-            <div class="report-operations-grid grid grid-cols-2 lg:grid-cols-4">
-              <div v-for="card in monthlyOperationsSummary.cards" :key="'operations-' + card.key" class="report-operations-metric p-4" :data-metric="card.key">
-                <div class="text-[10px] font-black text-slate-400">{{ card.label }}</div>
-                <div class="mt-1 text-lg sm:text-xl font-black text-slate-800 tabular-nums" :class="{ 'momo-revenue-text': card.tone === 'brand', 'is-loss': card.tone === 'loss' }">{{ card.value }}</div>
-                <div v-if="card.attendance" class="mt-1 text-xs font-bold text-slate-700">{{ card.attendance.label }}<span class="block text-[10px] text-slate-500">{{ card.attendance.note || '同一人本月只算一次' }}</span></div>
-                <div class="studio-delta" v-if="card.key==='profit'">{{ card.detail }}</div>
-                <div class="studio-delta" v-else-if="studioComparison?.changes[card.key]">{{ card.key==='orders'?'來店人數':'較上月' }} {{ studioComparison.changes[card.key] }}</div>
-              </div>
-            </div>
-              <div class="studio-month-foot">
-                <span>淨利率 <strong>{{ monthlyReportCompleteness.expenseMissing ? '待確認' : monthlySettlementSummary.profitMargin + '%' }}</strong></span>
-                <span>每小時產值 <strong>{{ monthlyOperationsSummary.hourly.value }}</strong> {{ studioComparison?.changes.hourly }} · {{ monthlyOperationsSummary.hourly.detail }}</span>
-              </div>
             <section v-if="reportSettlementPrefix<=operatingToday.slice(0,7)" class="day-panel">
               <h3>營業日分析</h3>
               <div class="day-row"><span>期間</span><span>營業</span><span>休假</span><span>日均營收</span><span>日均服務</span></div>
@@ -3040,6 +3053,19 @@
                 </div>
               </details>
             </section>
+            <div class="report-operations-grid grid grid-cols-2 lg:grid-cols-4">
+              <div v-for="card in monthlyOperationsSummary.cards" :key="'operations-' + card.key" class="report-operations-metric p-4" :data-metric="card.key">
+                <div class="text-[10px] font-black text-slate-400">{{ card.label }}</div>
+                <div class="mt-1 text-lg sm:text-xl font-black text-slate-800 tabular-nums" :class="{ 'momo-revenue-text': card.tone === 'brand', 'is-loss': card.tone === 'loss' }">{{ card.value }}</div>
+                <div v-if="card.attendance" class="mt-1 text-xs font-bold text-slate-700">{{ card.attendance.label }}<span class="block text-[10px] text-slate-500">{{ card.attendance.note || '同一人本月只算一次' }}</span></div>
+                <div class="studio-delta" v-if="card.key==='profit'">{{ card.detail }}</div>
+                <div class="studio-delta" v-else-if="studioComparison?.changes[card.key]">{{ card.key==='orders'?'來店人數':'較上月' }} {{ studioComparison.changes[card.key] }}</div>
+              </div>
+            </div>
+              <div class="studio-month-foot">
+                <span>淨利率 <strong>{{ monthlyReportCompleteness.expenseMissing ? '待確認' : monthlySettlementSummary.profitMargin + '%' }}</strong></span>
+                <span>每小時產值 <strong>{{ monthlyOperationsSummary.hourly.value }}</strong> {{ studioComparison?.changes.hourly }} · {{ monthlyOperationsSummary.hourly.detail }}</span>
+              </div>
             <details class="report-settlement-details">
               <summary class="report-settlement-details-summary">
                 <span class="report-settlement-details-copy">
@@ -3282,14 +3308,6 @@
 
           <!-- Monthly P&L table -->
           <section v-if="reportViewMode === 'annual' && reportAnalysisTab === 'monthly'" class="report-panel report-analysis-panel report-monthly-table-panel momo-surface bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
-            <details class="day-panel">
-              <summary>每月營業日與休假日</summary>
-              <div class="day-row"><span>月份</span><span>營業</span><span>休假</span><span>日均營收</span><span>日均服務</span></div>
-              <div class="day-row" v-for="m in operatingYear" :key="m.month">
-                <b>{{ +m.month.slice(5) }} 月</b><span>{{ m.open }} 天</span><span>{{ m.rest }} 天</span><b>{{ m.average }}</b><span>{{ m.visits }}</span>
-              </div>
-              <small>零營收日算休假，今天無營收暫不計。未匯入的日期也會視為零營收。</small>
-            </details>
             <div class="report-panel-header momo-section-header px-4 py-4 sm:px-6 flex items-center justify-between border-b border-slate-100"><div><h2 class="text-base sm:text-lg font-black text-slate-800">每月損益表</h2><p class="text-[10px] font-bold text-slate-400 mt-0.5">點擊月份查看業績紀錄</p></div><span class="text-[10px] font-black text-slate-400">{{ reportMonthlyRows.length }} 個月</span></div>
             <div class="report-table-scroll overflow-x-auto">
               <table class="report-data-table report-monthly-table w-full min-w-[620px] text-left">
@@ -4371,9 +4389,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.20-studio-4"></script>
+  <script src="/assets/momo-core.js?v=2026.12.20-studio-5"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.20-studio-4"></script>
+  <script src="/assets/momo-app.js?v=2026.12.20-studio-5"></script>
 </body>
 </html>

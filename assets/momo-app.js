@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.20-studio-4';
+    const APP_VERSION = '2026.12.20-studio-5';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -109,7 +109,7 @@
     const momoApp = createApp({
       mixins: [{
         data() {
-          return { operatingToday:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}), tabOffsets:{}, locatedOrder:null, railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
+          return { operatingToday:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}), trendIndex:null, searchPage:-1, tabOffsets:{}, locatedOrder:null, railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
         },
         mounted() {
           this._scheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -129,21 +129,38 @@
           this._scheme?.removeEventListener?.('change',this.updateScheme);
         },
         watch: {
+          selectedMonth() { this.trendIndex=null; },
+          selectedYear() { this.trendIndex=null; },
           showAuthSheet(value) { if (value) this.$refs.studioDialog?.close(); }
         },
         computed: {
           studioDark() { return this.themeChoice === 'system' ? this.systemDark : this.themeChoice === 'dark'; },
+          trendPoint() {
+            if (!this.homeMonthSummary) return null;
+            const bars = this.homeMonthSummary.trend;
+            return bars[this.trendIndex] || [...bars].reverse().find(b=>b.amount) || bars[0];
+          },
           studioResults() {
+            const rows = this.searchMatches;
+            if (this.searchPage>=0) return rows.slice(this.searchPage*30,this.searchPage*30+30);
+            const counts = new Map();
+            return rows.filter(r=>{
+              counts.set(r.kind,(counts.get(r.kind)||0)+1);
+              return counts.get(r.kind)<=10;
+            });
+          },
+          searchMatches() {
             if (!this.studioMode) return [];
             const q = this.studioQuery.trim().toLowerCase();
             const rows = [];
             const collect = (kind, group, items, title, extra = () => '') => {
-              let count = 0;
               for (const item of items) {
-                const label = title(item), detail = extra(item);
-                if (!String(label + ' ' + detail).toLowerCase().includes(q)) continue;
-                rows.push({kind,group,item,label,detail});
-                if (++count >= 10) break;
+                const label = title(item);
+                const ids = kind==='order' ? [item.orderId,item.id].join(' ') : '';
+                const financial = kind==='order' || kind==='expense';
+                const raw = financial ? [item.date,item.amount].join(' ') : extra(item);
+                if (![label,raw,ids].join(' ').toLowerCase().includes(q)) continue;
+                rows.push({kind,group,item,label,detail:financial ? item.date : raw,financial});
               }
             };
             if (this.studioMode === '儲值') {
@@ -157,7 +174,7 @@
               collect('page','頁面',this.navTabs,t=>t.label);
               if (q) {
                 collect('customer','顧客',this.crmList,c=>c.name);
-                collect('order','業績',this.accountingOrders,o=>[o.customerName,o.serviceName].join(' '),o=>[o.date,o.orderId || o.id].join(' '));
+                collect('order','業績',this.accountingOrders,o=>[o.customerName,o.serviceName].join(' '));
                 collect('expense','支出',this.expenses,e=>[e.category,e.notes].join(' '),e=>e.date);
                 collect('stock','庫存',this.inventory,i=>i.name,i=>i.notes || '');
               }
@@ -254,12 +271,22 @@
               this.openStudio('搜尋');
             }
           },
+          changeSearchPage(page) {
+            this.searchPage=page;
+            this.studioIndex=0;
+            this.$nextTick(()=>{
+              const list=this.$refs.studioDialog.querySelector('.studio-list');
+              if(list) list.scrollTop=0;
+              this.$refs.studioInput?.focus();
+            });
+          },
           openStudio(mode) {
             if (!this.localQaRoute && (this.authLoading || this.showAuthSheet || (this.authConfig.required && !this.authUser))) return;
             if (this.cloudConflict || document.querySelector('.momo-dialog-overlay:not([style*="display: none"])')) return;
             this.studioMode = mode;
             this.studioQuery = '';
             this.studioIndex = 0;
+            this.searchPage=-1;
             this.$refs.studioDialog.showModal();
             this.$nextTick(()=>this.$refs.studioInput?.focus());
           },
@@ -1876,16 +1903,18 @@
           const orders = this.ordersForSettlementPeriod(prefix);
           const days = this.settlementRowsForPeriod(prefix, orders, this.expensesForSettlementPeriod(prefix));
           const trend = Array(month==='All' ? 12 : new Date(+year,+month,0).getDate()).fill(0);
+          const counts = trend.slice();
           for (const day of days) {
             const index = Number(month==='All' ? day.date.slice(5,7) : day.date.slice(8))-1;
             trend[index] += day.serviceRevenue;
+            counts[index] += day.serviceOrdersCount || 0;
           }
           const peak = Math.max(1,...trend.map(Math.abs));
           return {
             year, month,
             profit:days.reduce((sum,day)=>sum+(day.netProfit || 0),0),
             expenses:days.reduce((sum,day)=>sum+(day.expenses || 0),0),
-            trend:trend.map((amount,i)=>({ label:(i+1)+(month==='All'?' 月':' 日'), amount, height:Math.abs(amount)/peak*100 })),
+            trend:trend.map((amount,i)=>({ index:i, count:counts[i], label:(i+1)+(month==='All'?' 月':' 日'), amount, height:Math.abs(amount)/peak*100 })),
             revenue: days.reduce((sum, day) => sum + day.serviceRevenue, 0),
             count: days.reduce((sum, day) => sum + day.serviceOrdersCount, 0),
             attendance: this.summarizeSettlementAttendance(

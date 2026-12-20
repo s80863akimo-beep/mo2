@@ -74,7 +74,7 @@ class SqlIntegrityContractTest(unittest.TestCase):
 
 class PwaVersionContractTest(unittest.TestCase):
     def test_cached_assets_share_one_version(self):
-        expected = "2026.12.20-studio-4"
+        expected = "2026.12.20-studio-5"
         index = (ROOT / "index.html").read_text(encoding="utf-8")
         service_worker = (ROOT / "service-worker.js").read_text(encoding="utf-8")
         app = (ROOT / "assets" / "momo-app.js").read_text(encoding="utf-8")
