@@ -52,9 +52,9 @@ const legacyLedger = [
         Object.assign(app,{selectedMonth:'07',selectedYear:'2026',operatingToday:'2026-07-10'});
         return {selectedMonth,selectedYear,operatingToday};
       });
-      const stats=page.locator('.day-stats');
-      await stats.getByText('8 天',{exact:true}).waitFor();
-      assert.deepEqual(await stats.locator('b').allTextContents(),['1 天','8 天','NT$ 600']);
+      const homeDays=page.locator('.day-stats');
+      await homeDays.getByText('8 天',{exact:true}).waitFor();
+      assert.deepEqual(await homeDays.locator('b').allTextContents(),['1 天','8 天','NT$ 600']);
       await page.evaluate(original=>{Object.assign(window.__MOMO_QA_APP__,original);},originalDates);
       const initialPeriod = await page.evaluate(()=> {
         const {selectedYear,selectedMonth}=window.__MOMO_QA_APP__;
