@@ -79,6 +79,31 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
       return a.missingFixed.length;
     },backup),0);
     assert.deepEqual(await state(phone),[54660,54660,54660,0]);
+    for(const page of [phone,desktop]){
+      const result=await page.evaluate(async()=>{
+        const a=window.__MOMO_QA_APP__,files=[];
+        a.customers=[{id:'a',name:'小花 AAA123'},{id:'b',name:'小花 BBB456'}];
+        a.crmFormulas={a:{color:'一'},b:{color:'二'}};
+        a.orders=Array.from({length:22},(_,i)=>({id:'r'+i,customerId:i<2?'a':null,customerName:i<2?'小花':'小雪',
+          date:'2026-12-02',serviceName:'剪髮',amount:2200,paymentMethod:'現金'}));
+        a.orders.push({...a.orders[0],id:'prior',date:'2026-11-12',customerName:'小雪',customerId:null});
+        a.crmProfileByTitleGroup[a.crmList[0].id]='b';
+        a.openCustomerOrders('a');
+        a.activeTab='expenses';
+        const salary=a.ledgerKpis.momoSalary;
+        a.downloadCSV=(name,h,rows)=>files.push(rows);
+        a.exportCSV();a.exportCSV(true);a.exportCrmCSV();
+        a.expenseSearchQuery='薪資';a.exportExpensesCSV();a.exportExpensesCSV(true);
+        a.studioPick({kind:'order',item:a.orders[0]});
+        await a.$nextTick();
+        const single=a.filteredOrders.length;
+        a.selectedMonth='11';await a.$nextTick();
+        const crm=files[2][0];
+        return [salary,files[0].length,files[0].reduce((n,r)=>n+r[5],0),files[1].length,
+          crm[0],crm[3],crm[20],crm.at(-1),files[3].length,files[4].length,single,a.filteredOrders.length];
+      });
+      assert.deepEqual(result,[21780,22,48400,2,'b',1,'二',2,2,1,1,1]);
+    }
     console.log('Fixed settings, monthly costs and stale-write protection passed');
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

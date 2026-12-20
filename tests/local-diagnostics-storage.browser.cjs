@@ -96,6 +96,9 @@ const engine = require(process.env.MOMO_PLAYWRIGHT || 'playwright-core')[browser
     assert.equal(migrated.calendar.data.quarantinedEvents, undefined);
     assert.equal(migrated.calendar.data.missingDescriptionEvents, undefined);
     assert.deepEqual(migrated.runtime.data.map(item => item.id), ['real-stall', 'real-crash']);
+    const storageDetails = page.locator('.storage-details');
+    assert.equal(await storageDetails.getAttribute('open'), null);
+    await storageDetails.locator('summary').click();
     await page.getByText('從記帳區移出', { exact: false }).first().waitFor();
 
     const update = await page.evaluate(async () => {

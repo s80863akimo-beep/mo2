@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.20-studio-3';
+    const APP_VERSION = '2026.12.20-studio-4';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -534,7 +534,7 @@
                 this.activeTab='orders';
                 this.ordersCustomerHistoryId=null;
                 this.clearOrdersFilters();
-                this.locatedOrder={id:item.id,label:[item.customerName,item.serviceName,item.date].filter(Boolean).join(' · ')};
+                this.locatedOrder={period:this.cloudOrdersPeriod,id:item.id,label:[item.customerName,item.serviceName,item.date].filter(Boolean).join(' · ')};
                 this.ordersSearchQuery=this.locatedOrder.label;
                 this.collapsedOrderDates={};
               }
@@ -1895,20 +1895,23 @@
         },
 
         // 當期全部有效業績（不受搜尋與明細篩選影響）
-        periodOrders() {
+        ledgerOrders() {
           return this.accountingOrders.filter(o => {
-            if (this.ordersCustomerHistoryId) {
-              return this.isOrderActive(o)
-                && this.customerDisplayGroup(o.customerId, o.customerName)?.id === this.ordersCustomerHistoryId
-                && o.customerName && o.customerName.trim()
-                && !this.isBlockedSlot(o.customerName);
-            }
             const [y, m] = o.date.split('-');
             const yearMatch  = y === this.selectedYear;
             const monthMatch = this.selectedMonth === 'All' || m === this.selectedMonth;
             const validName  = this.isOrderActive(o) && o.customerName && o.customerName.trim() && !this.isBlockedSlot(o.customerName);
             return yearMatch && monthMatch && validName;
           }).sort((a, b) => b.date.localeCompare(a.date));
+        },
+        ledgerKpis(){
+          return MomoCore.calculatePeriodKpis(this.ledgerOrders,this.periodExpenses);
+        },
+        periodOrders(){
+          if(!this.ordersCustomerHistoryId) return this.ledgerOrders;
+          return this.accountingOrders.filter(o=>o.customerName?.trim() && !this.isBlockedSlot(o.customerName)
+            && this.customerDisplayGroup(o.customerId,o.customerName)?.id===this.ordersCustomerHistoryId)
+            .sort((a,b)=>b.date.localeCompare(a.date));
         },
         // 搜尋與篩選後的明細
         filteredOrders() {
@@ -3028,6 +3031,7 @@
 
             return {
               ...cust,
+              visitCount:cust.visitDates.size,
               rank: index,
               prepaidIn: prepaidTotals.prepaidIn,
               prepaidOut: prepaidTotals.prepaidOut,
@@ -3875,6 +3879,11 @@
         },
         cloudOrdersPeriod() {
           this.cloudOrdersVisibleLimit = 40;
+          if(this.locatedOrder && this.locatedOrder.period!==this.cloudOrdersPeriod){
+            if(this.ordersSearchQuery===this.locatedOrder.label) this.ordersSearchQuery='';
+            this.locatedOrder=null;
+          }
+          this.releaseExpenseMatch();
         },
         safetyMaintenanceSection(section) {
           if (section === 'maintenance') this.initializeLocalDiagnostics();
@@ -12741,7 +12750,7 @@
         resetNewExpenseDraft() {
           Object.assign(this.newExpense, {
             date: new Date().toLocaleDateString('sv-SE'),
-            category: '材料費',
+            category: '材料費', paymentMethod:'現金',
             amount: null,
             notes: ''
           });
@@ -13160,12 +13169,12 @@
 
         // --- 薪水匯入 ---
         importMomoSalary() {
-          if (this.autoSalaryEnabled || this.selectedMonth === 'All' || this.kpis.momoSalary === 0) return;
+          if (this.autoSalaryEnabled || this.selectedMonth === 'All' || this.ledgerKpis.momoSalary === 0) return;
 
           const year  = this.selectedYear;
           const month = String(this.selectedMonth).padStart(2, '0');
-          const salary = this.kpis.momoSalary;
-          const revenue = this.kpis.revenue;
+          const salary = this.ledgerKpis.momoSalary;
+          const revenue = this.ledgerKpis.revenue;
           const date = `${year}-${month}-01`;
           if (!this.assertDateUnlocked(date)) return;
           const salaryId = `salary_${year}${month}`;
@@ -13494,9 +13503,7 @@
           this.recordOperation('expense_create', '新增支出', `${expense.date} ${expense.category} · ${expense.paymentMethod} NT$ ${this.formatNumber(expense.amount)}`, { expenseId: id });
           this.showToast(this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : '支出新增成功！');
 
-          // Reset inputs except date
-          this.newExpense.notes = '';
-          this.newExpense.amount = null;
+          this.resetNewExpenseDraft();
           this.showExpenseForm = false;
           } finally {
             this.formActionBusy.expense = false;
@@ -14577,9 +14584,9 @@
             pendingMessage || !servicesIncluded ? 'warning' : 'success', 7000
           );
         },
-        exportCSV() {
+        exportCSV(filtered=false) {
           const headers = ['日期', '顧客姓名', '性別', '服務項目', '服務分類', '金額(NT$)', '付款方式', '儲值收款方式', '現金金額(NT$)', '儲值扣款(NT$)', '預估分鐘', '預估每小時產值', '實際分鐘', '實際每小時產值'];
-          const rows = this.filteredOrders.map(o => {
+          const rows = (filtered ? this.filteredOrders : this.ledgerOrders).map(o => {
             const standardMinutes = this.getServiceMinutes(o.serviceName);
             const actualMinutes = this.getOrderActualMinutes(o);
             const amount = Number(o.amount) || 0;
@@ -14603,26 +14610,26 @@
           const dateStr = this.selectedMonth === 'All'
             ? `${this.selectedYear}-全年度`
             : `${this.selectedYear}-${this.selectedMonth}`;
-          this.downloadCSV(`MOMO業績明細_${dateStr}.csv`, headers, rows);
-          this.showToast('業績 CSV 檔案已匯出');
+          this.downloadCSV(`MOMO業績明細_${filtered && this.ordersCustomerHistoryId?'完整客史':dateStr}${filtered?'_篩選':''}.csv`, headers, rows);
+          this.showToast(`已匯出業績 ${rows.length} 筆`);
           this.showDataTools = false;
         },
         exportCrmCSV() {
-          const headers = ['顧客ID', '顧客姓名', '性別', '來訪次數', '累計消費', '平均客單', '最後來訪', '距今天數', '偏好服務', '儲值餘額', '回流狀態', '觀察層級', '觀察分數', '系統觀察原因', '近期客單趨勢', '到店間隔趨勢', '各服務週期', '價值分群', '建議週期(天)', '預估回流日', '染髮配方', '燙髮藥水', '髮況', '喜好', '注意事項'];
+          const headers = ['顧客ID', '顧客姓名', '性別', '來訪次數', '累計消費', '平均客單', '最後來訪', '距今天數', '偏好服務', '儲值餘額', '回流狀態', '觀察層級', '觀察分數', '系統觀察原因', '近期客單趨勢', '到店間隔趨勢', '各服務週期', '價值分群', '建議週期(天)', '預估回流日', '染髮配方', '燙髮藥水', '髮況', '喜好', '注意事項','服務筆數'];
           const rows = this.crmList.map(c => {
-            const f = this.crmFormulas[c.id] || {};
+            const f = this.crmFormulas[c.profileId] || {};
             const serviceSummary = c.serviceObservations.map(row => `${row.label}:${row.statusLabel}(上次${row.lastDate})`).join('；');
-            return [c.id, c.name, c.gender, c.count, c.totalSpent, c.avgTicket, c.lastDate, c.daysSinceLastVisit, c.primaryService, c.prepaidBalance, c.returnLabel, c.observationLabel, c.observationScore, c.observationReasons.join('；'), c.spendTrend.label, c.visitPaceTrend.label, serviceSummary, c.valueTierLabel, c.revisitDays, c.returnDueDate, f.color || '', f.perm || '', f.hair || '', f.preference || '', f.caution || ''];
+            return [c.profileId, c.name, c.gender, c.visitCount, c.totalSpent, c.avgTicket, c.lastDate, c.daysSinceLastVisit, c.primaryService, c.prepaidBalance, c.returnLabel, c.observationLabel, c.observationScore, c.observationReasons.join('；'), c.spendTrend.label, c.visitPaceTrend.label, serviceSummary, c.valueTierLabel, c.revisitDays, c.returnDueDate, f.color || '', f.perm || '', f.hair || '', f.preference || '', f.caution || '', c.count];
           });
           this.downloadCSV(`MOMO顧客CRM_${new Date().toLocaleDateString('sv-SE')}.csv`, headers, rows);
           this.showToast('CRM 顧客 CSV 已匯出');
           this.showDataTools = false;
         },
-        exportExpensesCSV() {
+        exportExpensesCSV(filtered=false) {
           const headers = ['日期', '支出分類', '付款來源', '金額(NT$)', '備註'];
-          const rows = this.filteredExpenses.map(e => [e.date, e.category, MomoCore.normalizeExpensePaymentMethod(e.paymentMethod), e.amount, e.notes || '']);
-          this.downloadCSV(`MOMO支出明細_${this.selectedYear}-${this.selectedMonth}.csv`, headers, rows);
-          this.showToast('支出明細 CSV 已匯出');
+          const rows = (filtered ? this.filteredExpenses : this.periodExpenses).map(e => [e.date, e.category, MomoCore.normalizeExpensePaymentMethod(e.paymentMethod), e.amount, e.notes || '']);
+          this.downloadCSV(`MOMO支出明細_${this.selectedYear}-${this.selectedMonth==='All'?'全年度':this.selectedMonth}${filtered?'_篩選':''}.csv`, headers, rows);
+          this.showToast(`已匯出支出 ${rows.length} 筆`);
           this.showDataTools = false;
         },
         downloadCSV(filename, headers, rows) {
