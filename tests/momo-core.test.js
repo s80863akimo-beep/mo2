@@ -2,6 +2,46 @@ const assert = require('node:assert/strict');
 const MomoCore = require('../assets/momo-core.js');
 
 {
+  const base={id:'rent',name:'房租',amount:10000,category:'房租',start:'2026-12',anchor:'2026-12',every:2};
+  const run=(rules,rows=[])=>MomoCore.fixedCostProjection({rows,deltas:new Map()},rules,{},'2027-12-20').rows;
+  assert.equal(run([base,base]).length,7);
+  assert.equal(run([{...base,every:12}]).length,2);
+  assert.equal(run([{...base,every:1,end:'2027-02'}]).length,3);
+  const old={...base,end:'2027-01'};
+  assert.deepEqual(run([old,{...base,start:'2027-02',amount:20000,end:'2027-02'}]).map(r=>r.amount),[10000,20000]);
+  const manual={id:'m',date:'2026-12-12',amount:10000,category:'房租'};
+  assert.deepEqual(run([old],[manual]),[manual]);
+}
+
+{
+  const orders = [
+    {date:'2026-12-02',amount:90000,paymentMethod:'現金'},
+    {date:'2026-12-03',amount:4800,paymentMethod:'儲值扣款'},
+    {date:'2026-12-04',amount:10000,paymentMethod:'儲值進帳'},
+    {date:'2026-12-05',amount:5000,syncStatus:'cancelled'},
+    {date:'2026-11-30',amount:2000},
+    {date:'2026-12-31',amount:3000}
+  ];
+  const project=(rows=[],locks={})=>MomoCore.salaryProjection(orders,rows,locks,'2026-12-20');
+  const manual = {id:'assistant',date:'2026-12-01',category:'薪資',amount:500,notes:'助理'};
+  const original = Object.freeze([Object.freeze(manual)]);
+  const first = project(original);
+  assert.equal(first.rows.length,2);
+  assert.equal(first.rows[1].amount,42660);
+  assert.equal(first.rows[1].paymentMethod,'非現金');
+  assert.equal(original.length,1);
+  assert.deepEqual(project([manual,{...manual,id:'owner',notes:'MOMO薪資'}]).rows.length,2);
+  assert.equal(project([],{'2026-12-01':{}}).rows[0].date,'2026-12-02');
+  orders[0].amount+=1000;
+  const updated=project(first.rows);
+  assert.equal(updated.rows.length,2);
+  assert.equal(updated.rows[1].amount,43110);
+  assert.equal(updated.deltas.get('2026-12-01'),450);
+  assert.deepEqual(project(first.rows,{'2026-12-01':{}}).rows,first.rows);
+  assert.equal(project(original).rows[1].amount,43110);
+}
+
+{
   const rows = [
     {date:'2024-02-01',serviceRevenue:1200,serviceOrdersCount:2},
     {date:'2024-02-02',serviceRevenue:0,expenses:500},

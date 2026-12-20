@@ -99,6 +99,21 @@ class PostgresIntegrityIntegrationTests(unittest.TestCase):
         cls.connection.execute(backup_policy)
         cls.connection.execute(backup_policy)
 
+        cls.connection.execute((ROOT / "supabase/migrations/20261220084143_fixed_expense_settings.sql").read_text(encoding="utf-8"))
+
+    def test_fixed_expenses_owner_and_revision(self):
+        conn = self.connection
+        with conn.transaction(force_rollback=True):
+            conn.execute("select set_config('request.jwt.claim.sub', %s, true)", (str(self.owner_id),))
+            conn.execute("set local role authenticated")
+            conn.execute("insert into public.fixed_expense_settings values (%s, 1, '[]')", (self.owner_id,))
+            update = "update public.fixed_expense_settings set revision=2 where revision=1"
+            self.assertEqual(conn.execute(update).rowcount, 1)
+            self.assertEqual(conn.execute(update).rowcount, 0)
+            conn.execute("select set_config('request.jwt.claim.sub', %s, true)", (str(uuid.uuid4()),))
+            self.assertEqual(conn.execute("select * from public.fixed_expense_settings").fetchall(), [])
+            self.assertEqual(conn.execute("update public.fixed_expense_settings set revision=3").rowcount, 0)
+
     def test_cloud_markers_cover_writes_and_are_read_only_by_owner(self):
         conn = self.connection
         other_owner = uuid.uuid4()
