@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.20-studio-2';
+    const APP_VERSION = '2026.12.20-studio-3';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -109,7 +109,7 @@
     const momoApp = createApp({
       mixins: [{
         data() {
-          return { railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
+          return { tabOffsets:{}, locatedOrder:null, railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
         },
         mounted() {
           this._scheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -145,7 +145,10 @@
             if (this.studioMode === '儲值') {
               collect('topup','顧客',this.crmList,c=>c.name);
             } else if (this.studioMode === '快速新增') {
-              collect('add','新增',['業績','支出','儲值','庫存','顧客（記業績時建立）'],s=>s);
+              const actions = ['業績','支出','儲值','庫存','顧客（記業績時建立）'];
+              const first = {expenses:'支出',inventory:'庫存',crm:'儲值'}[this.activeTab];
+              if (first) actions.unshift(...actions.splice(actions.indexOf(first),1));
+              collect('add','新增',actions,s=>s);
             } else {
               collect('page','頁面',this.navTabs,t=>t.label);
               if (q) {
@@ -175,10 +178,9 @@
             };
             const a = values(prefix), b = values(prev);
             return { caption: prefix+' 對比 '+prev+(cutoff==='31'?' · 整月':' · 各月至 '+cutoff+' 日或月底'),
-              rows:['營業額','來店人數','平均每筆','每小時產值'].map((label,i)=>({
-                label, value:a[i]?.toLocaleString() ?? '—', previous:b[i]?.toLocaleString() ?? '—',
-                delta:b[i]>0 && a[i]!=null ? new Intl.NumberFormat('zh-TW',{style:'percent',signDisplay:'exceptZero',maximumFractionDigits:1}).format((a[i]-b[i])/b[i]) : '—'
-              })) };
+              changes:Object.fromEntries(['revenue','orders','ticket','hourly'].map((key,i)=>[key,
+                b[i]>0 && a[i]!=null ? new Intl.NumberFormat('zh-TW',{style:'percent',signDisplay:'exceptZero',maximumFractionDigits:1}).format((a[i]-b[i])/b[i]) : ''
+              ])) };
           }
         },
         methods: {
@@ -206,6 +208,16 @@
             this.studioIndex = Math.max(0,Math.min(this.studioResults.length-1,this.studioIndex+n));
             this.$refs.studioDialog.querySelector('[data-selected="true"]')?.blur();
             this.$nextTick(()=>this.$refs.studioDialog.querySelector('[data-selected="true"]')?.scrollIntoView({block:'nearest'}));
+          },
+          visitTab(tab) {
+            this.tabOffsets[this.activeTab] = window.scrollY;
+            if (tab===this.activeTab) return this.scrollToTopForNavigation();
+            this._returnTab = tab;
+            this.activeTab = tab;
+          },
+          restoreListOffset() {
+            if (this._returnTab===this.activeTab) window.scrollTo({top:this.tabOffsets[this.activeTab] || 0,behavior:'instant'});
+            this._returnTab=null;
           },
           studioPick(row) {
             if (!row) return;
@@ -238,7 +250,8 @@
                 this.activeTab='orders';
                 this.ordersCustomerHistoryId=null;
                 this.clearOrdersFilters();
-                this.ordersSearchQuery=String(item.id);
+                this.locatedOrder={id:item.id,label:[item.customerName,item.serviceName,item.date].filter(Boolean).join(' · ')};
+                this.ordersSearchQuery=this.locatedOrder.label;
                 this.collapsedOrderDates={};
               }
             }
@@ -1618,7 +1631,7 @@
           return this.periodOrders.filter(o => {
             const query = String(this.ordersSearchQuery || '').toLowerCase();
             const searchableName = MomoCore.customerTitle(o.customerName);
-            const nameMatch = !query || `${o.id} ${o.orderId || ''} ${o.customerName || ''} ${searchableName} ${o.serviceName || ''}`.toLowerCase().includes(query);
+            const nameMatch = this.locatedOrder && this.ordersSearchQuery===this.locatedOrder.label ? o.id===this.locatedOrder.id : !query || `${o.id} ${o.orderId || ''} ${o.customerName || ''} ${searchableName} ${o.serviceName || ''}`.toLowerCase().includes(query);
             const cat = o.category || this.classifyCategory(o.serviceName);
             const catMatch   = this.ordersFilterCategory === 'All' || cat === this.ordersFilterCategory;
             const payMatch   = this.ordersFilterPayment  === 'All' || o.paymentMethod === this.ordersFilterPayment;
@@ -1803,8 +1816,17 @@
           const { year, month, prefix } = this.homeCurrentPeriod();
           const orders = this.ordersForSettlementPeriod(prefix);
           const days = this.settlementRowsForPeriod(prefix, orders, this.expensesForSettlementPeriod(prefix));
+          const trend = Array(month==='All' ? 12 : new Date(+year,+month,0).getDate()).fill(0);
+          for (const day of days) {
+            const index = Number(month==='All' ? day.date.slice(5,7) : day.date.slice(8))-1;
+            trend[index] += day.serviceRevenue;
+          }
+          const peak = Math.max(1,...trend.map(Math.abs));
           return {
             year, month,
+            profit:days.reduce((sum,day)=>sum+(day.netProfit || 0),0),
+            expenses:days.reduce((sum,day)=>sum+(day.expenses || 0),0),
+            trend:trend.map((amount,i)=>({ label:(i+1)+(month==='All'?' 月':' 日'), amount, height:Math.abs(amount)/peak*100 })),
             revenue: days.reduce((sum, day) => sum + day.serviceRevenue, 0),
             count: days.reduce((sum, day) => sum + day.serviceOrdersCount, 0),
             attendance: this.summarizeSettlementAttendance(
@@ -12375,6 +12397,7 @@
         },
         closeCustomerHistory() {
           this.ordersCustomerHistoryId = null;
+          this.locatedOrder=null;
           this.ordersSearchQuery = '';
         },
 
