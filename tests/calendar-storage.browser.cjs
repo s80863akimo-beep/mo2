@@ -18,6 +18,7 @@ const path = require('node:path');
     const cloudCustomers = [{id:'fixture-customer',name:'測試既有客',gender:'女',owner_id:owner}];
     const successfulWrites = [];
     let calendarReads=0, postAttempts=0, injectRace=true;
+    let preserveExistingCalendarOrders=false;
     let freshOrders=[event('NEW'),event('quota-123',{sourceEventId:'new-calendar-order',customerName:'測試新顧客',amount:700}),
       event('RACING'),event('duplicate',{sourceEventId:'second-copy-of-existing'}), event('UNCHANGED'),
       event('LOCKED',{date:'2026-11-01'}), event('PREPAID',{paymentMethod:'儲值扣款'})];
@@ -26,10 +27,12 @@ const path = require('node:path');
       const request=route.request();
       if (url.origin==='http://localhost' && url.pathname==='/api/sync') {
         assert.equal(request.method(),'POST');
+        assert.equal(request.postDataJSON().calendarSourceGuard,1);
         assert.equal(request.headers().authorization,'Bearer fixture-token');
         assert.equal(url.searchParams.get('month'),'11');
         calendarReads++;
-        return route.fulfill({json:{orders:freshOrders,cancelledEventIds:['event-CANCEL'],missingDescriptionEvents:[{sourceEventId:'event-CLEARED'}]}});
+        return route.fulfill({json:{orders:freshOrders,preserveExistingCalendarOrders,
+          cancelledEventIds:['event-CANCEL'],missingDescriptionEvents:[{sourceEventId:'event-CLEARED'}]}});
       }
       if (url.origin==='http://localhost' && url.pathname.startsWith('/fixture-supabase/rest/v1/')) {
         assert.equal(request.headers().authorization,'Bearer fixture-token');
@@ -234,18 +237,51 @@ const path = require('node:path');
     });
     assert.equal(successfulWrites.length,3);
     assert.equal(calendarReads,4);
-    freshOrders=[event('LOCALFIRST',{customerName:'等上傳的稱號'})];
+    preserveExistingCalendarOrders=true;
+    freshOrders=[event('LOCALFIRST',{customerName:'等上傳的稱號'}),
+      event('unchanged',{sourceEventId:'new-calendar-same-booking',amount:650}),
+      event('duplicate',{sourceEventId:'new-calendar-edited-booking',amount:2200})];
     await page.evaluate(async()=>{
       const app=window.__MOMO_QA_APP__;
       app.manualCloudMode=true;
       localStorage.setItem(app.cloudMigrationKey(),'1');
       if(!await app.syncFromApi({silent:true}) || app.syncReport.localAppended!==1 || !app.cloudPendingWrite)
         throw Error('Calendar should only stage a local order: '+JSON.stringify({report:app.syncReport,error:app.syncError?.title,message:app.syncError?.message,detail:app.syncError?.detail,review:!!app.cloudReceiveReview}));
+      if(app.syncReport.unchanged!==2 || app.syncReport.issues.filter(i=>i.type==='calendar_source_difference').length!==1)
+        throw Error('During upload review, preserve orders from the previous source and report only real differences');
       await app.retryDeviceCloudSync();
     });
     assert.equal(successfulWrites.length,3,'Neither Calendar nor a background retry may write business data');
     await page.evaluate(()=>window.__MOMO_QA_APP__.uploadDeviceChanges());
     assert.equal(successfulWrites.at(-1).external_order_id,'LOCALFIRST');
+    assert.equal(successfulWrites.length,4);
+
+    // Ordinary sync must scope reconciliation to changed rows. An existing
+    // unbalanced prepaid record is not an invitation to repair prior history.
+    freshOrders=[
+      event('OLDER',{sourceEventId:'new-calendar-prior',customerName:'不同顧客',amount:2200}),
+      event('NEWPREPAID',{customerId:'prior-account',paymentMethod:'儲值扣款',amount:200})
+    ];
+    const protectedBooks = await page.evaluate(async prior => {
+      const app=window.__MOMO_QA_APP__;
+      Object.assign(app,{cloudConflict:null,cloudReceiveReview:null,cloudPendingWrite:null,
+        orders:[prior],customers:[{id:'prior-account',name:'測試既有客',gender:'女'}],
+        prepaidLedger:[{id:'old-debit',date:prior.date,customerId:prior.customerId,sourceOrderId:prior.id,
+          signedAmount:-600,kind:'debit',bucket:'debit'}]});
+      for (const key of ['orders','customers','prepaidLedger']) localStorage.setItem('momo_'+key,JSON.stringify(app[key]));
+      const before=JSON.stringify([app.orders[0],app.customers,app.prepaidLedger[0]]);
+      if (!await app.syncFromApi({silent:true})) throw Error(app.syncError?.message);
+      const result={newCount:app.syncReport.merged,kept:app.syncReport.unchanged,changes:app.syncReport.updated,
+        same:before===JSON.stringify([app.orders[0],app.customers,app.prepaidLedger[0]]),
+        ledger:app.prepaidLedger.map(e=>[e.sourceOrderId,e.signedAmount]).sort()};
+      const stored=localStorage.getItem('momo_orders');
+      if (!await app.syncFromApi({silent:true})) throw Error(app.syncError?.message);
+      result.noRepeat=stored===localStorage.getItem('momo_orders') && app.prepaidLedger.length===2;
+      return result;
+    },event('OLDER',{id:'prior-order',customerId:'prior-account',paymentMethod:'儲值扣款',
+      source:'google_calendar',syncStatus:'active'}));
+    assert.deepEqual(protectedBooks,{newCount:1,kept:1,changes:0,same:true,
+      ledger:[['gcal_event-NEWPREPAID',-200],['prior-order',-600]],noRepeat:true});
     assert.equal(successfulWrites.length,4);
     console.log('Calendar sync: storage rollback, real isolated uploads during review, Order ID dedupe and protected rows passed in '+browserName);
   } finally {

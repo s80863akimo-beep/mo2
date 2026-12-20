@@ -57,3 +57,57 @@ for (let i = 0; i < 2; i++) {
   assert.equal(report.issues[0].orderId, state.orders[0].id);
   assert.equal(JSON.stringify(state.orders), previous);
 }
+
+// A replacement calendar can have completely different Google event IDs, even
+// for a cancelled booking. Order ID is the stable business identifier.
+const guardMethods = vm.runInNewContext('({' +
+  source.slice(source.indexOf('        normalizeSyncServiceKey('), source.indexOf('        syncIssueFilters(')) +
+  source.slice(source.indexOf('        calendarAppendDetailsMatch('), source.indexOf('        async appendCalendarWhileReviewing(')) +
+  '})', {MomoCore});
+Object.assign(state, guardMethods);
+const guarded = (incoming, extras = {}) => merge.call(state, incoming, extras.cancelled || [], {
+  silent:true, preserveExistingCalendarOrders:true, ...extras
+});
+const oldBooked = state.orders[0];
+const cancelled = state.orders[1];
+cancelled.syncStatus = 'cancelled';
+cancelled.deletedAt = '2020-11-04T10:00:00Z';
+const oldPrepaid = state.orders[2];
+oldPrepaid.sourceEventId = null;
+const previousBooks = JSON.stringify([state.orders, profiles]);
+const replacements = [
+  {...row, orderId:'a1', sourceEventId:'copy-a', customerName:'另一人', amount:2200, serviceName:'不同項目'},
+  {...batch[1], sourceEventId:'copy-b'},
+  {...batch[2], sourceEventId:'copy-c', paymentMethod:'現金'}
+];
+for (let pass = 0; pass < 2; pass++) {
+  const kept = guarded(replacements, {cancelled:['event1'], quarantinedOrderIds:['A1', 'A2', 'A3'],
+    quarantinedEventIds:['event1'], persist:ids => assert.equal(ids.size, 0)});
+  assert.equal(kept.unchanged, 3);
+  assert.equal(kept.merged + kept.updated + kept.cancelled, 0);
+  assert.equal(kept.issues.filter(issue => issue.type === 'calendar_source_difference').length, 2);
+  assert.equal(JSON.stringify([state.orders, profiles]), previousBooks);
+}
+const identical = guarded([{...row, customerName:'同名 ABC123', sourceEventId:'copy-a'}]);
+assert.equal(identical.unchanged, 1);
+assert.equal(identical.issues.length, 0);
+assert.equal(guarded([], {quarantinedOrderIds:['A1'], quarantinedEventIds:['copy-a']}).cancelled, 0);
+assert.equal(JSON.stringify([state.orders, profiles]), previousBooks);
+const newVisit = {...row, orderId:'NEW', sourceEventId:'new-visit'};
+const added = guarded([newVisit, {...newVisit, orderId:'new', sourceEventId:'another-copy'}], {
+  persist:ids => assert.deepEqual(Array.from(ids), ['gcal_new-visit'])
+});
+assert.equal(added.merged, 1);
+assert.equal(added.skipped, 1);
+assert.equal(guarded([{...newVisit,amount:750}]).updated, 1);
+assert.equal(state.orders.at(-1).amount, 750);
+assert.equal(guarded([], {quarantinedEventIds:['new-visit']}).cancelled, 1);
+assert.equal(guarded([{...newVisit,sourceEventId:'replacement-visit'}]).unchanged, 1);
+assert.equal(state.orders.at(-1).syncStatus,'cancelled');
+assert.equal(oldBooked.amount, 600);
+assert.equal(JSON.stringify([state.orders.slice(0, 3), profiles]), previousBooks);
+// Backends that haven't switched calendar sources keep their existing behavior.
+assert.equal(run([{...row, sourceEventId:'relinked', amount:900}]).updated, 1);
+assert.equal(oldBooked.sourceEventId, 'relinked');
+assert.equal(oldBooked.amount, 900);
+console.log('replacement calendar preserves prior orders, cancellations and prepaid identities');
