@@ -26,16 +26,33 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.10-calendar-guard-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-studio-2">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.10-calendar-guard-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.20-studio-2"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.10-calendar-guard-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-studio-2">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
+    <dialog ref="studioDialog" class="studio-dialog" :aria-label="studioMode" @close="!$event.target.open && (studioMode='')" @click.self="$refs.studioDialog.close()">
+      <div v-if="studioMode">
+        <div class="studio-line"><strong>{{ studioMode }}</strong>
+          <button @click="cycleTheme">外觀 · {{ {system:'跟隨系統',light:'淺色',dark:'深色'}[themeChoice] }}</button>
+          <button @click="$refs.studioDialog.close()" aria-label="關閉">×</button>
+        </div>
+        <input ref="studioInput" v-model="studioQuery" aria-label="搜尋項目" autocomplete="off"
+          :placeholder="studioMode==='搜尋'?'顧客、服務、Order ID、支出、庫存或頁面':'輸入名稱篩選'"
+          @input="studioIndex=0" @keydown.down.prevent="studioMove(1)" @keydown.up.prevent="studioMove(-1)" @keydown.enter.prevent="studioPick(studioResults[studioIndex])">
+        <div class="studio-list">
+          <button v-for="(r,i) in studioResults" :key="i" :data-selected="i===studioIndex" @click="studioPick(r)">
+            <small>{{ r.group }}</small><span>{{ r.label }}</span><small>{{ r.detail }}</small>
+          </button>
+          <p v-if="!studioResults.length">找不到符合的項目</p>
+        </div>
+      </div>
+    </dialog>
 
     <!-- Supabase owner login (only enforced after Render enables REQUIRE_AUTH) -->
     <transition name="fade">
@@ -68,7 +85,7 @@
       <div class="mobile-header-content hidden max-w-7xl mx-auto">
         <div class="mobile-header-brand">
           <img src="/icons/momo-logo-mark.png" alt="摸摸頭 logo" class="momo-header-logo mobile-header-logo w-7 h-7 shrink-0 object-cover">
-          <h1 class="text-sm font-black text-slate-800 truncate">摸摸頭</h1>
+          <button class="studio-find" aria-label="全域搜尋" @click="openStudio('搜尋')"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
         </div>
         <div class="mobile-header-controls">
           <div class="momo-header-pill mobile-month-selector flex items-center px-0.5">
@@ -97,6 +114,8 @@
       </div>
 
       <div class="desktop-header-content max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-4">
+        <button class="studio-tablet" @click="openStudio('搜尋')">搜尋</button>
+        <button class="studio-tablet" @click="openStudio('快速新增')">＋</button>
         <!-- Brand -->
         <div class="desktop-header-brand flex items-center gap-2">
           <img src="/icons/momo-logo-mark.png" alt="摸摸頭 logo" class="momo-header-logo desktop-header-logo w-9 h-9 object-cover select-none">
@@ -2909,6 +2928,12 @@
             </div>
           </div>
           <!-- Report header -->
+          <section v-if="reportViewMode==='monthly' && studioComparison" class="studio-compare">
+            <strong>{{ studioComparison.caption }}</strong>
+            <div><div v-for="m in studioComparison.rows" :key="m.label">
+              <small>{{ m.label }}</small><b>{{ m.value }}</b><small>上月 {{ m.previous }} · {{ m.delta }}</small>
+            </div></div>
+          </section>
           <section v-if="reportViewMode === 'annual'" class="report-panel report-overview-panel report-annual-panel momo-surface momo-page-overview bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
             <div class="report-panel-header report-overview-header momo-section-header momo-page-overview-header px-4 py-4 sm:px-6 flex items-center justify-between gap-3 border-b border-slate-100">
               <div class="momo-page-overview-copy min-w-0">
@@ -3869,6 +3894,7 @@
         <svg v-else class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 9h16M8 14h3"></path></svg>
         <span class="momo-mobile-nav-label">{{ tab.label }}</span>
       </button>
+      <button class="studio-plus" aria-label="快速新增" @click="openStudio('快速新增')">＋</button>
       <button @click="showMobileMorePages = true; showMobileTools = false"
               class="momo-mobile-nav-button" :class="{ 'is-active': mobileMoreActive }"
               aria-haspopup="dialog" :aria-expanded="showMobileMorePages ? 'true' : 'false'">
@@ -3922,9 +3948,17 @@
 
     <!-- Desktop full navigation -->
     <nav class="desktop-full-nav glass-panel fixed floating-nav z-40 hidden sm:grid gap-1 py-2 px-2" :style="{ gridTemplateColumns: `repeat(${navTabs.length + 1}, minmax(0, 1fr))` }" aria-label="全部頁面">
-      <button v-for="tab in navTabs" :key="tab.id" @click="activeTab = tab.id"
+      <div class="studio-rail">
+        <button @click="railSmall=!railSmall" :aria-label="railSmall?'展開側欄':'收合側欄'"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/></svg><span>momohair</span></button>
+        <button class="studio-solid" @click="openStudio('快速新增')" aria-label="快速新增">＋<span>快速新增</span></button>
+        <button @click="openStudio('搜尋')" aria-label="全域搜尋"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>搜尋　⌘ / Ctrl K</span></button>
+      </div>
+      <button v-for="tab in navTabs" :key="tab.id" @click="activeTab = tab.id" :aria-label="tab.label" :title="tab.label" :aria-current="activeTab===tab.id?'page':null"
               class="relative h-9 min-h-9 rounded-full px-0 text-[11px] font-black transition-all"
               :class="activeTab === tab.id ? 'text-slate-900' : 'text-slate-400 hover:text-slate-600'">
+        <svg class="studio-symbol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <path :d="({dashboard:'M3 10l9-7 9 7v11H3z',orders:'M5 3h14v18l-4-2-3 2-3-2-4 2zM9 8h6M9 12h5',expenses:'M3 5h18v14H3zM3 10h18M7 15h4',inventory:'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10',crm:'M4 21a8 8 0 0 1 16 0M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0',report:'M4 4v16h17M9 15v-4M14 15V5M19 15V8',safety:'M12 2l9 4q0 12-9 16Q3 18 3 6zM8 12l3 3 5-6'})[tab.id]"/>
+        </svg>
         <span class="block truncate">{{ tab.label }}</span>
         <span class="tab-active-indicator hidden absolute left-1/2 -translate-x-1/2 bottom-0.5 w-3 h-0.5 rounded-full bg-slate-900"
               :class="activeTab === tab.id ? 'opacity-100' : 'opacity-0'"></span>
@@ -4297,9 +4331,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.10-calendar-guard-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.20-studio-2"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.10-calendar-guard-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.20-studio-2"></script>
 </body>
 </html>

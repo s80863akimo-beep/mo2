@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.10-calendar-guard-1';
+    const APP_VERSION = '2026.12.20-studio-2';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -107,6 +107,149 @@
     };
 
     const momoApp = createApp({
+      mixins: [{
+        data() {
+          return { railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
+        },
+        mounted() {
+          this._scheme = window.matchMedia('(prefers-color-scheme: dark)');
+          this.updateScheme();
+          this.$watch('studioDark', dark => document.getElementById('app').classList.toggle('studio-dark',dark), {immediate:true});
+          this.$watch('railSmall', small => document.getElementById('app').classList.toggle('rail-small',small));
+          this._scheme.addEventListener?.('change', this.updateScheme);
+          try { this.themeChoice = localStorage.getItem('momo_ui_theme') || 'system'; } catch {}
+          window.addEventListener('keydown',this.studioShortcut);
+        },
+        beforeUnmount() {
+          window.removeEventListener('keydown',this.studioShortcut);
+          this._scheme?.removeEventListener?.('change',this.updateScheme);
+        },
+        watch: {
+          showAuthSheet(value) { if (value) this.$refs.studioDialog?.close(); }
+        },
+        computed: {
+          studioDark() { return this.themeChoice === 'system' ? this.systemDark : this.themeChoice === 'dark'; },
+          studioResults() {
+            if (!this.studioMode) return [];
+            const q = this.studioQuery.trim().toLowerCase();
+            const rows = [];
+            const collect = (kind, group, items, title, extra = () => '') => {
+              let count = 0;
+              for (const item of items) {
+                const label = title(item), detail = extra(item);
+                if (!String(label + ' ' + detail).toLowerCase().includes(q)) continue;
+                rows.push({kind,group,item,label,detail});
+                if (++count >= 10) break;
+              }
+            };
+            if (this.studioMode === '儲值') {
+              collect('topup','顧客',this.crmList,c=>c.name);
+            } else if (this.studioMode === '快速新增') {
+              collect('add','新增',['業績','支出','儲值','庫存','顧客（記業績時建立）'],s=>s);
+            } else {
+              collect('page','頁面',this.navTabs,t=>t.label);
+              if (q) {
+                collect('customer','顧客',this.crmList,c=>c.name);
+                collect('order','業績',this.accountingOrders,o=>[o.customerName,o.serviceName].join(' '),o=>[o.date,o.orderId || o.id].join(' '));
+                collect('expense','支出',this.expenses,e=>[e.category,e.notes].join(' '),e=>e.date);
+                collect('stock','庫存',this.inventory,i=>i.name,i=>i.notes || '');
+              }
+            }
+            return rows;
+          },
+          studioComparison() {
+            const prefix = this.selectedYear + '-' + this.selectedMonth;
+            const today = new Date().toLocaleDateString('sv-SE');
+            if (this.selectedMonth === 'All' || prefix > today.slice(0,7)) return null;
+            const prev = new Date(+this.selectedYear,+this.selectedMonth-2,1).toLocaleDateString('sv-SE').slice(0,7);
+            const cutoff = prefix === today.slice(0,7) ? today.slice(8) : '31';
+            const values = month => {
+              const orders = this.ordersForSettlementPeriod(month).filter(o=>o.date.slice(8)<=cutoff);
+              const days = this.settlementRowsForPeriod(month,orders,this.expensesForSettlementPeriod(month)).filter(d=>d.date.slice(8)<=cutoff);
+              const services = orders.filter(o=>o.paymentMethod!=='儲值進帳' && !this.isCorrectionSlip(o));
+              const revenue = days.reduce((s,d)=>s+d.serviceRevenue,0);
+              const count = days.reduce((s,d)=>s+d.serviceOrdersCount,0);
+              const attendance = this.summarizeSettlementAttendance(services,days);
+              const time = this.buildYieldSummary(this.buildServiceYieldRows(services),services);
+              return [revenue,attendance.count,count ? Math.round(revenue/count) : null,time.effectiveHours ? time.average : null];
+            };
+            const a = values(prefix), b = values(prev);
+            return { caption: prefix+' 對比 '+prev+(cutoff==='31'?' · 整月':' · 各月至 '+cutoff+' 日或月底'),
+              rows:['營業額','來店人數','平均每筆','每小時產值'].map((label,i)=>({
+                label, value:a[i]?.toLocaleString() ?? '—', previous:b[i]?.toLocaleString() ?? '—',
+                delta:b[i]>0 && a[i]!=null ? new Intl.NumberFormat('zh-TW',{style:'percent',signDisplay:'exceptZero',maximumFractionDigits:1}).format((a[i]-b[i])/b[i]) : '—'
+              })) };
+          }
+        },
+        methods: {
+          updateScheme() { this.systemDark = this._scheme.matches; },
+          cycleTheme() {
+            this.themeChoice = ({system:'light',light:'dark',dark:'system'})[this.themeChoice] || 'system';
+            try { localStorage.setItem('momo_ui_theme',this.themeChoice); } catch {}
+          },
+          studioShortcut(e) {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') {
+              e.preventDefault();
+              this.openStudio('搜尋');
+            }
+          },
+          openStudio(mode) {
+            if ((this.showAuthSheet && !this.localQaRoute) || this.cloudConflict || document.querySelector('.momo-dialog-overlay:not([style*="display: none"])')) return;
+            this.studioMode = mode;
+            this.studioQuery = '';
+            this.studioIndex = 0;
+            this.$refs.studioDialog.showModal();
+            this.$nextTick(()=>this.$refs.studioInput?.focus());
+          },
+          studioMove(n) {
+            this.studioIndex = Math.max(0,Math.min(this.studioResults.length-1,this.studioIndex+n));
+            this.$refs.studioDialog.querySelector('[data-selected="true"]')?.blur();
+            this.$nextTick(()=>this.$refs.studioDialog.querySelector('[data-selected="true"]')?.scrollIntoView({block:'nearest'}));
+          },
+          studioPick(row) {
+            if (!row) return;
+            const {kind,item} = row;
+            if (item==='儲值') return this.openStudio('儲值');
+            this.$refs.studioDialog.close();
+            if (kind==='customer') return this.goToCustomerCRM(item.id);
+            if (kind==='page') this.activeTab=item.id;
+            if (kind==='topup' || kind==='add') {
+              if (item==='支出') {
+                this.activeTab='expenses';
+                if (this.newExpenseDraftDirty) this.showExpenseForm=true;
+                else this.openExpenseFormForToday();
+              }
+              else if (item==='庫存') { this.activeTab='inventory'; this.showInventoryForm=true; }
+              else if (kind==='topup' && !this.newOrderDraftDirty) this.startPrepaidForCustomer(item);
+              else {
+                this.activeTab='orders';
+                this.openOrdersAddForm();
+                if (this.newOrderDraftDirty) this.showToast('請先完成目前的業績草稿','info');
+              }
+            }
+            if (kind==='expense' || kind==='order') {
+              [this.selectedYear,this.selectedMonth]=item.date.split('-');
+              if (kind==='expense') {
+                this.activeTab='expenses';
+                this.expenseFilterCategory=item.category || 'All';
+                this.expenseSearchQuery=item.notes || '';
+              } else {
+                this.activeTab='orders';
+                this.ordersCustomerHistoryId=null;
+                this.clearOrdersFilters();
+                this.ordersSearchQuery=String(item.id);
+                this.collapsedOrderDates={};
+              }
+            }
+            if (kind==='stock') {
+              this.activeTab='inventory';
+              this.inventoryFilterMode='all';
+              this.inventorySearchQuery=item.name;
+            }
+            this.scrollToTopForNavigation();
+          }
+        }
+      }],
       data() {
         // Init filters
         const todayStr = new Date().toLocaleDateString('sv-SE');
@@ -1474,7 +1617,7 @@
           return this.periodOrders.filter(o => {
             const query = String(this.ordersSearchQuery || '').toLowerCase();
             const searchableName = MomoCore.customerTitle(o.customerName);
-            const nameMatch = !query || `${o.customerName || ''} ${searchableName} ${o.serviceName || ''}`.toLowerCase().includes(query);
+            const nameMatch = !query || `${o.id} ${o.orderId || ''} ${o.customerName || ''} ${searchableName} ${o.serviceName || ''}`.toLowerCase().includes(query);
             const cat = o.category || this.classifyCategory(o.serviceName);
             const catMatch   = this.ordersFilterCategory === 'All' || cat === this.ordersFilterCategory;
             const payMatch   = this.ordersFilterPayment  === 'All' || o.paymentMethod === this.ordersFilterPayment;
