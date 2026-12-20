@@ -58,6 +58,7 @@ const legacyLedger = [
       await page.locator('dialog').getByText('儲值',{exact:true}).click();
       await page.locator('dialog input[placeholder="輸入名稱篩選"]').waitFor();
       await page.keyboard.press('Escape');
+      await page.locator('dialog').waitFor({state:'hidden'});
       await page.keyboard.press('Control+k');
       const paletteInput = page.locator('dialog input');
       await paletteInput.fill('fixture');

@@ -194,7 +194,8 @@
             }
           },
           openStudio(mode) {
-            if ((this.showAuthSheet && !this.localQaRoute) || this.cloudConflict || document.querySelector('.momo-dialog-overlay:not([style*="display: none"])')) return;
+            if (!this.localQaRoute && (this.authLoading || this.showAuthSheet || (this.authConfig.required && !this.authUser))) return;
+            if (this.cloudConflict || document.querySelector('.momo-dialog-overlay:not([style*="display: none"])')) return;
             this.studioMode = mode;
             this.studioQuery = '';
             this.studioIndex = 0;

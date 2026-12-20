@@ -178,6 +178,11 @@
                   </div>
                   <div class="momo-settings-body momo-settings-body--menu">
                     <div class="momo-settings-section-label">常用設定</div>
+                    <button class="momo-settings-row" type="button" @click="cycleTheme">
+                <span aria-hidden="true">◐</span>
+                <span class="momo-settings-copy"><span class="momo-settings-title">外觀</span></span>
+                <span class="momo-settings-value">{{ {system:'跟隨系統',light:'淺色',dark:'深色'}[themeChoice] }}</span>
+              </button>
                     <div class="momo-settings-group">
                     <button @click="showDataTools = false; openServiceConfigModal()" class="momo-settings-row" type="button">
                       <span class="momo-settings-icon" aria-hidden="true"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="6" cy="7" r="3"></circle><circle cx="6" cy="17" r="3"></circle><path stroke-linecap="round" stroke-linejoin="round" d="M8.7 8.4 20 3M8.7 15.6 20 21M8.7 8.4 12 10"></path></svg></span>
@@ -266,6 +271,11 @@
 
           <div class="momo-settings-body">
             <div class="momo-settings-section-label">常用設定</div>
+            <button class="momo-settings-row" type="button" @click="cycleTheme">
+                <span aria-hidden="true">◐</span>
+                <span class="momo-settings-copy"><span class="momo-settings-title">外觀</span></span>
+                <span class="momo-settings-value">{{ {system:'跟隨系統',light:'淺色',dark:'深色'}[themeChoice] }}</span>
+              </button>
             <div class="momo-settings-group">
               <button @click="showMobileTools = false; openServiceConfigModal()" class="momo-settings-row" type="button">
                 <span class="momo-settings-icon" aria-hidden="true"><svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="6" cy="7" r="3"></circle><circle cx="6" cy="17" r="3"></circle><path stroke-linecap="round" stroke-linejoin="round" d="M8.7 8.4 20 3M8.7 15.6 20 21M8.7 8.4 12 10"></path></svg></span>
