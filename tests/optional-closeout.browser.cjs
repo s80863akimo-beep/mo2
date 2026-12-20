@@ -45,6 +45,37 @@ const legacyLedger = [
       });
       await page.goto('http://localhost/');
       await page.waitForFunction(() => !!window.__MOMO_QA_APP__);
+      const beforeStudio = await page.evaluate(()=>[localStorage.momo_orders,localStorage.momo_expenses]);
+      const initialPeriod = await page.evaluate(()=> {
+        const {selectedYear,selectedMonth}=window.__MOMO_QA_APP__;
+        return {selectedYear,selectedMonth};
+      });
+      if (width >= 960) {
+        await page.getByRole('button',{name:'收合側欄'}).click();
+        await page.getByRole('button',{name:'展開側欄'}).click();
+      }
+      await page.getByRole('button',{name:'快速新增',exact:true}).click();
+      await page.locator('dialog').getByText('儲值',{exact:true}).click();
+      await page.locator('dialog input[placeholder="輸入名稱篩選"]').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('dialog').waitFor({state:'hidden'});
+      await page.keyboard.press('Control+k');
+      const paletteInput = page.locator('dialog input');
+      await paletteInput.fill('fixture');
+      await paletteInput.press('Enter');
+      await page.locator('.orders-ledger-toolbar').waitFor();
+      assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.filteredOrders.length),1);
+      await page.emulateMedia({colorScheme:'dark'});
+      await page.locator('#app.studio-dark').waitFor();
+      await page.evaluate(()=>{window.__MOMO_QA_APP__.activeTab='report';});
+      await page.locator('.studio-compare').getByText('600',{exact:true}).first().waitFor();
+      for (const selector of ['.report-operations-metric','.studio-compare']) {
+        const color = await page.locator(selector).first().evaluate(el=>getComputedStyle(el).backgroundColor);
+        assert.match(color,/^rgb\((32|23),/);
+      }
+      await page.emulateMedia({colorScheme:'light'});
+      await page.evaluate(period=>{const app=window.__MOMO_QA_APP__;app.clearOrdersFilters();Object.assign(app,period,{activeTab:'dashboard'});},initialPeriod);
+      assert.deepEqual(await page.evaluate(()=>[localStorage.momo_orders,localStorage.momo_expenses]),beforeStudio);
       const home = page.locator('.momo-dashboard-page');
       assert.doesNotMatch(await home.innerText(), /待打烊|去打烊|尚未打烊|完成打烊|每日打烊對帳/);
       await home.getByRole('heading', { name: '工作室近況' }).waitFor();
