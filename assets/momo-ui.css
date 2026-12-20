@@ -10376,3 +10376,17 @@ html { scroll-padding-block:86px 100px }
  .studio-totals {grid-template-columns:repeat(3,minmax(0,1fr))}
  #app .momo-dashboard-page {align-content:start; align-items:start}
 }
+#app main .stock-full-name {white-space:normal!important;overflow-wrap:anywhere;line-height:1.45;overflow:visible!important}
+#app main .inventory-mobile-summary {height:auto!important;align-items:flex-start}
+#app .storage-details summary {cursor:pointer;min-height:40px;font-size:14px;font-weight:600}
+#app .daily-form-body .daily-form-label {font-size:13px!important;color:var(--sub)!important}
+#app .daily-form-body input[placeholder="金額"] {font-size:21px!important;font-variant-numeric:tabular-nums}
+#app .daily-form-body .expense-form-templates {border:none!important;padding:6px 0!important;background:transparent!important}
+body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!important}
+@media(max-width:767px){
+ #app .momo-list-page .inventory-mobile-product {flex:1}
+ #app .inventory-mobile-product .inventory-product-icon {display:none}
+ #app .momo-list-page .inventory-mobile-product .truncate,#app .momo-safety-page .text-xs {font-size:13px!important}
+ #app .daily-form-body :is(select,input) {font-size:16px!important}
+ #app .inventory-mobile-item .inventory-mobile-summary {gap:6px}
+}
