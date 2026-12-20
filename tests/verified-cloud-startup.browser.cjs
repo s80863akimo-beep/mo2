@@ -121,7 +121,8 @@ let revision='00000000-0000-4000-a000-000000000001', markerUnavailable=false, al
     await page.reload();
     await ready();
     assert.deepEqual(businessReads(),[]);
-    assert.deepEqual(reads.filter(name=>name!=='data_backups'),['auth','momo_cloud_sync_markers']);
+    // Fixed settings have a separate revision, not part of the accounting snapshot.
+    assert.deepEqual(reads.filter(name=>name!=='data_backups').sort(),['auth','fixed_expense_settings','momo_cloud_sync_markers']);
     assert.deepEqual(await page.evaluate(()=>{
       const app=window.__MOMO_QA_APP__;
       return {amount:app.orders[0].amount,same:localStorage.getItem('momo_orders'),version:app.cloudBaseline.orders['fixture-order'].version,
