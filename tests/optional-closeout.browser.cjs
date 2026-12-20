@@ -56,6 +56,12 @@ const legacyLedger = [
       await homeDays.getByText('8 天',{exact:true}).waitFor();
       assert.deepEqual(await homeDays.locator('b').allTextContents(),['1 天','8 天','NT$ 600']);
       const chartOutput=page.locator('.trend-controls output');
+      const points=await page.locator('.studio-bars i').evaluateAll(bars=>bars.map(bar=>bar.getBoundingClientRect().left+bar.offsetWidth/2));
+      const plot=await page.locator('.studio-bars').boundingBox();
+      for(const day of [29,30,3,2]) {
+        await page.mouse.click(points[day-1],plot.y+plot.height/2);
+        assert.equal(await page.locator('.studio-bars input').inputValue(),String(day-1));
+      }
       assert.match(await chartOutput.innerText(),/2 日 · NT\$ 600 · 1 筆/);
       await page.getByRole('button',{name:'下一格'}).click();
       assert.match(await chartOutput.innerText(),/3 日 · NT\$ 0 · 0 筆/);
@@ -142,6 +148,10 @@ const legacyLedger = [
       });
       await page.getByRole('button',{name:'年度分析',exact:true}).click();
       await page.locator('.report-annual-panel').waitFor();
+      await page.locator('.heat-panel summary').click();
+      await page.locator('.heat-grid button').first().waitFor();
+      assert.equal(await page.locator('.heat-grid button').count(),365);
+      await page.locator('.heat-panel summary').click();
       await page.locator('.report-annual-panel .day-panel summary').click();
       await page.locator('.report-annual-panel .day-row').first().waitFor();
       assert.equal(await page.locator('.report-yield-panel').count(),0);

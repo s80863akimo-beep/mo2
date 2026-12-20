@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.20-studio-5';
+    const APP_VERSION = '2026.12.20-studio-6';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -109,7 +109,7 @@
     const momoApp = createApp({
       mixins: [{
         data() {
-          return { operatingToday:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}), trendIndex:null, searchPage:-1, tabOffsets:{}, locatedOrder:null, railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
+          return { operatingToday:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}), locatedExpense:null, heatOpen:false, heatDate:null, trendIndex:null, searchPage:-1, tabOffsets:{}, locatedOrder:null, railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
         },
         mounted() {
           this._scheme = window.matchMedia('(prefers-color-scheme: dark)');
@@ -129,8 +129,8 @@
           this._scheme?.removeEventListener?.('change',this.updateScheme);
         },
         watch: {
-          selectedMonth() { this.trendIndex=null; },
-          selectedYear() { this.trendIndex=null; },
+          selectedMonth() { this.trendIndex=null; this.releaseExpenseMatch(); },
+          selectedYear() { this.trendIndex=null; this.heatDate=null; this.releaseExpenseMatch(); },
           showAuthSheet(value) { if (value) this.$refs.studioDialog?.close(); }
         },
         computed: {
@@ -180,6 +180,31 @@
               }
             }
             return rows;
+          },
+          revenueCalendar() {
+            const year = Number(this.selectedYear);
+            const totals = new Map(this.operatingRows.map(r=>[r.date,r.serviceRevenue]));
+            const months = [];
+            const values = [];
+            for(let month=0;month<12;month++) {
+              const first = new Date(Date.UTC(year,month,1));
+              const cells = [];
+              for(let d=1;d<=new Date(Date.UTC(year,month+1,0)).getUTCDate();d++) {
+                const date = new Date(Date.UTC(year,month,d)).toISOString().slice(0,10);
+                const amount = totals.get(date) || 0;
+                const pending = date>this.operatingToday || (date===this.operatingToday && !amount);
+                const text = pending ? (date===this.operatingToday?'今日尚無營收':'未到') :
+                  amount ? 'NT$ '+this.formatNumber(amount) : '休假';
+                cells.push({date,d,amount,pending,text});
+                if (!pending && amount>0) values.push(amount);
+              }
+              months.push({number:month+1,offset:(first.getUTCDay()+6)%7,cells});
+            }
+            const peak = Math.max(1,...values);
+            for(const m of months) for(const cell of m.cells) {
+              cell.level=cell.pending?'pending':cell.amount<0?'loss':Math.ceil(4*cell.amount/peak);
+            }
+            return months;
           },
           operatingRows() {
             // Group once rather than scanning the entire ledger for each date.
@@ -280,6 +305,25 @@
               this.$refs.studioInput?.focus();
             });
           },
+          releaseExpenseMatch() {
+            if (!this.locatedExpense || this.expenseMatch) return;
+            if (this.expenseSearchQuery===this.locatedExpense.label) this.expenseSearchQuery='';
+            this.locatedExpense=null;
+          },
+          pickTrend(event) {
+            const el = event.currentTarget;
+            if (event.type==='pointerdown') {
+              if (event.button!==0) return;
+              el.setPointerCapture(event.pointerId);
+            } else if (!el.hasPointerCapture(event.pointerId)) return;
+            const bars = el.querySelectorAll('i');
+            let distance=Infinity;
+            for (let index=0;index<bars.length;index++) {
+              const rect=bars[index].getBoundingClientRect();
+              const gap=Math.abs(rect.left+rect.width/2-event.clientX);
+              if (gap<distance) { distance=gap; this.trendIndex=index; }
+            }
+          },
           openStudio(mode) {
             if (!this.localQaRoute && (this.authLoading || this.showAuthSheet || (this.authConfig.required && !this.authUser))) return;
             if (this.cloudConflict || document.querySelector('.momo-dialog-overlay:not([style*="display: none"])')) return;
@@ -302,6 +346,8 @@
             this.activeTab = tab;
           },
           restoreListOffset() {
+            if (this.activeTab==='expenses' && this.expenseMatch && !this._returnTab)
+              document.querySelector('[data-expense-match="true"]')?.scrollIntoView({block:'center'});
             if (this._returnTab===this.activeTab) window.scrollTo({top:this.tabOffsets[this.activeTab] || 0,behavior:'instant'});
             this._returnTab=null;
           },
@@ -330,8 +376,14 @@
               [this.selectedYear,this.selectedMonth]=item.date.split('-');
               if (kind==='expense') {
                 this.activeTab='expenses';
-                this.expenseFilterCategory=item.category || 'All';
-                this.expenseSearchQuery=item.notes || '';
+                this.locatedExpense={id:item.id,label:item.date+' · '+(item.notes || item.category)};
+                this.expenseFilterCategory='All';
+                this.expenseSearchQuery=this.locatedExpense.label;
+                this.expenseToolsPanel='';
+                this.collapsedExpenseDates={...this.collapsedExpenseDates,[item.date]:false};
+                this.$nextTick(()=>requestAnimationFrame(()=>{
+                  document.querySelector('[data-expense-match="true"]')?.scrollIntoView({block:'center'});
+                }));
               } else {
                 this.activeTab='orders';
                 this.ordersCustomerHistoryId=null;
@@ -1772,8 +1824,13 @@
             return yearMatch && monthMatch;
           }).sort((a, b) => b.date.localeCompare(a.date));
         },
+        expenseMatch() {
+          return this.locatedExpense && this.expenseSearchQuery===this.locatedExpense.label &&
+            this.periodExpenses.some(e=>e.id===this.locatedExpense.id) ? this.locatedExpense : null;
+        },
         filteredExpenses() {
           const query = this.expenseSearchQuery.trim().toLowerCase();
+          if(this.expenseMatch) return this.periodExpenses.filter(e=>e.id===this.expenseMatch.id);
           return this.periodExpenses.filter(expense => {
             const categoryMatch = this.expenseFilterCategory === 'All' || expense.category === this.expenseFilterCategory;
             const searchMatch = !query
@@ -3489,11 +3546,14 @@
                 || String(item.notes || '').toLowerCase().includes(query);
               const statusMatch = this.inventoryFilterMode === 'all'
                 || (this.inventoryFilterMode === 'low' && this.isInventoryLow(item))
-                || (this.inventoryFilterMode === 'restock' && stock < this.inventorySafetyStock(item))
+                || (this.inventoryFilterMode === 'restock' && (stock===0 || stock < this.inventorySafetyStock(item)))
                 || (this.inventoryFilterMode === 'out' && stock === 0);
               return searchMatch && statusMatch;
             })
             .sort((a, b) => {
+              const priority = item=>Number(item.stock)===0 ? 0 : this.isInventoryLow(item) ? 1 : 2;
+              const rank = priority(a)-priority(b);
+              if(rank) return rank;
               const stockDiff = (Number(a.stock) || 0) - (Number(b.stock) || 0);
               return stockDiff || String(a.name || '').localeCompare(String(b.name || ''), 'zh-Hant');
             });

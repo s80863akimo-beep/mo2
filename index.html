@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-studio-5">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-studio-6">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.20-studio-5"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.20-studio-6"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-studio-5">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-studio-6">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1043,7 +1043,7 @@
                   <output aria-live="polite">{{ trendPoint.label }} · NT$ {{ formatNumber(trendPoint.amount) }} · {{ trendPoint.count }} 筆</output>
                   <button aria-label="下一格" :disabled="trendPoint.index===homeMonthSummary.trend.length-1" @click="trendIndex=trendPoint.index+1">›</button>
                 </div>
-                <div class="studio-bars">
+                <div class="studio-bars" @pointerdown="pickTrend" @pointermove="pickTrend">
                   <i v-for="bar in homeMonthSummary.trend" :key="bar.label" :class="{'is-loss':bar.amount<0,'trend-picked':bar.index===trendPoint.index}" :style="{height:bar.height+'%'}"></i>
                   <input type="range" min="0" :max="homeMonthSummary.trend.length-1" :value="trendPoint.index" @input="trendIndex=Number($event.target.value)" :aria-label="selectedMonth==='All'?'每月營收':'每日營收'" :aria-valuetext="trendPoint.label+'，'+trendPoint.amount+' 元，'+trendPoint.count+' 筆'">
                 </div>
@@ -1812,9 +1812,9 @@
                   </div>
                 </div>
                 <div v-if="expenseToolsPanel === 'filter'" id="expense-tools-filter" class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input type="search" v-model="expenseSearchQuery" aria-label="搜尋支出" placeholder="搜尋備註或分類"
+                  <input type="search" @input="locatedExpense=null" v-model="expenseSearchQuery" aria-label="搜尋支出" placeholder="搜尋備註或分類"
                          class="momo-command-search-input min-h-[38px] w-full px-3 rounded-xl border border-slate-200 text-sm">
-                  <select v-model="expenseFilterCategory" aria-label="支出分類篩選" class="min-h-[38px] w-full px-3 rounded-xl border border-slate-200 bg-white text-sm">
+                  <select @change="if (expenseMatch) { expenseSearchQuery=''; locatedExpense=null; }" v-model="expenseFilterCategory" aria-label="支出分類篩選" class="min-h-[38px] w-full px-3 rounded-xl border border-slate-200 bg-white text-sm">
                     <option value="All">全部分類</option>
                     <option v-for="cat in expenseCategories" :key="cat" :value="cat">{{ cat }}</option>
                   </select>
@@ -1859,7 +1859,7 @@
                 </div>
                 <div v-if="expenseFilterActive" class="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-600">
                   <span>{{ expenseFilterCategory === 'All' ? '全部分類' : expenseFilterCategory }}<template v-if="expenseSearchQuery"> · {{ expenseSearchQuery }}</template> · {{ filteredExpenses.length }} 筆 · 小計 NT$ {{ formatNumber(filteredExpensesTotal) }}</span>
-                  <button type="button" @click="expenseSearchQuery = ''; expenseFilterCategory = 'All'" class="min-h-[34px] px-2 rounded-xl border border-slate-200 bg-white">清除篩選</button>
+                  <button type="button" @click="locatedExpense=null; expenseSearchQuery = ''; expenseFilterCategory = 'All'" class="min-h-[34px] px-2 rounded-xl border border-slate-200 bg-white">清除篩選</button>
                 </div>
               </div>
 
@@ -1901,7 +1901,7 @@
                     <thead><tr class="bg-orange-50/40 text-[10px] font-black text-slate-400"><th class="px-4 py-2 w-[140px]">分類</th><th class="px-4 py-2">備註</th><th class="px-4 py-2 w-[150px] text-right">金額</th><th class="w-12"></th></tr></thead>
                     <tbody class="divide-y divide-orange-50">
                       <template v-for="expense in group.expenses" :key="expense.id">
-                        <tr @click="toggleExpenseEditor(expense.id)" class="expense-table-row cursor-pointer hover:bg-orange-50/30">
+                        <tr :data-expense-match="expenseMatch?.id===expense.id" @click="toggleExpenseEditor(expense.id)" class="expense-table-row cursor-pointer hover:bg-orange-50/30">
                           <td class="px-4 py-3">
                             <span class="expense-category-badge expense-category-tone" :class="'is-' + getExpenseCategoryInfo(expense.category).key">
                               <svg class="expense-category-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use :href="'#expense-category-' + getExpenseCategoryInfo(expense.category).key"></use></svg>
@@ -1941,7 +1941,7 @@
 
                 <!-- Mobile cards -->
                 <div v-else-if="!collapsedExpenseDates[group.date]" class="expense-mobile-list space-y-1.5">
-                  <div v-for="expense in group.expenses" :key="expense.id" class="expense-mobile-card rounded-xl border border-slate-100 bg-white overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
+                  <div v-for="expense in group.expenses" :key="expense.id" :data-expense-match="expenseMatch?.id===expense.id" class="expense-mobile-card rounded-xl border border-slate-100 bg-white overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
                     <button type="button" @click="toggleExpenseEditor(expense.id)" class="expense-mobile-button w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
                       <div class="min-w-0">
                         <div class="flex items-center gap-1.5 min-w-0">
@@ -2044,45 +2044,6 @@
             </div>
           </section>
 
-          <section v-if="inventoryReplenishmentItems.length" class="inventory-replenishment-panel momo-surface bg-white rounded-3xl sm:rounded-4xl border border-orange-50 macaron-shadow overflow-hidden">
-            <div class="inventory-replenishment-header momo-section-header px-5 py-3 border-b border-orange-50 flex items-center justify-between gap-3">
-              <div>
-                <h3 class="font-black text-slate-700 text-sm">補貨清單</h3>
-                <p class="text-[10px] font-bold text-slate-400 mt-0.5">優先處理缺貨與低於安全庫存的品項</p>
-              </div>
-              <button @click="inventoryFilterMode = 'restock'; inventorySearchQuery = ''; $refs.stockDirectory.scrollIntoView({ block: 'center' })"
-                      class="inventory-replenishment-filter min-h-[34px] px-3 rounded-xl bg-amber-50 border border-amber-100 text-amber-700 text-[11px] font-black inline-flex items-center gap-1.5">
-                <svg class="w-3.5 h-3.5" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-status-low"></use></svg>
-                <span>查看待補貨</span>
-              </button>
-            </div>
-            <div class="inventory-replenishment-list grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-              <div v-for="item in inventoryReplenishmentItems.slice(0, 6)" :key="'replenish-' + item.id"
-                   class="inventory-replenishment-item border p-3"
-                   :class="(Number(item.stock) || 0) === 0 ? 'inventory-replenishment-item--out bg-rose-50/70 border-rose-100' : 'inventory-replenishment-item--low bg-amber-50/70 border-amber-100'">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="inventory-replenishment-product flex items-center gap-2 min-w-0">
-                    <span class="inventory-product-icon inventory-status-tone" :class="'is-' + getInventoryStatus(item).key">
-                      <svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-item-package"></use></svg>
-                    </span>
-                    <div class="min-w-0">
-                      <div class="text-sm font-black text-slate-800 truncate">{{ item.name }}</div>
-                      <div class="mt-0.5 text-[10px] font-bold text-slate-500">目前 {{ item.stock || 0 }} 件 · 安全 {{ inventorySafetyStock(item) }} 件</div>
-                    </div>
-                  </div>
-                  <span class="inventory-status-badge momo-status-badge momo-status-tone has-icon inventory-status-tone shrink-0" :class="'is-' + getInventoryStatus(item).key">
-                    <svg class="inventory-status-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use :href="'#inventory-status-' + getInventoryStatus(item).key"></use></svg>
-                    <span>{{ getInventoryStatus(item).label }}</span>
-                  </span>
-                </div>
-                <div class="inventory-stock-meter inventory-status-tone mt-2.5" :class="'is-' + getInventoryStatus(item).key" aria-hidden="true"><span :style="{ width: inventoryStockPercent(item) + '%' }"></span></div>
-                <div class="inventory-replenishment-actions grid grid-cols-3 gap-1.5 mt-3">
-                  <button @click="adjustStock(item, 1)" class="min-h-[34px] rounded-xl bg-white border border-orange-100 text-[11px] font-black text-slate-700">+1</button>
-                  <button @click="adjustStock(item, 3)" class="min-h-[34px] rounded-xl bg-white border border-orange-100 text-[11px] font-black text-slate-700">+3</button>
-                  <button @click="refillInventoryToSafety(item)" class="inventory-refill-button min-h-[34px] rounded-xl bg-slate-900 text-white text-[11px] font-black">補到安全</button>
-                </div>
-              </div>
-            </div>
           </section>
 
           <div>
@@ -2154,6 +2115,7 @@
                       <button v-if="inventorySearchQuery" @click="inventorySearchQuery = ''" class="absolute right-2.5 top-1/2 -translate-y-1/2 min-h-7 w-7 rounded-full text-xs text-slate-400 font-black">✕</button>
                     </div>
                 </div>
+                <button v-if="inventoryReplenishmentItems.length && inventoryFilterMode!=='restock'" class="restock-link" aria-label="查看待補貨" @click="inventoryFilterMode='restock';inventorySearchQuery=''">查看待補貨 · {{ inventoryReplenishmentItems.length }}</button>
                 <div class="inventory-filter-row grid grid-cols-3 gap-1.5">
                   <button v-if="inventoryFilterMode === 'restock'" class="studio-restock-reset" @click="inventoryFilterMode = 'all'">待補貨 · {{ inventoryReplenishmentItems.length }}　清除 ×</button>
                   <button ref="stockDirectory" @click="inventoryFilterMode = 'all'" :class="['is-all', { 'is-active': inventoryFilterMode === 'all' }]" class="inventory-filter-button momo-command-filter-button inventory-status-tone min-h-[34px] rounded-xl border text-[10px] font-black"><svg class="inventory-status-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-item-package"></use></svg><span>全部</span><span class="inventory-filter-count">{{ inventory.length }}</span></button>
@@ -2219,6 +2181,7 @@
                                   class="w-7 h-7 rounded-full bg-white border border-macaron-peach-200 text-slate-700 font-black flex items-center justify-center hover:bg-macaron-peach-50 active:scale-90 shadow-sm jelly-btn">
                             +
                           </button>
+                          <button v-if="item.stock < inventorySafetyStock(item)" :aria-label="item.name+' 庫存加三'" @click="adjustStock(item,3)">+3</button>
                           <button v-if="item.stock < inventorySafetyStock(item)" @click="refillInventoryToSafety(item)" class="h-7 px-2 rounded-full bg-slate-900 text-white text-[10px] font-black jelly-btn">補到安全</button>
                         </div>
                         <div class="inventory-table-stock-meta mt-1.5 flex items-center justify-center gap-2"><span class="text-[9px] font-bold text-slate-400">安全 {{ inventorySafetyStock(item) }} 件</span><div class="inventory-stock-meter inventory-status-tone" :class="'is-' + getInventoryStatus(item).key" aria-hidden="true"><span :style="{ width: inventoryStockPercent(item) + '%' }"></span></div></div>
@@ -2289,6 +2252,7 @@
                       </div>
                     </div>
                     <div v-if="item.stock < inventorySafetyStock(item)" class="studio-refill">
+                      <button type="button" :aria-label="item.name+' 庫存加三'" @click="adjustStock(item,3)">+3</button>
                       <button type="button" @click="refillInventoryToSafety(item)">補到安全量 · {{ inventorySafetyStock(item) }} 件</button>
                     </div>
 
@@ -3005,6 +2969,24 @@
                 <div class="text-[9px] font-bold mt-1 text-slate-400">{{ annualSummary.totalRevenue > 0 && annualSummary.totalExpenses === 0 ? '尚無支出資料' : '淨利 ÷ 營業額' }}</div>
               </div>
             </div>
+            <details class="heat-panel" @toggle="heatOpen=$event.target.open">
+              <summary>年度營業日熱力圖</summary>
+              <template v-if="heatOpen">
+                <p>依每日服務營收分四階，顏色越深代表營收越高。空框為休假，淡色日期尚未計入。</p>
+                <small>點選日期查看營收</small>
+                <div class="heat-year">
+                  <section v-for="m in revenueCalendar" :key="m.number">
+                    <h4>{{ m.number }} 月 <output aria-live="polite">{{ m.cells.find(day=>day.date===heatDate)?.text || '' }}</output></h4>
+                    <div class="heat-grid">
+                      <span v-for="w in '一二三四五六日'" :key="w">{{ w }}</span>
+                      <button v-for="day in m.cells" :key="day.date" :style="{gridColumnStart:day.d===1?m.offset+1:null}"
+                        :data-level="day.level" :disabled="day.pending" :aria-pressed="heatDate===day.date"
+                        :aria-label="day.date+' '+day.text" :title="day.text" @click="heatDate=day.date">{{ day.d }}</button>
+                    </div>
+                  </section>
+                </div>
+              </template>
+            </details>
             <details class="day-panel">
               <summary>每月營業日與休假日 · 營業 {{ operatingYear.reduce((n,m)=>n+m.open,0) }} 天</summary>
               <div class="day-row"><span>月份</span><span>營業</span><span>休假</span><span>日均營收</span><span>日均服務</span></div>
@@ -4389,9 +4371,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.20-studio-5"></script>
+  <script src="/assets/momo-core.js?v=2026.12.20-studio-6"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.20-studio-5"></script>
+  <script src="/assets/momo-app.js?v=2026.12.20-studio-6"></script>
 </body>
 </html>

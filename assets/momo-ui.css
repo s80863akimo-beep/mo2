@@ -10132,14 +10132,14 @@
   --paper:#202123; --wash:#171819; --ink:#f4f4f5; --sub:#bcbec1; --line:#414244; --hover:#343537;
 }
 body:has(.studio-dark) { background:#202123!important }
-#app.studio-dark :is(main,.momo-app-header,.momo-dialog,.ios-sheet) :is(div,section,article,button,label,details,header,footer,aside,summary,form,ul,li):not([style*="background"]):not([class*="chart"]):not([class*="bar"]):not([class*="bg-slate-900"]):not(.is-active):not(.studio-upload):not(.momo-dialog-overlay):not(.fixed):not(.momo-command-primary):not(.momo-empty-action--primary):not(.momo-primary-actions button:first-child):not(.crm-filter-button[aria-pressed=true]):not(.crm-view-tab.bg-white) {
+#app.studio-dark :is(main,.momo-app-header,.momo-dialog,.ios-sheet) :is(div,section,article,button,label,details,header,footer,aside,summary,form,ul,li):not([style*="background"]):not([class*="chart"]):not([class*="bar"]):not([class*="bg-slate-900"]):not(.is-active):not(.studio-upload):not(.momo-dialog-overlay):not(.fixed):not(.momo-command-primary):not(.momo-empty-action--primary):not(.momo-primary-actions button:first-child):not(.crm-filter-button[aria-pressed=true]):not(.crm-view-tab.bg-white):not([data-level]) {
   background-color:var(--paper)!important; background-image:none!important; border-color:var(--line)!important; color:var(--ink)!important;
 }
 #app.studio-dark :is(main,.momo-app-header,.momo-dialog) :is(.orders-ledger-toolbar,.report-operations-metric,.momo-header-icon-button,.mobile-month-label,.mobile-month-nav-button,.safety-maintenance-summary,.orders-mobile-button,.report-view-switcher) {
   background:var(--wash)!important; color:var(--ink)!important; border-color:var(--line)!important;
 }
 #app.studio-dark main .momo-primary-actions button:first-child,
-#app.studio-dark main button[aria-pressed=true]:not(.mobile-tools-button) {
+#app.studio-dark main button[aria-pressed=true]:not(.mobile-tools-button):not([data-level]) {
   background:var(--ink)!important; color:var(--paper)!important;
 }
 #app.studio-dark main :is(.is-loss,.is-low,.text-rose-600,.text-rose-700,button.text-red-600) { color:#ffa1a8!important }
@@ -10225,6 +10225,39 @@ body:has(.studio-dark) { background:#202123!important }
 .studio-bars { display:flex; align-items:end; height:42px; gap:3px; margin-top:6px }
 .studio-bars i { flex:1; min-height:2px; background:var(--sub); border-radius:3px }
 .studio-bars i.is-loss { background:#dc5252 }
+
+#app .studio-bars { touch-action:pan-y; cursor:crosshair; user-select:none }
+#app .studio-bars input { pointer-events:none }
+#app .restock-link,.heat-panel summary { display:flex; align-items:center; min-height:44px; font-size:14px; cursor:pointer; color:var(--ink)!important }
+.heat-panel { padding:4px 16px; border-block:1px solid var(--line) }
+.heat-panel summary::after { content:'＋'; margin-left:auto }
+.heat-panel[open] summary::after { content:'−' }
+.heat-panel p,.heat-panel output { font-size:13px; line-height:1.6 }
+.heat-panel h4 { display:flex; justify-content:space-between; color:var(--ink) }
+.heat-panel output { font-weight:600; color:var(--ink) }
+.heat-year { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:24px; padding:8px 0 20px }
+.heat-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; text-align:center; font-size:13px; margin-top:8px }
+#app .heat-grid button[data-level] { min-height:34px; border-radius:6px!important; border:1px solid var(--line)!important; background:var(--paper)!important; color:var(--ink)!important }
+#app .heat-grid button[data-level="pending"] { opacity:.45; border-color:transparent!important }
+#app .heat-grid button[data-level="1"] { background:#e3e3e5!important;color:#171717!important }
+#app .heat-grid button[data-level="2"] { background:#b5b6b9!important;color:#151515!important }
+#app .heat-grid button[data-level="3"] { background:#626367!important;color:white!important }
+#app .heat-grid button[data-level="4"] { background:#171719!important;color:white!important }
+#app .heat-grid button[data-level="loss"] { color:#e65757!important }
+#app .heat-grid button[aria-pressed=true] { outline:2px solid var(--ink); outline-offset:1px }
+#app main :is(.orders-day-total,.expense-day-total,.studio-stock-more,.expense-mobile-amount,.orders-mobile-amount,.inventory-table-stock-meta span) { color:var(--ink)!important; font-variant-numeric:tabular-nums; font-size:14px!important }
+#app main :is(.orders-day-header,.expense-day-header,.ledger-date-badge,.ledger-weekday-badge,.expense-category-badge) { background:var(--wash)!important; color:var(--ink)!important; border-color:var(--line)!important; box-shadow:none!important }
+#app main :is(.ledger-date-badge,.ledger-weekday-badge,.expense-category-badge,.studio-stock-more,.orders-mobile-service-name) { font-size:12px!important }
+#app main :is(.orders-day-header,.expense-day-header)::before { display:none!important }
+#app main :is(.orders-mobile-card,.expense-mobile-card,.inventory-mobile-item) { margin-top:0!important; padding-block:3px }
+#app main :is(.expense-mobile-button,.orders-mobile-button) { min-height:60px; padding-inline:10px!important }
+#app main [data-expense-match=true] { outline:2px solid var(--sub); outline-offset:-2px }
+#app .studio-refill { display:flex; gap:8px }
+#app .studio-refill button { min-height:44px; min-width:48px; font-size:13px }
+#app .studio-refill button:first-child { width:54px!important }
+#app .inventory-stock-controls { flex-wrap:wrap }
+#app.studio-dark .heat-grid button[data-level="0"] { background:transparent!important; border:1px dashed #858585!important }
+
 
 #app .studio-bars { position:relative; height:58px; gap:2px }
 #app .studio-bars input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; margin:0; padding:0 }
