@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.20-salary-2';
+    const APP_VERSION = '2026.12.20-studio-3';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -123,7 +123,9 @@
           return snapshot.rules.filter(r=>!this.fixedRules.some(x=>x.id===r.id || key(x.name)===key(r.name)));
         },
         currentFixedRules(){ return this.fixedRules.filter(r=>!r.end || r.end>=this.fixedMonth); },
-        fixedSkipped(){ return this.salaryProjection.skipped.filter(s=>s.month.startsWith(this.cloudOrdersPeriod.slice(0,-1))); }
+        fixedSkipped(){ return this.salaryProjection.skipped.filter(s=>s.month.startsWith(this.cloudOrdersPeriod.slice(0,-1))); },
+        costStatus(){return this.costWarning(this.reportSettlementPrefix);},
+        annualCostStatus(){return this.costWarning(String(this.selectedYear));}
       },
       watch:{
         'authUser.id':function(){ this.changeFixedOwner(); },
@@ -143,6 +145,22 @@
         document.removeEventListener('visibilitychange',this.refreshFixed);
       },
       methods:{
+        editableFixed(e){
+          return e.accruedFixed && e.date.startsWith(this.fixedMonth) && this.currentFixedRules.find(r=>'fixed:'+r.id+':'+this.fixedMonth===e.id);
+        },
+        async openFixedCost(e){
+          const rule=this.editableFixed(e);
+          if(!rule) return;
+          this.expenseToolsPanel='more';
+          await this.$nextTick();
+          const panel=document.querySelector('details.fixed-manager');
+          if(panel){panel.open=true; this.editFixed(rule);}
+        },
+        costWarning(prefix){
+          const review=this.salaryProjection.skipped.some(s=>s.review && s.month.startsWith(prefix));
+          const pending=this.fixedPending && (prefix.length===4?prefix>='2026':prefix>='2026-12');
+          return [review?'同名支出待核對':'',pending?'淨利暫估':''].filter(Boolean).join(' · ');
+        },
         changeFixedOwner(){
           const owner=this.authUser?.id || '';
           if(owner===this.fixedOwner) return;
@@ -391,7 +409,7 @@
               return [revenue,attendance.count,count ? Math.round(revenue/count) : null,time.effectiveHours ? time.average : null];
             };
             const a = values(prefix), b = values(prev);
-            return { caption: prefix+' 對比 '+prev+(cutoff==='31'?' · 整月':' · 各月至 '+cutoff+' 日或月底'),
+            return { delta:(a[0]<b[0]?'−':'+')+'NT$ '+this.formatNumber(Math.abs(a[0]-b[0])), caption: prefix+' 對比 '+prev+(cutoff==='31'?' · 整月':' · 各月至 '+cutoff+' 日或月底'),
               changes:Object.fromEntries(['revenue','orders','ticket','hourly'].map((key,i)=>[key,
                 b[i]>0 && a[i]!=null ? new Intl.NumberFormat('zh-TW',{style:'percent',signDisplay:'exceptZero',maximumFractionDigits:1}).format((a[i]-b[i])/b[i]) : ''
               ])) };
@@ -2708,6 +2726,7 @@
           const list = this.crmList;
           const count = key => list.filter(c => c.returnGroup === key).length;
           return [
+            ...[['first','初次來店'],['returned','已回流']].map(([key,label])=>({key,label,filter:key,count:count(key),tone:'info',detail:key==='first'?'首次到店':'已來店兩天'})),
             { key: 'stable', filter: 'stable', label: '穩定回流', count: count('stable'), tone: 'ok', detail: '仍在常見週期內' },
             { key: 'upcoming', filter: 'upcoming', label: '快到週期', count: count('upcoming'), tone: 'info', detail: '接近常見整理週期' },
             { key: 'overdue', filter: 'overdue', label: '超過週期', count: count('overdue'), tone: 'warn', detail: '已超過服務週期' },
@@ -2717,7 +2736,7 @@
           ];
         },
         crmReturnMatrix() {
-          const list = this.crmList.filter(c => c.count > 0);
+          const list = this.crmList.filter(c => c.count > 0 && !['first','returned'].includes(c.returnGroup));
           const active = customer => ['stable','upcoming'].includes(customer.returnGroup);
           const matrix = [
             {
@@ -2852,6 +2871,7 @@
               effectiveMinutesTotal: 0,
               effectiveMinutesCount: 0,
               timedAmountTotal: 0,
+              visitDates:new Set(),
               recentOrders: []
             };
           });
@@ -2877,6 +2897,7 @@
                 if (!record.lastDate || o.date > record.lastDate) record.lastDate = o.date;
                 if (!record.firstDate || o.date < record.firstDate) record.firstDate = o.date;
                 record.count += 1;
+                record.visitDates.add(o.date);
                 record.serviceMap[serviceName] = (record.serviceMap[serviceName] || 0) + 1;
                 record.serviceAmountMap[serviceName] = (record.serviceAmountMap[serviceName] || 0) + amount;
                 if (!record.serviceLastDateMap[serviceName] || o.date > record.serviceLastDateMap[serviceName]) {
@@ -2977,7 +2998,7 @@
             const spendTrend = MomoCore.calculateCrmSpendTrend(recentOrders);
             const visitPaceTrend = MomoCore.calculateCrmVisitPaceTrend(recentOrders);
             const returnStatus = this.getCustomerReturnStatus({
-              count: cust.count,
+              count: cust.visitDates.size,
               daysSinceLastVisit,
               revisitDays,
               prepaidDormant,
@@ -3450,9 +3471,9 @@
           const pricingFromSync = Math.max(0, Number(this.syncIssueSummary.pricing) || 0);
           const issueCount = syncTotal + Math.max(0, pricing - pricingFromSync);
           const expenseMissing = s.serviceRevenue > 0 && s.expenses === 0;
-          const ready = !this.fixedPending && s.businessDays > 0 && !expenseMissing && issueCount === 0 && p.balanced;
+          const ready = !this.costStatus && s.businessDays > 0 && !expenseMissing && issueCount === 0 && p.balanced;
           const items = [
-            ...(this.fixedPending?[{key:'fixed',label:'固定支出',value:'待更新',detail:'設定尚未核對，淨利暫估',tone:'warn'}]:[]),
+            ...(this.costStatus?[{key:'fixed',label:'固定支出',value:this.costStatus,detail:'請查看支出明細',tone:'warn'}]:[]),
             {
               key: 'expenses',
               label: '支出紀錄',
@@ -3477,7 +3498,7 @@
           ];
           return {
             ready,
-            label: this.fixedPending ? "淨利暫估" : ready ? '資料完整' : !s.businessDays && !issueCount && p.balanced ? '尚無資料' : '需確認',
+            label: this.costStatus || ( ready ? '資料完整' : !s.businessDays && !issueCount && p.balanced ? '尚無資料' : '需確認'),
             className: ready ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700',
             expenseMissing,
             issueCount,
@@ -3542,7 +3563,7 @@
           };
         },
         reportComparisons() {
-          const percentage = (current, previous) => previous ? Math.round((current - previous) / previous * 100) : 0;
+          const percentage = (current, previous) => previous ? Math.round((current - previous) / previous * 100) : null;
           return {
             revenue: percentage(this.annualSummary.totalRevenue, this.lastYearSummary.totalRevenue),
             expenses: percentage(this.annualSummary.totalExpenses, this.lastYearSummary.totalExpenses),
@@ -5220,6 +5241,7 @@
             { key: 'inventory', label: '庫存' },
             { key: 'closeouts', label: '打烊紀錄' },
             { key: 'serviceConfigs', label: '價目表' },
+            { key:'fixedRules',label:'固定支出設定（另行補回）' },
             { key: 'operationLogs', label: '操作紀錄' }
           ];
         },
@@ -5233,6 +5255,7 @@
             inventory: Array.isArray(source.momo_inventory) ? source.momo_inventory.length : 0,
             closeouts: source.momo_closeoutRecords ? Object.keys(source.momo_closeoutRecords || {}).length : 0,
             serviceConfigs: Array.isArray(source.momo_servicesConfig) ? source.momo_servicesConfig.length : 0,
+            fixedRules:source.momo_fixedSettings?.rules?.length ?? null,
             operationLogs: Array.isArray(source.momo_operationLogs) ? source.momo_operationLogs.length : 0
           };
         },
@@ -5261,6 +5284,7 @@
           const validation = MomoCore.validateAndNormalizeBackupPayload(full.payload || {}, {
             currentSchemaVersion: this.dataSchemaVersion
           });
+          if(backupCounts.fixedRules===null) addWarning('warning','fixed_missing','備份不含固定支出設定，保留現有設定。');
           validation.errors.forEach((message, index) => addWarning('error', `backup_invalid_${index + 1}`, message));
           validation.warnings.forEach((message, index) => addWarning('warning', `backup_warning_${index + 1}`, message));
 
@@ -5303,7 +5327,7 @@
           return `${value > 0 ? '+' : ''}${this.formatNumber(value)}`;
         },
         restoreCountSummary(counts = {}) {
-          return `顧客 ${this.formatNumber(counts.customers)}、業績 ${this.formatNumber(counts.orders)}、儲值 ${this.formatNumber(counts.prepaidLedger)}、支出 ${this.formatNumber(counts.expenses)}、庫存 ${this.formatNumber(counts.inventory)}`;
+          return `顧客 ${this.formatNumber(counts.customers)}、業績 ${this.formatNumber(counts.orders)}、儲值 ${this.formatNumber(counts.prepaidLedger)}、支出 ${this.formatNumber(counts.expenses)}、庫存 ${this.formatNumber(counts.inventory)}、固定支出設定 ${counts.fixedRules==null?'未包含':counts.fixedRules+' 筆（另行補回）'}`;
         },
         closeCloudRestoreModal() {
           if (this.cloudBackupStatus === 'restoring') return;
@@ -13071,7 +13095,7 @@
             m.net || 0,
             m.revenue > 0 && m.expenses === 0 ? '待確認' : m.revenue > 0 ? Math.round(m.net / m.revenue * 100) + '%' : '-',
             m.count || 0,
-            m.revenue > 0 && m.expenses === 0 ? '支出為 0，淨利率待確認' : m.revenue > 0 ? '已包含支出資料' : '尚無資料'
+            this.costWarning(this.selectedYear+'-'+String(m.month).padStart(2,'0')) || (m.revenue > 0 && m.expenses === 0 ? '支出為 0，淨利率待確認' : m.revenue > 0 ? '已包含支出資料' : '尚無資料')
           ]);
           rows.push(['全年合計',
             this.annualSummary.totalRevenue,
@@ -13079,7 +13103,7 @@
             this.annualSummary.netProfit,
             this.annualSummary.totalRevenue > 0 && this.annualSummary.totalExpenses === 0 ? '待確認' : this.annualSummary.profitMargin + '%',
             this.annualMonthlyData.reduce((s, m) => s + m.count, 0),
-            this.annualSummary.totalRevenue > 0 && this.annualSummary.totalExpenses === 0 ? '全年支出為 0，淨利率待確認' : '已包含支出資料'
+            this.annualCostStatus || (this.annualSummary.totalRevenue > 0 && this.annualSummary.totalExpenses === 0 ? '全年支出為 0，淨利率待確認' : '已包含支出資料')
           ]);
           this.downloadSectionedCSV(`MOMO損益報表_${this.selectedYear}年.csv`, [{
             title: `${this.selectedYear} 年 年度損益報表`,

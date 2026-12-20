@@ -42,6 +42,15 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
     await phone.getByText('已同步固定支出設定').waitFor();
     const state=page=>page.evaluate(()=>{const a=window.__MOMO_QA_APP__;return [a.expensesSummary.total,a.monthlySettlementSummary.expenses,a.annualMonthlyData[11].expenses,a.expenses.length]});
     assert.deepEqual(await state(phone),[54660,54660,54660,0]);
+    assert.deepEqual(await phone.evaluate(()=>{
+      const a=window.__MOMO_QA_APP__;
+      const original=a.expenses;
+      a.expenses=[{id:'misc',category:'其他',notes:'工作室房租',date:'2026-12-01',amount:250}];
+      const result=[a.expensesSummary.total,a.monthlyReportCompleteness.label,a.annualCostStatus,
+        a.backupComparableCounts().fixedRules,a.backupComparableCounts({}).fixedRules];
+      a.expenses=original;
+      return result;
+    }),[54910,'同名支出待核對','同名支出待核對',1,null]);
     const backup=await phone.evaluate(()=>JSON.parse(JSON.stringify(window.__MOMO_QA_APP__.buildBackupData())));
     assert.equal(backup.momo_fixedSettings.rules.length,1);
     await desktop.evaluate(async()=>{const a=window.__MOMO_QA_APP__; await a.requestFixed();await a.requestFixed();});

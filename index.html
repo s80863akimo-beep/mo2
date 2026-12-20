@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-salary-2">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.20-studio-3">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.20-salary-2"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.20-studio-3"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-salary-2">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.20-studio-3">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1025,12 +1025,13 @@
             <div class="px-4 py-5 sm:px-6">
               <div class="text-xs font-bold text-slate-500">{{ selectedMonth === 'All' ? '全年' : '本月' }}服務營業額</div>
               <div class="momo-revenue-text text-3xl sm:text-4xl font-black tabular-nums mt-1">NT$ {{ formatNumber(homeMonthSummary.revenue) }}</div>
+              <small v-if="studioComparison?.changes.revenue">較上月同期 {{ studioComparison.changes.revenue }} · {{ studioComparison.delta }}</small>
               <div class="mt-2 text-sm font-bold text-slate-700">{{ homeMonthSummary.count }} 筆服務 · {{ homeMonthSummary.attendance.label }}</div>
               <p v-if="homeMonthSummary.attendance.note" class="mt-1 text-[11px] font-bold text-slate-500">{{ homeMonthSummary.attendance.note }}</p>
               <div class="studio-totals">
                 <div>薪資<strong>NT$ {{ formatNumber(homeMonthSummary.salary) }}</strong></div>
                 <div>其他支出<strong>NT$ {{ formatNumber(homeMonthSummary.expenses-homeMonthSummary.salary) }}</strong></div>
-                <div>工作室淨利{{ fixedPending?'（暫估）':'' }}<strong :class="{'is-loss':homeMonthSummary.profit<0}">NT$ {{ formatNumber(homeMonthSummary.profit) }}</strong></div>
+                <div>工作室淨利{{ costWarning(selectedMonth==='All'?selectedYear:salaryPeriod)?'（待確認）':'' }}<strong :class="{'is-loss':homeMonthSummary.profit<0}">NT$ {{ formatNumber(homeMonthSummary.profit) }}</strong></div>
               </div>
               <div class="day-stats" aria-label="營業日統計">
                 <span>營業日<b>{{ homeOperating.open }} 天</b></span>
@@ -1060,13 +1061,13 @@
             </div>
             <p v-if="!homeRecentEntries.length" class="px-4 py-4 sm:px-6 text-sm text-slate-500">這段期間沒有已入帳紀錄。</p>
             <ul v-else class="divide-y divide-slate-100">
-              <li v-for="entry in homeRecentEntries" :key="entry.id" class="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
+              <li v-for="entry in homeRecentEntries" :key="entry.id" ><button type="button" @click="studioPick({kind:'order',item:entry})" class="w-full text-left flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
                 <div class="min-w-0">
-                  <div class="text-sm font-black text-slate-800">{{ entry.serviceName || '未標示服務' }}</div>
+                  <div class="text-sm font-black text-slate-800">{{ entry.customerName }} · {{ entry.serviceName || '未標示服務' }}</div>
                   <div class="mt-1 text-[11px] font-bold text-slate-500">{{ entry.date }} · {{ entry.paymentMethod }}<span v-if="entry.topupChannel">（{{ entry.topupChannel }}）</span></div>
                 </div>
                 <strong class="text-sm tabular-nums text-slate-800 shrink-0">NT$ {{ formatNumber(entry.amount) }}</strong>
-              </li>
+              </button></li>
             </ul>
           </section>
 
@@ -1892,7 +1893,7 @@
                 </div>
                 <p v-if="fixedError" role="alert" class="fixed-alert">{{ fixedError }}</p>
                 <p v-else-if="fixedPending" class="fixed-alert">固定支出待更新，損益暫估</p>
-                <p v-for="s in fixedSkipped" :key="s.month+s.name" class="fixed-alert">{{ s.month }} · {{ s.name }} 未另計：{{ s.reason }}</p>
+                <p v-for="s in fixedSkipped" :key="s.month+s.name" class="fixed-alert">{{ s.month }} · {{ s.name }} {{ s.review?'：':' 未另計：' }}{{ s.reason }}</p>
                 <div v-if="expenseFilterActive" class="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-bold text-slate-600">
                   <span>{{ expenseFilterCategory === 'All' ? '全部分類' : expenseFilterCategory }}<template v-if="expenseSearchQuery"> · {{ expenseSearchQuery }}</template> · {{ filteredExpenses.length }} 筆 · 小計 NT$ {{ formatNumber(filteredExpensesTotal) }}</span>
                   <button type="button" @click="locatedExpense=null; expenseSearchQuery = ''; expenseFilterCategory = 'All'" class="min-h-[34px] px-2 rounded-xl border border-slate-200 bg-white">清除篩選</button>
@@ -1910,14 +1911,15 @@
                 </div>
               </div>
 
-              <section v-if="autoExpenses.length" class="auto-costs">
-                <h3>自動計入 NT$ {{ formatNumber(autoTotal) }} · 手動 NT$ {{ formatNumber(filteredExpensesTotal-autoTotal) }}</h3>
+              <details open v-if="autoExpenses.length" class="auto-costs">
+                <summary>自動計入 NT$ {{ formatNumber(autoTotal) }} · 手動 NT$ {{ formatNumber(filteredExpensesTotal-autoTotal) }}</summary>
                 <div v-for="e in autoExpenses" :key="e.id" :data-expense-match="expenseMatch?.id===e.id">
                   <small>{{ e.date.slice(0,7) }}</small>
-                  <span>{{ e.accruedSalary?'薪資 · 45%':e.notes }}</span>
+                  <button class="edit-cost" v-if="editableFixed(e)" @click="openFixedCost(e)" :disabled="fixedBusy || !online">{{ e.notes }} ›</button>
+                  <span v-else>{{ e.accruedSalary?'薪資 · 45%':e.notes }}</span>
                   <strong>NT$ {{ formatNumber(e.amount) }}</strong>
                 </div>
-              </section>
+              </details>
               <div v-for="group in groupedExpenses" :key="group.date" class="expense-day-group space-y-2">
                 <button type="button" @click="toggleExpenseDate(group.date)"
                         class="expense-day-header w-full flex items-center justify-between rounded-2xl px-3 sm:px-4 py-2.5 bg-rose-50/35 border border-rose-100/50 text-left">
@@ -2297,7 +2299,7 @@
                     </div>
                     <div v-if="item.stock < inventorySafetyStock(item)" class="studio-refill">
                       <button type="button" :aria-label="item.name+' 庫存加三'" @click="adjustStock(item,3)">+3</button>
-                      <button type="button" @click="refillInventoryToSafety(item)">補到安全量 · {{ inventorySafetyStock(item) }} 件</button>
+                      <button type="button" @click="refillInventoryToSafety(item)">補到安全量 · +{{ inventorySafetyStock(item)-item.stock }} 件</button>
                     </div>
 
                     <div v-if="expandedInventoryId === item.id" class="inventory-mobile-editor p-3.5 border-t border-slate-100 bg-slate-50/60 space-y-3">
@@ -2979,6 +2981,7 @@
           </div>
           <!-- Report header -->
           <section v-if="reportViewMode === 'annual'" class="report-panel report-overview-panel report-annual-panel momo-surface momo-page-overview bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
+            <p class="fixed-alert" v-if="annualCostStatus">{{ annualCostStatus }}</p>
             <div class="report-panel-header report-overview-header momo-section-header momo-page-overview-header px-4 py-4 sm:px-6 flex items-center justify-between gap-3 border-b border-slate-100">
               <div class="momo-page-overview-copy min-w-0">
                 <h2 class="momo-page-title text-lg sm:text-xl font-black text-slate-800">年度損益</h2>
@@ -2995,12 +2998,14 @@
               <div class="report-overview-metric momo-page-metric p-4">
                 <div class="text-[10px] font-black text-slate-400">營業額</div>
                 <div class="momo-revenue-text text-xl font-black text-macaron-peach-500 mt-1">NT$ {{ formatNumber(annualSummary.totalRevenue) }}</div>
-                <div class="text-[9px] font-bold mt-1" :class="reportComparisons.revenue >= 0 ? 'text-emerald-600' : 'text-rose-500'">{{ reportComparisons.revenue >= 0 ? '↑' : '↓' }} {{ Math.abs(reportComparisons.revenue) }}% vs 去年</div>
+                <div v-if="reportComparisons.revenue!==null" class="text-[9px] font-bold mt-1" :class="reportComparisons.revenue >= 0 ? 'text-emerald-600' : 'text-rose-500'">{{ reportComparisons.revenue >= 0 ? '↑' : '↓' }} {{ Math.abs(reportComparisons.revenue) }}% vs 去年</div>
+                <small v-else>無比較資料</small>
               </div>
               <div class="report-overview-metric momo-page-metric p-4">
                 <div class="text-[10px] font-black text-slate-400">總支出</div>
                 <div class="text-xl font-black text-sky-600 mt-1">NT$ {{ formatNumber(annualSummary.totalExpenses) }}</div>
-                <div class="text-[9px] font-bold mt-1" :class="reportComparisons.expenses <= 0 ? 'text-emerald-600' : 'text-rose-500'">{{ reportComparisons.expenses >= 0 ? '↑' : '↓' }} {{ Math.abs(reportComparisons.expenses) }}% vs 去年</div>
+                <div v-if="reportComparisons.expenses!==null" class="text-[9px] font-bold mt-1" :class="reportComparisons.expenses <= 0 ? 'text-emerald-600' : 'text-rose-500'">{{ reportComparisons.expenses >= 0 ? '↑' : '↓' }} {{ Math.abs(reportComparisons.expenses) }}% vs 去年</div>
+                <small v-else>無比較資料</small>
               </div>
               <div class="report-overview-metric momo-page-metric p-4">
                 <div class="text-[10px] font-black text-slate-400">淨利</div>
@@ -3062,6 +3067,18 @@
                 {{ Number(m) }}月
               </button>
             </div>
+            <div class="report-operations-grid grid grid-cols-2 lg:grid-cols-4">
+              <div v-for="card in monthlyOperationsSummary.cards" :key="'operations-' + card.key" class="report-operations-metric p-4" :data-metric="card.key">
+                <div class="text-[10px] font-black text-slate-400">{{ card.label }}</div>
+                <div class="mt-1 text-lg sm:text-xl font-black text-slate-800 tabular-nums" :class="{ 'momo-revenue-text': card.tone === 'brand', 'is-loss': card.tone === 'loss' }">{{ card.value }}</div>
+                <div v-if="card.attendance" class="mt-1 text-xs font-bold text-slate-700">{{ card.attendance.label }}<span class="block text-[10px] text-slate-500">{{ card.attendance.note || '同一人本月只算一次' }}</span></div>
+                <div class="studio-delta" v-if="card.key==='profit'">{{ card.detail }}</div>
+                <div class="studio-delta" v-else-if="studioComparison?.changes[card.key]">{{ card.key==='orders'?'來店人數':'較上月' }} {{ studioComparison.changes[card.key] }}</div>
+              </div>
+            </div>
+              <div class="studio-month-foot">
+                <span>淨利率 <strong>{{ monthlyReportCompleteness.expenseMissing ? '待確認' : monthlySettlementSummary.profitMargin + '%' }}</strong></span>
+              </div>
             <section v-if="reportSettlementPrefix<=operatingToday.slice(0,7)" class="day-panel">
               <h3>營業日分析</h3>
               <div class="day-row"><span>期間</span><span>營業</span><span>休假</span><span>日均營收</span><span>日均服務</span></div>
@@ -3079,17 +3096,7 @@
                 </div>
               </details>
             </section>
-            <div class="report-operations-grid grid grid-cols-2 lg:grid-cols-4">
-              <div v-for="card in monthlyOperationsSummary.cards" :key="'operations-' + card.key" class="report-operations-metric p-4" :data-metric="card.key">
-                <div class="text-[10px] font-black text-slate-400">{{ card.label }}</div>
-                <div class="mt-1 text-lg sm:text-xl font-black text-slate-800 tabular-nums" :class="{ 'momo-revenue-text': card.tone === 'brand', 'is-loss': card.tone === 'loss' }">{{ card.value }}</div>
-                <div v-if="card.attendance" class="mt-1 text-xs font-bold text-slate-700">{{ card.attendance.label }}<span class="block text-[10px] text-slate-500">{{ card.attendance.note || '同一人本月只算一次' }}</span></div>
-                <div class="studio-delta" v-if="card.key==='profit'">{{ card.detail }}</div>
-                <div class="studio-delta" v-else-if="studioComparison?.changes[card.key]">{{ card.key==='orders'?'來店人數':'較上月' }} {{ studioComparison.changes[card.key] }}</div>
-              </div>
-            </div>
               <div class="studio-month-foot">
-                <span>淨利率 <strong>{{ monthlyReportCompleteness.expenseMissing ? '待確認' : monthlySettlementSummary.profitMargin + '%' }}</strong></span>
                 <span>每小時產值 <strong>{{ monthlyOperationsSummary.hourly.value }}</strong> {{ studioComparison?.changes.hourly }} · {{ monthlyOperationsSummary.hourly.detail }}</span>
               </div>
             <details class="report-settlement-details">
@@ -3139,7 +3146,8 @@
           </section>
 
           <!-- Prepaid period reconciliation -->
-          <section v-if="reportViewMode === 'monthly'" class="report-panel report-prepaid-panel momo-surface bg-white border border-emerald-100/80 rounded-2xl overflow-hidden shadow-sm">
+          <details v-if="reportViewMode === 'monthly'" class="report-panel report-prepaid-panel momo-surface bg-white border border-emerald-100/80 rounded-2xl overflow-hidden shadow-sm">
+            <summary class="p-4 font-bold">儲值對帳 · {{ monthlyPrepaidReconciliation.balanced?"相符":"待核對" }}</summary>
             <div class="report-panel-header momo-section-header px-4 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100">
               <div>
                 <h2 class="text-base sm:text-lg font-black text-slate-800">儲值期間對帳 · {{ monthlySettlementSummary.label }}</h2>
@@ -3188,7 +3196,7 @@
             <div v-if="reportShowPrepaidDetails && monthlyPrepaidReconciliation.customerRows.length > 12" class="px-4 py-2 text-[10px] font-bold text-slate-400 border-t border-slate-100">
               另有 {{ monthlyPrepaidReconciliation.customerRows.length - 12 }} 位顧客，完整資料會包含在正式月結 CSV。
             </div>
-          </section>
+          </details>
 
           <!-- Service time productivity ranking -->
           <section v-if="reportViewMode === 'yield'" class="report-panel report-yield-panel momo-surface bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
@@ -4422,9 +4430,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.20-salary-2"></script>
+  <script src="/assets/momo-core.js?v=2026.12.20-studio-3"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.20-salary-2"></script>
+  <script src="/assets/momo-app.js?v=2026.12.20-studio-3"></script>
 </body>
 </html>

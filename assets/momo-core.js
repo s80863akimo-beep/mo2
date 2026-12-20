@@ -514,8 +514,9 @@
         const fingerprint=key(rule.name)+':'+month;
         if(used.has(id) || used.has("name:"+fingerprint)) continue;
         used.add(id); used.add("name:"+fingerprint);
-        const duplicate=projection.rows.some(e=>e.id===id || (e.date?.startsWith(month+'-') &&
-          (key(e.notes)===key(rule.name) || key(e.notes)===key('固定支出 · '+rule.name))));
+        const matches=projection.rows.filter(e=>e.date?.startsWith(month+'-') &&
+          (key(e.notes)===key(rule.name) || key(e.notes)===key('固定支出 · '+rule.name)));
+        const duplicate=projection.rows.some(e=>e.id===id) || matches.some(e=>Number(e.amount)===rule.amount);
         const maxDay=month===today.slice(0,7) ? +today.slice(8) : new Date(Date.UTC(Math.floor(n/12),n%12+1,0)).getUTCDate();
         let date;
         for(let day=1;day<=maxDay;day++) {
@@ -526,6 +527,7 @@
           skipped.push({month,name:rule.name,reason:duplicate?'已有相同名稱或編號的支出':'日期已鎖帳'});
           continue;
         }
+        if(matches.length) skipped.push({month,name:rule.name,review:true,reason:'同名但金額不同，兩筆均已計入，請核對'});
         rows.push({id,date,category:rule.category,amount:rule.amount,notes:'固定支出 · '+rule.name,
           paymentMethod:EXPENSE_PAYMENT.NON_CASH,accruedFixed:true});
         deltas.set(date,(deltas.get(date)||0)+rule.amount);
