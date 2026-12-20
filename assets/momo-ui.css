@@ -10344,6 +10344,29 @@ html { scroll-padding-block:86px 100px }
 .auto-costs span { overflow-wrap:anywhere }
 .auto-costs strong { margin-left:auto; white-space:nowrap }
 #app.studio-dark main .momo-expenses-page .expense-ledger-toolbar button:not(.studio-solid) { border-color:var(--line)!important; background:var(--wash)!important; color:var(--ink)!important }
+#app.studio-dark main .momo-expenses-page .expense-ledger .expense-ledger-toolbar,
+#app.studio-dark main .momo-expenses-page .expense-ledger .expense-ledger-toolbar .fixed-alert {background:var(--paper)!important;color:var(--ink)!important;border-color:var(--line)!important}
+#app .studio-totals>div:last-child strong {font-size:21px;font-weight:800}
+.studio-recent button:hover,.auto-costs button:hover {background:var(--wash)}
+.auto-costs summary,.report-prepaid-panel summary {cursor:pointer;font-weight:650}
+.auto-costs .edit-cost {min-height:42px;text-align:left;overflow-wrap:anywhere}
+#app main .momo-list-page input[type=search],#app main .momo-list-page input[type=text] {border-radius:12px!important;min-height:42px}
+#app .momo-toast-message {line-height:1.5;overflow-wrap:anywhere}
+@media(max-width:767px){
+ #app main .crm-filter-controls .crm-primary-filter-grid {display:flex!important;flex-wrap:nowrap!important;min-width:0;overflow-x:auto;gap:6px}
+ #app main .crm-primary-filter-grid button {flex:none;min-height:42px}
+ #app .studio-totals {margin:8px 0;padding-top:8px}
+ #app .studio-bars {height:42px}
+ #app .momo-list-page :is(.expense-mobile-editor,.inventory-mobile-item) input {min-height:44px;border-radius:10px}
+}
+@media(max-width:360px){
+ #app .fixed-dialog .fixed-fields {grid-template-columns:minmax(0,1fr)}
+}
+@media(min-width:1024px){
+ #app .momo-dashboard-page>.studio-recent {align-self:stretch;display:flex;flex-direction:column}
+ #app .studio-recent ul {flex:1;display:grid;align-content:space-evenly}
+ #app .studio-recent li button {padding-block:24px}
+}
 #app.studio-dark main .fixed-dialog .fixed-fields footer button.studio-solid { color:var(--paper)!important; background:var(--ink)!important }
 @media(max-width:767px){
  #app main .momo-list-page input:not([type=checkbox]):not([type=radio]) {font-size:16px!important}
