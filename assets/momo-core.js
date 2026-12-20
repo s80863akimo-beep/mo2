@@ -445,6 +445,95 @@
     return { expenses: result, record, existing };
   }
 
+  // Monthly accruals are derived only. Never serialize them as paid expenses.
+  function salaryProjection(orders, expenses, locks, today) {
+    const start = '2026-12';
+    const months = new Map();
+    const deltas = new Map();
+    const replacements = new Map();
+    const statuses = {};
+    for (const order of orders) {
+      const month = order.date.slice(0,7);
+      if (month < start || order.date > today) continue;
+      if (!months.has(month)) months.set(month,[]);
+      months.get(month).push(order);
+    }
+    for (const [period,items] of months) {
+      const [year,month] = period.split('-');
+      const id = 'salary_'+year+month;
+      const existing = expenses.find(e=>e.id===id);
+      const {revenue,momoSalary} = calculatePeriodKpis(items);
+      if (existing && momoSalary<=0) {
+        statuses[period]='無正業績，已保留原薪資支出';
+        continue;
+      }
+      const manual = expenses.some(e=>e.id!==id && e.date?.startsWith(period+'-') &&
+        e.category==='薪資' && (/MOMO|摸摸頭|^\s*(薪資|薪水|本月薪資)?\s*$/i.test(e.notes || '') ||
+          Number(e.amount)===momoSalary));
+      if (manual || (existing && (existing.category!=='薪資' || !existing.date?.startsWith(period+'-') ||
+          (existing.generatedBy!=='salary_import' && !/^MOMO薪資/.test(existing.notes || ''))))) {
+        statuses[period]='已有薪資紀錄，保留原支出，未另計';
+        continue;
+      }
+      let date = existing?.date || period+'-01';
+      if (!existing) {
+        const last = Math.min(new Date(Date.UTC(+year,+month,0)).getUTCDate(),period===today.slice(0,7)?+today.slice(8):31);
+        for (let d=1;d<=last && locks[date];d++) date=period+'-'+String(d).padStart(2,'0');
+      }
+      if (locks[date]) {
+        statuses[period]='日期已鎖帳，保留原支出，未自動調整';
+        continue;
+      }
+      const amount = Math.max(0,momoSalary);
+      const record = upsertGeneratedSalaryExpense([], {year,month,revenue,salary:amount}).record;
+      replacements.set(id, amount ? {...record,date,accruedSalary:true,notes:'自動計提 · '+record.notes} : null);
+      deltas.set(date,amount-(Number(existing?.amount)||0));
+    }
+    const rows = expenses.filter(e=>!replacements.has(e.id));
+    for (const row of replacements.values()) if (row) rows.push(row);
+    return {rows,deltas,statuses};
+  }
+
+  function fixedCostProjection(projection, rules, locks, today) {
+    const rows = projection.rows.slice();
+    const deltas = new Map(projection.deltas);
+    const skipped = [];
+    const key = text => String(text || '').normalize('NFKC').toLowerCase().replace(/\s/g,'');
+    const index = month => Number(month.slice(0,4))*12+Number(month.slice(5,7))-1;
+    const used = new Set();
+    const valid = value=>/^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+    for (const rule of rules) {
+      if (!rule || !valid(rule.start) || rule.start<'2026-12' || !valid(rule.anchor) ||
+          (rule.end && !valid(rule.end)) || ![1,2,12].includes(rule.every) ||
+          !Number.isSafeInteger(rule.amount) || rule.amount<=0 || !key(rule.name)) continue;
+      const last = Math.min(index(today),rule.end ? index(rule.end) : Infinity);
+      for(let n=index(rule.start);n<=last;n++) {
+        if ((n-index(rule.anchor))%rule.every) continue;
+        const month = Math.floor(n/12)+'-'+String(n%12+1).padStart(2,'0');
+        const id='fixed:'+rule.id+':'+month;
+        const fingerprint=key(rule.name)+':'+month;
+        if(used.has(fingerprint)) continue;
+        used.add(fingerprint);
+        const duplicate=projection.rows.some(e=>e.id===id || (e.date?.startsWith(month+'-') &&
+          (key(e.notes)===key(rule.name) || (e.category===rule.category && Number(e.amount)===rule.amount))));
+        const maxDay=month===today.slice(0,7) ? +today.slice(8) : new Date(Date.UTC(Math.floor(n/12),n%12+1,0)).getUTCDate();
+        let date;
+        for(let day=1;day<=maxDay;day++) {
+          const candidate=month+'-'+String(day).padStart(2,'0');
+          if (!locks[candidate]) { date=candidate; break; }
+        }
+        if(duplicate || !date) {
+          skipped.push({month,name:rule.name,reason:duplicate?'已有相同名稱或同分類同金額支出':'日期已鎖帳'});
+          continue;
+        }
+        rows.push({id,date,category:rule.category,amount:rule.amount,notes:'固定支出 · '+rule.name,
+          paymentMethod:EXPENSE_PAYMENT.NON_CASH,accruedFixed:true});
+        deltas.set(date,(deltas.get(date)||0)+rule.amount);
+      }
+    }
+    return {...projection,rows,deltas,skipped};
+  }
+
   function sanitizeCsvCellValue(value) {
     const raw = String(value ?? '');
     if (typeof value !== 'string') return raw;
@@ -1714,6 +1803,8 @@
     getMixedPrepaidAmount,
     normalizeExpensePaymentMethod,
     calculateCloseoutTotals,
+    fixedCostProjection,
+    salaryProjection,
     upsertGeneratedSalaryExpense,
     sanitizeCsvCellValue,
     escapeCsvCell,

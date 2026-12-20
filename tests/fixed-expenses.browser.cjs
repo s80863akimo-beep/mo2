@@ -1,0 +1,57 @@
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
+(async()=>{
+  const browser=await engine.launch({headless:true});
+  let saved=null;
+  try {
+    async function device(width) {
+      const page=await browser.newPage({viewport:{width,height:850},serviceWorkers:'block'});
+      page.setDefaultTimeout(6000);
+      await page.route('**/*',route=>{
+        const req=route.request(),url=new URL(req.url());
+        if (url.hostname==='localhost' && url.pathname==='/rest/v1/fixed_expense_settings') {
+          if(req.method()==='POST' && saved) return route.fulfill({status:409,json:{}});
+          if(req.method()==='PATCH' && url.searchParams.get('revision')!=='eq.'+saved.revision) return route.fulfill({json:[]});
+          if(req.method()!=='GET') saved={...saved,...req.postDataJSON()};
+          return route.fulfill({json:saved?[saved]:[]});
+        }
+        if(url.pathname==='/api/config') return route.fulfill({headers:{'Access-Control-Allow-Origin':'http://localhost'},json:{auth_required:false,calendar_configured:false}});
+        if(url.hostname==='localhost' && (url.pathname==='/'||url.pathname.startsWith('/assets/')))
+          return route.fulfill({path:path.resolve(__dirname,'..',url.pathname==='/'?'index.html':url.pathname.slice(1))});
+        return route.abort();
+      });
+      await page.goto('http://localhost/');
+      await page.waitForFunction(()=>window.__MOMO_QA_APP__?.authLoading===false);
+      await page.evaluate(()=>{
+        const a=window.__MOMO_QA_APP__;
+        Object.assign(a,{authConfig:{configured:true,supabaseUrl:'http://localhost',publishableKey:'fixture'},
+          authSession:{access_token:'fixture'},authUser:{id:'test-owner'},selectedYear:'2026',selectedMonth:'12',
+          activeTab:'expenses',operatingToday:'2026-12-20',expenses:[],orders:[{id:'test',date:'2026-12-02',amount:94800,customerName:'Test',paymentMethod:'現金'}]});
+      });
+      await page.waitForFunction(()=>window.__MOMO_QA_APP__.fixedReady);
+      return page;
+    }
+    const phone=await device(390),desktop=await device(1280);
+    await phone.locator('.momo-expenses-page').getByRole('button',{name:'更多',exact:true}).click();
+    await phone.locator('.fixed-manager summary').click();
+    await phone.getByText('＋ 新增固定支出',{exact:true}).click();
+    await phone.getByLabel('項目名稱',{exact:true}).fill('工作室房租');
+    await phone.getByLabel('金額（NT$）',{exact:true}).fill('12000');
+    await phone.getByText('儲存並同步',{exact:true}).click();
+    await phone.getByText('已同步固定支出設定').waitFor();
+    const state=page=>page.evaluate(()=>{const a=window.__MOMO_QA_APP__;return [a.expensesSummary.total,a.monthlySettlementSummary.expenses,a.annualMonthlyData[11].expenses,a.expenses.length]});
+    assert.deepEqual(await state(phone),[54660,54660,54660,0]);
+    await desktop.evaluate(async()=>{const a=window.__MOMO_QA_APP__; await a.requestFixed();await a.requestFixed();});
+    assert.deepEqual(await state(desktop),await state(phone));
+    await desktop.evaluate(async()=>{const a=window.__MOMO_QA_APP__;a.editFixed(a.currentFixedRules[0]);a.fixedDraft.amount=10000;await a.saveFixed();});
+    assert.equal(saved.revision,2);
+    await phone.evaluate(async()=>{const a=window.__MOMO_QA_APP__;a.editFixed(a.currentFixedRules[0]);await a.saveFixed(true);});
+    assert.equal(saved.revision,2);
+    assert.ok(await phone.evaluate(()=>window.__MOMO_QA_APP__.fixedError));
+    await phone.evaluate(async()=>{const a=window.__MOMO_QA_APP__;await a.requestFixed();a.editFixed(a.currentFixedRules[0]);await a.saveFixed(true);});
+    assert.equal(saved.revision,3);
+    assert.deepEqual(await state(phone),[42660,42660,42660,0]);
+    console.log('Fixed settings, monthly costs and stale-write protection passed');
+  } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1;});

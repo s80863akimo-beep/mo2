@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.20-studio-6';
+    const APP_VERSION = '2026.12.20-salary-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -106,8 +106,123 @@
       catch (error) { return fallback; }
     };
 
+    const fixedExpensesUI = {
+      data() {
+        return {fixedRules:[], fixedOwner:'', fixedRevision:0, fixedBusy:false, fixedReady:false,
+          fixedError:'', fixedDraft:null, fixedNotice:''};
+      },
+      computed:{
+        fixedMonth(){ return this.operatingToday.slice(0,7); },
+        currentFixedRules(){ return this.fixedRules.filter(r=>!r.end || r.end>=this.fixedMonth); },
+        fixedSkipped(){ return this.salaryProjection.skipped.filter(s=>s.month.startsWith(this.cloudOrdersPeriod.slice(0,-1))); }
+      },
+      watch:{
+        'authUser.id':function(){ this.changeFixedOwner(); },
+        online(value){ if(value) this.refreshFixed(); },
+        expenseToolsPanel(value){ if(value==='more') this.refreshFixed(); }
+      },
+      mounted(){
+        this.changeFixedOwner();
+        window.addEventListener('focus',this.refreshFixed);
+        document.addEventListener('visibilitychange',this.refreshFixed);
+        this._fixedTimer=setInterval(this.refreshFixed,90000);
+      },
+      beforeUnmount(){
+        clearInterval(this._fixedTimer);
+        window.removeEventListener('focus',this.refreshFixed);
+        document.removeEventListener('visibilitychange',this.refreshFixed);
+      },
+      methods:{
+        changeFixedOwner(){
+          const owner=this.authUser?.id || '';
+          if(owner===this.fixedOwner) return;
+          this.fixedOwner=owner;
+          this.fixedRules=[]; this.fixedRevision=0; this.fixedReady=false;
+          this.fixedDraft=null; this.fixedError=''; this.fixedBusy=false; this.fixedNotice='';
+          if(!owner) return;
+          try {
+            const cached=JSON.parse(localStorage.getItem('momo_fixed_v1:'+owner));
+            if(cached) this.acceptFixed(cached);
+          } catch {}
+          this.refreshFixed();
+        },
+        acceptFixed(row){
+          if(row.owner_id!==this.fixedOwner || !Array.isArray(row.rules) ||
+             !Number.isSafeInteger(row.revision) || row.revision<this.fixedRevision) throw Error('版本不符');
+          this.fixedRules=row.rules;
+          this.fixedRevision=row.revision;
+          this.fixedReady=true;
+          try { localStorage.setItem('momo_fixed_v1:'+this.fixedOwner,JSON.stringify(row)); } catch {}
+        },
+        async refreshFixed(){
+          if(!this.fixedOwner || this.fixedBusy || document.hidden || !this.online || !this.authConfig.configured || !this.authSession?.access_token) return;
+          await this.requestFixed();
+        },
+        async requestFixed(rules=null){
+          const owner=this.fixedOwner;
+          if(!owner || this.authUser?.id!==owner || this.fixedBusy || !this.online) return;
+          const revision=this.fixedRevision;
+          this.fixedBusy=true;
+          this.fixedError='';
+          try {
+            const method=!rules?'GET':revision?'PATCH':'POST';
+            const query=method==='POST'?'':'owner_id=eq.'+encodeURIComponent(owner)+(rules?'&revision=eq.'+revision:'');
+            const body=rules ? {revision:revision+1,rules,...(!revision?{owner_id:owner}:{})} : null;
+            const send=()=>this.fetchWithTimeout(this.authConfig.supabaseUrl+'/rest/v1/fixed_expense_settings?'+query,{
+              method,cache:'no-store',headers:{...this.supabaseHeaders(this.authSession.access_token),Prefer:'return=representation'},
+              body:body?JSON.stringify(body):undefined
+            },12000);
+            let response=await send();
+            if(response.status===401 && await this.refreshSupabaseSession() && this.authUser?.id===owner) response=await send();
+            if(!response.ok) throw Error('同步失敗');
+            const data=await response.json();
+            if(owner!==this.fixedOwner) return;
+            if(!Array.isArray(data) || data.length>1 || (rules && !data.length)) throw Error('版本已變更');
+            this.acceptFixed(data[0] || {owner_id:owner,revision:0,rules:[]});
+            if(rules){ this.fixedDraft=null; this.fixedNotice='已同步固定支出設定'; }
+          } catch {
+            if(owner===this.fixedOwner) this.fixedError=rules?'未確認儲存，請重新讀取後核對，避免覆蓋其他裝置。':'固定支出尚未更新，暫用本機設定。';
+          } finally { if(owner===this.fixedOwner) this.fixedBusy=false; }
+        },
+        editFixed(rule){
+          this.fixedNotice='';
+          this.fixedDraft={name:'',category:'房租',amount:null,start:this.fixedMonth,end:'',every:1,...rule,
+            start:rule?.start>this.fixedMonth?rule.start:this.fixedMonth,revision:this.fixedRevision};
+        },
+        saveFixed(stop=false){
+          const d=this.fixedDraft;
+          if(!d || !this.fixedReady || this.fixedBusy) return;
+          const warn=message=>{this.fixedNotice=message;};
+          if(d.revision!==this.fixedRevision) return warn('另一台裝置已更新設定，請取消後重新編輯');
+          const current=this.fixedMonth;
+          const name=d.name.trim();
+          if(!stop && /^(?:(?:MOMO|摸摸頭|本月)\s*)?(?:薪資|薪水)$/i.test(name))
+            return warn('MOMO 薪資已自動計算，不需重複新增');
+          const valid=m=>/^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+          if(!stop && (!name || !Number.isSafeInteger(d.amount) || d.amount<=0 || !valid(d.start) ||
+            d.start<current || (d.end && (!valid(d.end)||d.end<d.start)))) return warn('請填名稱、正整數金額和有效起訖月份');
+          const old=this.currentFixedRules.find(r=>r.id===d.id);
+          const rules=this.fixedRules.filter(r=>r!==old);
+          if(old && old.start<current){
+            const previous=new Date(Date.UTC(+current.slice(0,4),+current.slice(5)-2,1)).toISOString().slice(0,7);
+            rules.push({...old,end:previous});
+          }
+          if(!stop){
+            const normalize=s=>s.normalize('NFKC').replace(/\s/g,'').toLowerCase();
+            if(rules.some(r=>normalize(r.name)===normalize(name) && (!r.end || r.end>=d.start) && (!d.end || r.start<=d.end)))
+              return warn('已有同名固定支出，請編輯原項目');
+            const keepAnchor=old && old.every===d.every && d.start===current && old.start<=current;
+            rules.push({id:old?.id || crypto.randomUUID(),name,amount:d.amount,category:d.category,
+              start:d.start,end:d.end || '',every:d.every,anchor:keepAnchor?old.anchor:d.start});
+          }
+          this.fixedNotice='';
+          return this.requestFixed(rules);
+        }
+      }
+    };
+
     const momoApp = createApp({
-      mixins: [{
+      mixins: [fixedExpensesUI,{
         data() {
           return { operatingToday:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}), locatedExpense:null, heatOpen:false, heatDate:null, trendIndex:null, searchPage:-1, tabOffsets:{}, locatedOrder:null, railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
         },
@@ -175,7 +290,7 @@
               if (q) {
                 collect('customer','顧客',this.crmList,c=>c.name);
                 collect('order','業績',this.accountingOrders,o=>[o.customerName,o.serviceName].join(' '));
-                collect('expense','支出',this.expenses,e=>[e.category,e.notes].join(' '),e=>e.date);
+                collect('expense','支出',this.salaryProjection.rows,e=>[e.category,e.notes].join(' '),e=>e.date);
                 collect('stock','庫存',this.inventory,i=>i.name,i=>i.notes || '');
               }
             }
@@ -1816,8 +1931,20 @@
           return this.summarizeSettlementAttendance(services, []);
         },
         // 當期全部支出（不受支出頁搜尋與分類篩選影響）
+        salaryProjection() {
+          const orders=this.accountingOrders.filter(o=>o.customerName?.trim() && !this.isBlockedSlot(o.customerName));
+          const locks=this.closeoutRecords || {};
+          const salary=MomoCore.salaryProjection(orders,this.expenses,locks,this.operatingToday);
+          return MomoCore.fixedCostProjection(salary,this.fixedRules,locks,this.operatingToday);
+        },
+        salaryPeriod() {
+          return this.selectedYear+'-'+this.selectedMonth;
+        },
+        autoSalaryEnabled() {
+          return this.selectedMonth!=='All' && this.salaryPeriod>='2026-12';
+        },
         periodExpenses() {
-          return this.expenses.filter(e => {
+          return this.salaryProjection.rows.filter(e => {
             const [y, m] = e.date.split('-');
             const yearMatch = y === this.selectedYear;
             const monthMatch = this.selectedMonth === 'All' || m === this.selectedMonth;
@@ -3033,7 +3160,7 @@
             });
             const revenue  = monthOrders.reduce((s, o) => s + (Number(o.amount) || 0), 0);
             const count = monthOrders.filter(o => !this.isCorrectionSlip(o)).length;
-            const expenses = this.expenses
+            const expenses = this.salaryProjection.rows
               .filter(e => { const [y, m] = e.date.split('-'); return y === lastYear && m === mStr; })
               .reduce((s, e) => s + (Number(e.amount) || 0), 0);
             return { month: i + 1, revenue, expenses, net: revenue - expenses, count };
@@ -3061,7 +3188,7 @@
             });
             const revenue  = monthOrders.reduce((s, o) => s + (Number(o.amount) || 0), 0);
             const count    = monthOrders.filter(o => !this.isCorrectionSlip(o)).length;
-            const expenses = this.expenses
+            const expenses = this.salaryProjection.rows
               .filter(e => {
                 const [y, m] = e.date.split('-');
                 return y === this.selectedYear && m === mStr;
@@ -3512,7 +3639,7 @@
         expenseDonutData() {
           const cats = {};
           this.expenseCategories.forEach(cat => { cats[cat] = 0; });
-          this.expenses
+          this.salaryProjection.rows
             .filter(e => { const [y] = e.date.split('-'); return y === this.selectedYear; })
             .forEach(e => { cats[e.category] = (cats[e.category] || 0) + (Number(e.amount) || 0); });
           const total = Object.values(cats).reduce((s, v) => s + v, 0);
@@ -4002,7 +4129,7 @@
         },
         expensesForSettlementPeriod(prefix) {
           const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
-          return (this.expenses || [])
+          return (this.salaryProjection.rows || [])
             .filter(expense => validDate(expense?.date) && String(expense.date).startsWith(prefix))
             .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
         },
@@ -4023,7 +4150,12 @@
 
           return [...dates]
             .sort()
-            .map(date => this.getSettlementCloseoutForDate(date));
+            .map(date => {
+              const row = this.getSettlementCloseoutForDate(date);
+              const delta = this.salaryProjection.deltas.get(date);
+              if (!delta || row.source==='snapshot') return row;
+              return {...row,expenses:row.expenses+delta,netProfit:row.netProfit-delta};
+            });
         },
         ordersForSettlementPeriod(prefix) {
           return this.accountingOrders.filter(order => /^\d{4}-\d{2}-\d{2}$/.test(order?.date || '')
@@ -7486,6 +7618,7 @@
           this.showToast('此問題沒有可安全自動定位的欄位，請先重新掃描後查看完整性說明', 'warning', 7000);
         },
         expenseWarnings(expense, periodTotal = this.expensesSummary?.total || 0) {
+          if (expense.accruedSalary || expense.accruedFixed) return [];
           const amount = Number(expense?.amount) || 0;
           const notes = String(expense?.notes || '').trim();
           const warnings = [];
@@ -12984,7 +13117,7 @@
 
         // --- 薪水匯入 ---
         importMomoSalary() {
-          if (this.selectedMonth === 'All' || this.kpis.momoSalary === 0) return;
+          if (this.autoSalaryEnabled || this.selectedMonth === 'All' || this.kpis.momoSalary === 0) return;
 
           const year  = this.selectedYear;
           const month = String(this.selectedMonth).padStart(2, '0');

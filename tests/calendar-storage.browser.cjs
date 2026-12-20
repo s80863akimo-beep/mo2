@@ -40,7 +40,7 @@ const path = require('node:path');
         if(request.method()==='GET') {
           assert.equal(url.searchParams.get('owner_id'),'eq.'+owner);
           const rows={orders:cloudOrders,customers:cloudCustomers,closeouts:[{closeout_date:'2026-11-01'}],
-            expenses:[],inventory:[],crm_profiles:[],prepaid_ledger:[],service_configs:[],momo_cloud_sync_markers:[]}[table];
+            expenses:[],inventory:[],crm_profiles:[],prepaid_ledger:[],service_configs:[],fixed_expense_settings:[],momo_cloud_sync_markers:[]}[table];
           assert.ok(rows,`Unexpected cloud read ${table}`);
           return route.fulfill({json:rows.slice(Number(url.searchParams.get('offset'))||0)});
         }
