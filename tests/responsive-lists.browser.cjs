@@ -69,6 +69,13 @@ const businessKeys = ['momo_expenses','momo_inventory','momo_orders','momo_custo
       }
     };
     await verifyExpenses(false);
+    await page.keyboard.press('Control+k');
+    await page.locator('dialog input').fill('進貨');
+    await page.locator('.studio-list button').filter({hasText:'300'}).click();
+    await verifyExpenses(false,1,1);
+    await expenses.locator('[data-expense-match=true]').getByText('染膏測試',{exact:true}).waitFor();
+    await expenses.getByRole('button',{name:'清除篩選',exact:true}).click();
+    await verifyExpenses(false);
     await expenses.getByRole('button',{name:'搜尋／篩選'}).click();
     const expenseSearch = expenses.getByRole('searchbox',{name:'搜尋支出'});
     await expenseSearch.fill('染膏測試');
