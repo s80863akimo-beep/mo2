@@ -10349,6 +10349,10 @@ html { scroll-padding-block:86px 100px }
 #app .studio-totals>div:last-child strong {font-size:21px;font-weight:800}
 .studio-recent button:hover,.auto-costs button:hover {background:var(--wash)}
 .auto-costs summary,.report-prepaid-panel summary {cursor:pointer;font-weight:650}
+.cost-split {display:grid;gap:4px;margin-top:8px;font-size:13px;font-weight:500}
+.cost-split>span {display:flex;justify-content:space-between;gap:8px}
+.cost-split b {font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:360px){.trend-controls output {font-size:12px;text-wrap:balance}}
 .auto-costs .edit-cost {min-height:42px;text-align:left;overflow-wrap:anywhere}
 #app main .momo-list-page input[type=search],#app main .momo-list-page input[type=text] {border-radius:12px!important;min-height:42px}
 #app .momo-toast-message {line-height:1.5;overflow-wrap:anywhere}
@@ -10363,9 +10367,10 @@ html { scroll-padding-block:86px 100px }
  #app .fixed-dialog .fixed-fields {grid-template-columns:minmax(0,1fr)}
 }
 @media(min-width:1024px){
- #app .momo-dashboard-page>.studio-recent {align-self:stretch;display:flex;flex-direction:column}
- #app .studio-recent ul {flex:1;display:grid;align-content:space-evenly}
- #app .studio-recent li button {padding-block:24px}
+ #app .momo-dashboard-page>.studio-recent {align-self:start;display:flex;flex-direction:column}
+ #app .studio-recent ul {flex:1;display:grid;align-content:start}
+ #app .studio-recent li button {padding-block:18px}
+ #app main .crm-filter-controls .crm-primary-filter-grid {display:grid!important;grid-template-columns:repeat(6,minmax(0,1fr))!important;flex:1;max-width:none!important}
 }
 #app.studio-dark main .fixed-dialog .fixed-fields footer button.studio-solid { color:var(--paper)!important; background:var(--ink)!important }
 @media(max-width:767px){

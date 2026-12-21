@@ -107,11 +107,13 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
       await page.waitForFunction(()=>!window.__MOMO_QA_APP__.fixedBusy);
       await page.evaluate(async()=>{const a=window.__MOMO_QA_APP__;await a.requestFixed();a.selectedMonth='12';a.activeTab='expenses';a.expenseSearchQuery='';});
       await page.waitForFunction(()=>window.__MOMO_QA_APP__.currentFixedRules[0]?.amount===12000);
+      await page.locator('.momo-expenses-page:not(.fade-enter-active) .auto-costs > button').click();
       await page.locator('.pay-fixed').first().click();
       await page.locator('.payment-choice select').waitFor();
+      await page.locator('input[type=number]:visible').first().fill('11900');
       await page.getByRole('button',{name:'新增支出',exact:true}).click();
       await page.locator('.payment-choice').waitFor({state:'hidden'});
-      assert.deepEqual(await page.evaluate(()=>{const a=window.__MOMO_QA_APP__;return [a.expensesSummary.total,a.expenses.length,a.autoExpenses.length]}),[33780,1,1]);
+      assert.deepEqual(await page.evaluate(()=>{const a=window.__MOMO_QA_APP__;return [a.expensesSummary.total,a.expenses.length,a.autoExpenses.length]}),[33680,1,1]);
       const review=await page.evaluate(async()=>{
         const a=window.__MOMO_QA_APP__;
         a.activeTab='report';a.reportViewMode='annual';a.reportAnalysisTab='monthly';

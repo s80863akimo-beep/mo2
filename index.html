@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.21-daily-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.22-studio-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.21-daily-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.22-studio-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.21-daily-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.22-studio-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -99,11 +99,11 @@
         </div>
         <div class="mobile-header-controls">
           <div class="momo-header-pill mobile-month-selector flex items-center px-0.5">
-            <button type="button" @click="shiftMonth(-1)" class="mobile-month-nav-button" aria-label="上一個月"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
+            <button type="button" @click="shiftMonth(-1)" class="mobile-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '上一年' : '上一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
             <button type="button" @click="toggleAnnualView" class="mobile-month-label flex-1 text-xs font-black whitespace-nowrap" title="點擊切換全年／月份">
-              {{ selectedMonth === 'All' ? selectedYear + ' 全年' : selectedYear + '/' + selectedMonth }}
+              {{ annualNavigation || selectedMonth === 'All' ? selectedYear + ' 全年' : selectedYear + '/' + selectedMonth }}
             </button>
-            <button type="button" @click="shiftMonth(1)" class="mobile-month-nav-button" aria-label="下一個月"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
+            <button type="button" @click="shiftMonth(1)" class="mobile-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '下一年' : '下一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
           </div>
           <button @click="syncFromApi()" :disabled="syncing || !!manualUpload || !online"
                   :class="'is-' + headerSyncState"
@@ -137,11 +137,11 @@
 
           <!-- Month/Year Selector -->
           <div class="momo-header-pill desktop-month-selector flex items-center p-1">
-            <button type="button" @click="shiftMonth(-1)" class="desktop-month-nav-button" aria-label="上一個月"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
+            <button type="button" @click="shiftMonth(-1)" class="desktop-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '上一年' : '上一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
             <button type="button" @click="toggleAnnualView" class="desktop-month-label min-w-[126px] px-3 py-1.5 text-sm font-black" title="點擊切換全年／月份">
-              {{ selectedYear }} 年 {{ selectedMonth === 'All' ? '全年' : selectedMonth + ' 月' }}
+              {{ selectedYear }} 年 {{ annualNavigation || selectedMonth === 'All' ? '全年' : selectedMonth + ' 月' }}
             </button>
-            <button type="button" @click="shiftMonth(1)" class="desktop-month-nav-button" aria-label="下一個月"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
+            <button type="button" @click="shiftMonth(1)" class="desktop-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '下一年' : '下一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
           </div>
 
           <!-- Actions -->
@@ -1798,7 +1798,7 @@
                 <label v-if="matchingFixed.length || expenseLink" class="payment-choice">這筆支出要如何入帳？
                   <select v-model="expenseLink" required>
                     <option value="">請選擇，避免重複入帳</option>
-                    <option v-for="r in matchingFixed" :key="r.id" :value="r.id">本期已付款 · {{ r.notes }}</option>
+                    <option v-for="r in matchingFixed" :key="r.id" :value="r.id">本期實付取代預估 · {{ r.notes }}（原 NT$ {{ formatNumber(r.amount) }}）</option>
                     <option value="extra">另記一筆（額外支出）</option>
                   </select>
                 </label>
@@ -1925,16 +1925,18 @@
                 </div>
               </div>
 
-              <details open v-if="autoExpenses.length" class="auto-costs">
-                <summary>自動計入 NT$ {{ formatNumber(autoTotal) }} · 手動 NT$ {{ formatNumber(filteredExpensesTotal-autoTotal) }}</summary>
-                <div v-for="e in autoExpenses" :key="e.id" :data-expense-match="expenseMatch?.id===e.id">
+              <section v-if="autoExpenses.length" class="auto-costs">
+                <button type="button" class="w-full text-left font-bold" :aria-expanded="costsExpanded" @click="costsExpanded=!costsExpanded">{{ costsExpanded?'▾':'▸' }} 自動計入明細與付款
+                  <span class="cost-split"><span>薪資 <b>NT$ {{ formatNumber(estimatedSalary) }}</b></span><span>固定支出 <b>NT$ {{ formatNumber(autoTotal-estimatedSalary) }}</b></span><span>已登記 <b>NT$ {{ formatNumber(filteredExpensesTotal-autoTotal) }}</b></span></span>
+                </button>
+                <div v-for="e in autoExpenses" v-show="costsExpanded || expenseMatch?.id===e.id" :key="e.id" :data-expense-match="expenseMatch?.id===e.id">
                   <small>{{ e.date.slice(0,7) }}</small>
                   <button class="edit-cost" v-if="editableFixed(e)" @click="openFixedCost(e)" :disabled="fixedBusy || !online">{{ e.notes }} ›</button>
                   <span v-else>{{ e.accruedSalary?'薪資 · 45%':e.notes }}</span>
                   <strong>NT$ {{ formatNumber(e.amount) }}</strong>
                   <button type="button" class="pay-fixed" v-if="editableFixed(e)" @click="payFixed(e)">登記付款</button>
                 </div>
-              </details>
+              </section>
               <div v-for="group in groupedExpenses" :key="group.date" class="expense-day-group space-y-2">
                 <button type="button" @click="toggleExpenseDate(group.date)"
                         class="expense-day-header w-full flex items-center justify-between rounded-2xl px-3 sm:px-4 py-2.5 bg-rose-50/35 border border-rose-100/50 text-left">
@@ -2243,7 +2245,7 @@
                                   class="w-7 h-7 rounded-full bg-white border border-macaron-peach-200 text-slate-700 font-black flex items-center justify-center hover:bg-macaron-peach-50 active:scale-90 shadow-sm jelly-btn">
                             +
                           </button>
-                          <button v-if="item.stock < inventorySafetyStock(item)" :aria-label="item.name+' 庫存加三'" @click="adjustStock(item,3)">+3</button>
+                          <button v-if="inventorySafetyStock(item)-item.stock!==3 && item.stock < inventorySafetyStock(item)" :aria-label="item.name+' 庫存加三'" @click="adjustStock(item,3)">+3</button>
                           <button v-if="item.stock < inventorySafetyStock(item)" @click="refillInventoryToSafety(item)" class="h-7 px-2 rounded-full bg-slate-900 text-white text-[10px] font-black jelly-btn">補到安全</button>
                         </div>
                         <div class="inventory-table-stock-meta mt-1.5 flex items-center justify-center gap-2"><span class="text-[9px] font-bold text-slate-400">安全 {{ inventorySafetyStock(item) }} 件</span><div class="inventory-stock-meter inventory-status-tone" :class="'is-' + getInventoryStatus(item).key" aria-hidden="true"><span :style="{ width: inventoryStockPercent(item) + '%' }"></span></div></div>
@@ -2314,7 +2316,7 @@
                       </div>
                     </div>
                     <div v-if="item.stock < inventorySafetyStock(item)" class="studio-refill">
-                      <button type="button" :aria-label="item.name+' 庫存加三'" @click="adjustStock(item,3)">+3</button>
+                      <button v-if="inventorySafetyStock(item)-item.stock!==3" type="button" :aria-label="item.name+' 庫存加三'" @click="adjustStock(item,3)">+3</button>
                       <button type="button" @click="refillInventoryToSafety(item)">補到安全量 · +{{ inventorySafetyStock(item)-item.stock }} 件</button>
                     </div>
 
@@ -2987,7 +2989,7 @@
           <div class="report-view-toolbar momo-surface momo-page-overview-toolbar momo-page-overview-header">
             <div class="report-view-copy momo-page-overview-copy min-w-0">
               <h2 class="momo-page-title text-lg font-black text-slate-800">報表</h2>
-              <p class="momo-page-subtitle mt-0.5 text-[10px] font-bold text-slate-400">{{ reportViewMode === 'monthly' ? '當月收支與儲值對帳' : selectedYear + (reportViewMode === 'yield' ? ' 年 · 服務工時與排行' : ' 年 · 損益與趨勢') }}</p>
+              <p class="momo-page-subtitle mt-0.5 text-[10px] font-bold text-slate-400">{{ reportViewMode === 'monthly' ? '當月收支與儲值對帳' : reportViewMode === 'yield' ? yieldPeriod + ' · 服務工時與排行' : selectedYear + ' 年 · 損益與趨勢' }}</p>
             </div>
             <div class="report-view-switcher" role="group" aria-label="報表模式">
               <button type="button" v-for="(label, mode) in { monthly: '本月概況', yield: '服務產值', annual: '年度分析' }" :key="mode"
@@ -3220,6 +3222,7 @@
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <h2 class="text-base sm:text-lg font-black text-slate-800">服務產值明細</h2>
+                  <button type="button" class="report-secondary-button min-h-[44px] px-3 text-xs" @click="toggleAnnualView">{{ selectedMonth==='All' ? '切換為單月' : '切換為全年' }}</button>
                 </div>
                 <p class="text-xs text-slate-600 mt-1">先用實際工時；沒填就沿用價目表，組合服務會合計各項標準工時。行事曆排程時間只供參考。</p>
               </div>
@@ -3266,10 +3269,10 @@
              </details>
              <div v-if="reportShowYieldDetails" class="report-yield-body p-4 sm:p-6">
                <div v-if="!reportAnnualYieldSummary.totalCount" class="momo-inline-empty">
-                 此年度沒有可分析的服務紀錄。
+                 此期間沒有可分析的服務紀錄。
                </div>
                <div v-else-if="reportAnnualYieldSummary.missingCount === reportAnnualYieldSummary.totalCount" class="momo-inline-empty">
-                 此年度的服務都還沒有可用工時。
+                 此期間的服務都還沒有可用工時。
               </div>
               <div v-else-if="reportServiceYieldRows.length === 0" class="momo-inline-empty">
                 沒有符合目前最低筆數的服務，請降低樣本門檻。
@@ -4465,9 +4468,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.21-daily-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.22-studio-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.21-daily-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.22-studio-1"></script>
 </body>
 </html>

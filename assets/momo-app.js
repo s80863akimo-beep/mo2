@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.21-daily-1';
+    const APP_VERSION = '2026.12.22-studio-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -116,6 +116,7 @@
         fixedPending(){return !!this.fixedOwner && (!this.fixedVerified || !this.online || !!this.fixedError);},
         autoExpenses(){return this.filteredExpenses.filter(e=>e.accruedSalary || e.accruedFixed);},
         autoTotal(){return this.autoExpenses.reduce((n,e)=>n+Number(e.amount),0);},
+        estimatedSalary(){return this.autoExpenses.filter(e=>e.accruedSalary).reduce((sum,e)=>sum+Number(e.amount),0);},
         missingFixed(){
           const snapshot=this.fixedImport;
           if(!this.fixedReady || !snapshot || snapshot.owner_id!==this.fixedOwner) return [];
@@ -842,7 +843,7 @@
           },
 
           // Form fields
-          manualPrice:false, expenseLink:'', stockUndo:null,
+          manualPrice:false, expenseLink:'', stockUndo:null, costsExpanded:false,
           newOrder: {
             date: todayStr,
             customerId: '',
@@ -2010,7 +2011,7 @@
         matchingFixed(){
           const d=this.newExpense;
           return this.salaryProjection.rows.filter(e=>e.accruedFixed && e.date.slice(0,7)===d.date?.slice(0,7)
-            && e.category===d.category && e.amount===Number(d.amount));
+            && e.category===d.category && (e.id===this.expenseLink || e.amount===Number(d.amount) || e.notes===d.notes?.trim()));
         },
         expenseTemplateCards() {
           const validExpenses = [...(this.expenses || [])]
@@ -2587,9 +2588,11 @@
             { value: 5, label: '至少 5 筆有工時' }
           ];
         },
+        annualNavigation(){return this.activeTab==='report' && this.reportViewMode==='annual';},
+        yieldPeriod(){return this.selectedMonth==='All' ? this.selectedYear : this.selectedYear+'-'+this.selectedMonth;},
         reportAnnualServiceOrders() {
           return this.accountingOrders.filter(order => {
-            if (!order?.date || !String(order.date).startsWith(`${this.selectedYear}-`)) return false;
+            if (!order?.date || !String(order.date).startsWith(`${this.yieldPeriod}-`)) return false;
             return this.isOrderActive(order)
               && !this.isCorrectionSlip(order)
               && order.customerName
@@ -2745,7 +2748,7 @@
           ];
         },
         crmReturnMatrix() {
-          const list = this.crmList.filter(c => c.count > 0 && !['first','returned'].includes(c.returnGroup));
+          const list = this.crmList.filter(c => c.count > 0 && (!['stable','upcoming','first','returned'].includes(c.returnGroup) || c.visitCount>=3));
           const active = customer => ['stable','upcoming'].includes(customer.returnGroup);
           const matrix = [
             {
@@ -3109,9 +3112,9 @@
             if (this.crmFilterMode === 'observationAttention') filterMatch = c.observationLevel === 'attention';
             if (this.crmFilterMode === 'spendDown') filterMatch = c.spendTrend.direction === 'down';
             if (this.crmFilterMode === 'paceSlower') filterMatch = c.visitPaceTrend.direction === 'slower';
-            if (this.crmFilterMode === 'coreStable') filterMatch = c.valueTier === 'high' && ['stable', 'upcoming'].includes(c.returnGroup);
+            if (this.crmFilterMode === 'coreStable') filterMatch = c.visitCount >= 3 && c.valueTier === 'high' && ['stable', 'upcoming'].includes(c.returnGroup);
             if (this.crmFilterMode === 'highValueAtRisk') filterMatch = c.valueTier === 'high' && ['overdue', 'inactive', 'dormant', 'prepaidDormant'].includes(c.returnGroup);
-            if (this.crmFilterMode === 'regularStable') filterMatch = c.valueTier !== 'high' && ['stable', 'upcoming'].includes(c.returnGroup);
+            if (this.crmFilterMode === 'regularStable') filterMatch = c.visitCount >= 3 && c.valueTier !== 'high' && ['stable', 'upcoming'].includes(c.returnGroup);
             if (this.crmFilterMode === 'naturalChurn') filterMatch = c.valueTier !== 'high' && ['overdue', 'inactive', 'dormant', 'prepaidDormant'].includes(c.returnGroup);
             if (this.crmFilterMode === 'prepaid') filterMatch = c.prepaidBalance > 0;
             if (this.crmFilterMode === 'needsTopup') filterMatch = c.prepaidLow;
@@ -3895,6 +3898,7 @@
           if (section === 'maintenance') this.initializeLocalDiagnostics();
         },
         activeTab(newVal) {
+          if(newVal==='report' && this.selectedMonth==='All' && this.reportViewMode==='monthly') this.setReportViewMode('annual');
           this.showMobileMorePages = false;
           if (newVal !== 'crm') {
             this.expandedCrmCustomerName = null;
@@ -3942,9 +3946,11 @@
           if(method==='現金＋儲值扣款') this.$nextTick(()=>this.$refs.mixedCash?.scrollIntoView({block:'center'}));
         },
         'newOrder.amount'(v){ if(v==null || v==='') this.manualPrice=false; },
-        'newOrder.serviceName'(name){
+        'newOrder.serviceName'(name,previous){
           const price=name && this.getServicePrice(name);
-          if(!this.manualPrice && price>0) this.newOrder.amount=price;
+          if(this.manualPrice) return;
+          if(price>0) this.newOrder.amount=price;
+          else if(previous && this.newOrder.amount===this.getServicePrice(previous)) this.newOrder.amount=null;
         }
       },
       async mounted() {
@@ -11679,7 +11685,7 @@
         shiftMonth(direction) {
           this.ordersCustomerHistoryId = null;
           const step = direction < 0 ? -1 : 1;
-          if (this.selectedMonth === 'All') {
+          if (this.annualNavigation || this.selectedMonth === 'All') {
             this.selectedYear = String(Number(this.selectedYear) + step);
             return;
           }
@@ -11697,6 +11703,8 @@
           this.lastMonthlySelection = this.selectedMonth;
         },
         toggleAnnualView() {
+          if(this.annualNavigation) return this.setReportViewMode('monthly');
+          if(this.activeTab==='report' && this.reportViewMode==='monthly') return this.setReportViewMode('annual');
           this.ordersCustomerHistoryId = null;
           if (this.selectedMonth === 'All') {
             this.selectedMonth = this.lastMonthlySelection || new Date().toLocaleDateString('sv-SE').slice(5, 7);
@@ -13233,7 +13241,7 @@
             row.confidenceLabel,
             row.timeBasisLabel
           ]);
-          this.downloadCSV(`MOMO服務時間產值排行_${this.selectedYear}-年度.csv`, headers, rows);
+          this.downloadCSV(`MOMO服務時間產值排行_${this.yieldPeriod}.csv`, headers, rows);
           this.showToast('服務時間產值排行 CSV 已匯出');
         },
 
@@ -13386,7 +13394,7 @@
             if (!customer && !(directPayment && draft.customerName.trim())) throw new Error('請輸入有效的顧客姓名');
             const id = 'ord_' + Math.random().toString(36).substr(2, 9);
             const order = {
-              id, date: draft.date, customerId: customer?.id || null,
+              id, createdAt:new Date().toISOString(), date: draft.date, customerId: customer?.id || null,
               customerName: customer?.name || draft.customerName.trim(), gender: customer?.gender || draft.gender,
               serviceName: draft.serviceName.trim(), amount: Number(draft.amount) || 0, paymentMethod: draft.paymentMethod,
               cashAmount: draft.paymentMethod === '現金＋儲值扣款' ? (Number(draft.cashAmount) || 0) : null,
@@ -13413,6 +13421,7 @@
             if (pending) this.cloudPendingWrite = pending;
             Object.assign(this.newOrder, { customerId: '', customerName: '', serviceName: '', amount: null,
               paymentMethod: '現金', cashAmount: null, topupChannel: '現金' });
+            if (!this.continueAddingOrders) this.newOrder.date=this.operatingToday;
             this.showMobileAddOrderForm = this.continueAddingOrders;
             if (this.continueAddingOrders) this.$nextTick(() => this.$refs.customerNameInput?.focus());
             this.activeTab = 'orders';

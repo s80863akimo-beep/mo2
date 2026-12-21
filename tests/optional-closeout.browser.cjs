@@ -172,6 +172,7 @@ const legacyLedger = [
           {...base,id:'time-topup',serviceName:'儲值進帳',paymentMethod:'儲值進帳'}
         ];
         app.selectedYear = '2026';
+        app.selectedMonth = '07';
         app.reportYieldMinCount = 2;
       });
       await page.getByRole('button',{name:'服務產值',exact:true}).click();
