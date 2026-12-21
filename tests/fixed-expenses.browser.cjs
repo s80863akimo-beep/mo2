@@ -103,6 +103,28 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
           crm[0],crm[3],crm[20],crm.at(-1),files[3].length,files[4].length,single,a.filteredOrders.length];
       });
       assert.deepEqual(result,[21780,22,48400,2,'b',1,'二',2,2,1,1,1]);
+      const review=await page.evaluate(async()=>{
+        const a=window.__MOMO_QA_APP__;
+        a.activeTab='report';a.reportViewMode='annual';a.reportAnalysisTab='monthly';
+        a.orders=[{id:'q',customerName:'測試',amount:8000,date:'2026-10-01',paymentMethod:'現金',serviceName:'剪髮'}];
+        a.expenses=[{id:'e',category:'材料費',amount:250,date:'2026-09-02',paymentMethod:'現金'}];
+        a.prepaidLedger=[];
+        await a.$nextTick();
+        const backup=JSON.parse(JSON.stringify(a.buildBackupData()));
+        backup.momo_orders[0].amount+=5000;
+        backup.momo_expenses[0].amount-=100;
+        const cloud=a.buildCloudRestorePreview({payload:backup});
+        const delta=cloud.moneyRows.map(r=>r.delta);
+        backup.momo_prepaidLedger=[{signedAmount:900},{signedAmount:-400}];
+        const balance=a.restoreMoneyRows(backup)[2].delta;
+        let csv;
+        a.downloadSectionedCSV=(name,sections)=>csv=sections[0].rows;
+        a.exportAnnualReport();
+        return [csv[8][4],csv[9][4],delta,balance,a.orders[0].amount,a.expenses[0].amount];
+      });
+      await page.locator('.report-monthly-table tbody tr').first().waitFor();
+      const cells=await page.locator('.report-monthly-table tbody tr td:nth-child(5)').allTextContents();
+      assert.deepEqual([cells.slice(0,2),...review],[['—','待確認'],'—','待確認',[5000,-100,0],500,8000,250]);
     }
     console.log('Fixed settings, monthly costs and stale-write protection passed');
   } finally { await browser.close(); }
