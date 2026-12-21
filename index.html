@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.21-report-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.21-daily-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.21-report-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.21-daily-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.21-report-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.21-daily-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1359,9 +1359,10 @@
                 <div class="daily-form-field grid grid-cols-1 gap-3">
                   <div>
                     <label class="daily-form-label block text-[11px] font-black text-slate-400 mb-1">金額</label>
-                    <input type="number" v-model.number="newOrder.amount" required min="0" placeholder="金額"
+                    <input type="number" @input="manualPrice=!!$event.target.value" v-model.number="newOrder.amount" required min="0" placeholder="金額"
                            inputmode="decimal"
                            class="w-full jelly-input bg-orange-50/30 border border-orange-100 rounded-2xl px-4 py-2.5 text-sm font-semibold text-slate-700">
+                    <button type="button" class="standard-price" v-if="manualPrice && getServicePrice(newOrder.serviceName)>0" @click="manualPrice=false;newOrder.amount=getServicePrice(newOrder.serviceName)">套用標準價 NT$ {{ formatNumber(getServicePrice(newOrder.serviceName)) }}</button>
                   </div>
                   <div>
                     <label class="daily-form-label block text-[11px] font-black text-slate-400 mb-1">付款方式</label>
@@ -1377,7 +1378,7 @@
                 <div v-if="newOrder.paymentMethod === '現金＋儲值扣款'" class="grid grid-cols-2 gap-3 p-3 rounded-2xl bg-sky-50/60 border border-sky-100">
                   <label class="block">
                     <span class="block text-xs font-black text-slate-500 mb-1">現金付款</span>
-                    <input type="number" v-model.number="newOrder.cashAmount" required min="1" :max="Math.max(1, (Number(newOrder.amount) || 0) - 1)"
+                    <input ref="mixedCash" type="number" v-model.number="newOrder.cashAmount" required min="1" :max="Math.max(1, (Number(newOrder.amount) || 0) - 1)"
                            inputmode="decimal" placeholder="現金金額"
                            class="w-full jelly-input bg-white border border-sky-100 rounded-xl px-3 py-2.5 text-sm font-black text-slate-700">
                   </label>
@@ -1794,6 +1795,13 @@
                          autocorrect="on" autocapitalize="sentences"
                          class="w-full jelly-input bg-orange-50/30 border border-orange-100 rounded-2xl px-4 py-2.5 text-sm font-semibold text-slate-700">
                 </div>
+                <label v-if="matchingFixed.length || expenseLink" class="payment-choice">這筆支出要如何入帳？
+                  <select v-model="expenseLink" required>
+                    <option value="">請選擇，避免重複入帳</option>
+                    <option v-for="r in matchingFixed" :key="r.id" :value="r.id">本期已付款 · {{ r.notes }}</option>
+                    <option value="extra">另記一筆（額外支出）</option>
+                  </select>
+                </label>
                 <div class="momo-dialog-action-bar momo-form-actions daily-form-actions ios-action-bar">
                   <button type="submit" :disabled="formActionBusy.expense" :aria-busy="formActionBusy.expense ? 'true' : 'false'"
                           class="momo-state-button momo-form-primary daily-form-primary expense-submit-button ios-primary-action jelly-btn w-full bg-slate-900 text-white font-extrabold py-3 rounded-2xl shadow-md transition-all text-sm">
@@ -1924,6 +1932,7 @@
                   <button class="edit-cost" v-if="editableFixed(e)" @click="openFixedCost(e)" :disabled="fixedBusy || !online">{{ e.notes }} ›</button>
                   <span v-else>{{ e.accruedSalary?'薪資 · 45%':e.notes }}</span>
                   <strong>NT$ {{ formatNumber(e.amount) }}</strong>
+                  <button type="button" class="pay-fixed" v-if="editableFixed(e)" @click="payFixed(e)">登記付款</button>
                 </div>
               </details>
               <div v-for="group in groupedExpenses" :key="group.date" class="expense-day-group space-y-2">
@@ -1962,7 +1971,7 @@
                           </td>
                           <td class="px-4 py-3 text-sm font-semibold text-slate-600">
                             <div class="flex items-center gap-2">
-                              <span class="truncate">{{ expense.notes || '未填備註' }}</span>
+                              <span class="truncate">{{ String(expense.id).startsWith('fixed:')?'已付款 · ':'' }}{{ expense.notes || '未填備註' }}</span>
                               <span class="shrink-0 rounded-full px-2 py-0.5 text-[9px] font-black" :class="expense.paymentMethod === '現金' ? 'bg-rose-50 text-rose-600' : 'bg-slate-100 text-slate-500'">{{ expense.paymentMethod === '現金' ? '抽屜現金' : '非現金' }}</span>
                             </div>
                           </td>
@@ -2001,7 +2010,7 @@
                             <svg class="expense-category-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use :href="'#expense-category-' + getExpenseCategoryInfo(expense.category).key"></use></svg>
                             <span>{{ getExpenseCategoryInfo(expense.category).label }}</span>
                           </span>
-                          <span class="text-sm font-black text-slate-800 truncate">{{ expense.notes || '未填備註' }}</span>
+                          <span class="text-sm font-black text-slate-800 truncate">{{ String(expense.id).startsWith('fixed:')?'已付款 · ':'' }}{{ expense.notes || '未填備註' }}</span>
                         </div>
                         <div class="mt-0.5 text-[11px] font-semibold text-slate-400 truncate">{{ expense.paymentMethod === '現金' ? '抽屜現金' : '非現金' }}</div>
                       </div>
@@ -2034,6 +2043,7 @@
 
         <!-- Tab 4: Inventory -->
         <div v-else-if="activeTab === 'inventory'" key="inventory" class="momo-list-page momo-inventory-page">
+          <aside v-if="stockUndo" class="stock-undo" role="status"><span>{{ stockUndo.name }} · {{ stockUndo.before }} → {{ stockUndo.after }} 件</span><button @click="undoStock">復原</button></aside>
           <div v-if="cloudReceiveReview?.pendingConflict?.table === 'inventory'" class="momo-surface p-3 flex flex-wrap items-center justify-between gap-2">
             <span role="status" class="text-sm text-slate-600">有一筆庫存在兩邊都被修改</span>
             <button type="button" @click="openCloudReceiveConflict" class="min-h-[44px] px-3 rounded-xl border border-amber-200 text-xs font-black">比較這一筆</button>
@@ -2389,7 +2399,7 @@
               </div>
               <div class="crm-directory-controls momo-command-search-row flex flex-col sm:flex-row gap-2">
                 <div class="crm-search-shell momo-command-search relative flex-1">
-                  <input type="search" aria-label="搜尋顧客、服務或配方" v-model="crmSearchQuery" placeholder="搜尋顧客、服務或配方..."
+                  <input type="text" inputmode="search" role="searchbox" aria-label="搜尋顧客、服務或配方" v-model="crmSearchQuery" placeholder="搜尋顧客、服務或配方..."
                          class="crm-search-input compact-search-input momo-command-search-input w-full min-h-[36px] bg-slate-50/80 border border-slate-100 rounded-full pl-10 pr-10 py-1.5 text-[13px] font-semibold text-slate-700 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-macaron-peach-100 focus:border-orange-100">
                   <span class="crm-search-marker absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true"></span>
                   <button v-if="crmSearchQuery" @click="crmSearchQuery = ''" aria-label="清除顧客搜尋" class="crm-search-clear absolute right-2.5 top-1/2 -translate-y-1/2 min-h-8 w-8 text-slate-400 font-black text-sm"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
@@ -3353,10 +3363,10 @@
               <table class="report-data-table report-monthly-table w-full min-w-[620px] text-left">
                 <thead class="bg-slate-50 text-[10px] font-black text-slate-400"><tr><th class="px-4 py-3">月份</th><th class="px-4 py-3 text-right">營業額</th><th class="px-4 py-3 text-right">支出</th><th class="px-4 py-3 text-right">淨利</th><th class="px-4 py-3 text-right">淨利率</th><th class="w-10"></th></tr></thead>
                 <tbody class="divide-y divide-slate-100">
-                  <tr v-for="month in reportMonthlyRows" :key="month.month" @click="openReportMonth(month.month)" class="cursor-pointer hover:bg-orange-50/40">
+                  <tr v-for="month in reportMonthlyRows" :key="month.month" @click="openReportMonth(month.month)" tabindex="0" @keydown.enter="openReportMonth(month.month)" class="cursor-pointer hover:bg-orange-50/40">
                     <td class="px-4 py-3 text-sm font-black text-slate-700">{{ month.label }}</td>
-                    <td class="momo-revenue-text px-4 py-3 text-right text-sm font-black text-macaron-peach-500">NT$ {{ formatNumber(month.revenue) }}</td>
-                    <td class="px-4 py-3 text-right text-sm font-bold text-sky-600">NT$ {{ formatNumber(month.expenses) }}</td>
+                    <td class="momo-revenue-text px-4 py-3 text-right text-sm font-black text-macaron-peach-500" data-title="營收">NT$ {{ formatNumber(month.revenue) }}</td>
+                    <td class="px-4 py-3 text-right text-sm font-bold text-sky-600" data-title="支出">NT$ {{ formatNumber(month.expenses) }}</td>
                     <td class="px-4 py-3 text-right text-sm font-black" :class="month.net >= 0 ? 'text-emerald-600' : 'text-rose-600'">{{ month.net >= 0 ? '+' : '' }}NT$ {{ formatNumber(month.net) }}</td>
                     <td class="px-4 py-3 text-right text-sm font-black text-slate-600">{{ marginText(month.revenue,month.expenses,month.net) }}</td>
                     <td class="pr-3 text-right text-slate-300"><svg class="momo-ui-icon report-row-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></td>
@@ -4455,9 +4465,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.21-report-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.21-daily-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.21-report-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.21-daily-1"></script>
 </body>
 </html>

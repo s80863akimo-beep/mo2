@@ -103,6 +103,15 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
           crm[0],crm[3],crm[20],crm.at(-1),files[3].length,files[4].length,single,a.filteredOrders.length];
       });
       assert.deepEqual(result,[21780,22,48400,2,'b',1,'二',2,2,1,1,1]);
+      await page.bringToFront();
+      await page.waitForFunction(()=>!window.__MOMO_QA_APP__.fixedBusy);
+      await page.evaluate(async()=>{const a=window.__MOMO_QA_APP__;await a.requestFixed();a.selectedMonth='12';a.activeTab='expenses';a.expenseSearchQuery='';});
+      await page.waitForFunction(()=>window.__MOMO_QA_APP__.currentFixedRules[0]?.amount===12000);
+      await page.locator('.pay-fixed').first().click();
+      await page.locator('.payment-choice select').waitFor();
+      await page.getByRole('button',{name:'新增支出',exact:true}).click();
+      await page.locator('.payment-choice').waitFor({state:'hidden'});
+      assert.deepEqual(await page.evaluate(()=>{const a=window.__MOMO_QA_APP__;return [a.expensesSummary.total,a.expenses.length,a.autoExpenses.length]}),[33780,1,1]);
       const review=await page.evaluate(async()=>{
         const a=window.__MOMO_QA_APP__;
         a.activeTab='report';a.reportViewMode='annual';a.reportAnalysisTab='monthly';
