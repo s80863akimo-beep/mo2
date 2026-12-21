@@ -107,7 +107,7 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
       await page.waitForFunction(()=>!window.__MOMO_QA_APP__.fixedBusy);
       await page.evaluate(async()=>{const a=window.__MOMO_QA_APP__;await a.requestFixed();a.selectedMonth='12';a.activeTab='expenses';a.expenseSearchQuery='';});
       await page.waitForFunction(()=>window.__MOMO_QA_APP__.currentFixedRules[0]?.amount===12000);
-      await page.locator('.auto-costs summary').click();
+      await page.locator('.momo-expenses-page:not(.fade-enter-active) .auto-costs > button').click();
       await page.locator('.pay-fixed').first().click();
       await page.locator('.payment-choice select').waitFor();
       await page.locator('input[type=number]:visible').first().fill('11900');

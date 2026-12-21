@@ -1925,18 +1925,18 @@
                 </div>
               </div>
 
-              <details v-if="autoExpenses.length" class="auto-costs">
-                <summary>自動計入明細與付款
+              <section v-if="autoExpenses.length" class="auto-costs">
+                <button type="button" class="w-full text-left font-bold" :aria-expanded="costsExpanded" @click="costsExpanded=!costsExpanded">{{ costsExpanded?'▾':'▸' }} 自動計入明細與付款
                   <span class="cost-split"><span>薪資 <b>NT$ {{ formatNumber(estimatedSalary) }}</b></span><span>固定支出 <b>NT$ {{ formatNumber(autoTotal-estimatedSalary) }}</b></span><span>已登記 <b>NT$ {{ formatNumber(filteredExpensesTotal-autoTotal) }}</b></span></span>
-                </summary>
-                <div v-for="e in autoExpenses" :key="e.id" :data-expense-match="expenseMatch?.id===e.id">
+                </button>
+                <div v-for="e in autoExpenses" v-show="costsExpanded || expenseMatch?.id===e.id" :key="e.id" :data-expense-match="expenseMatch?.id===e.id">
                   <small>{{ e.date.slice(0,7) }}</small>
                   <button class="edit-cost" v-if="editableFixed(e)" @click="openFixedCost(e)" :disabled="fixedBusy || !online">{{ e.notes }} ›</button>
                   <span v-else>{{ e.accruedSalary?'薪資 · 45%':e.notes }}</span>
                   <strong>NT$ {{ formatNumber(e.amount) }}</strong>
                   <button type="button" class="pay-fixed" v-if="editableFixed(e)" @click="payFixed(e)">登記付款</button>
                 </div>
-              </details>
+              </section>
               <div v-for="group in groupedExpenses" :key="group.date" class="expense-day-group space-y-2">
                 <button type="button" @click="toggleExpenseDate(group.date)"
                         class="expense-day-header w-full flex items-center justify-between rounded-2xl px-3 sm:px-4 py-2.5 bg-rose-50/35 border border-rose-100/50 text-left">

@@ -843,7 +843,7 @@
           },
 
           // Form fields
-          manualPrice:false, expenseLink:'', stockUndo:null,
+          manualPrice:false, expenseLink:'', stockUndo:null, costsExpanded:false,
           newOrder: {
             date: todayStr,
             customerId: '',
