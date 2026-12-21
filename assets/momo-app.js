@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.21-report-1';
+    const APP_VERSION = '2026.12.21-daily-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -145,6 +145,14 @@
         document.removeEventListener('visibilitychange',this.refreshFixed);
       },
       methods:{
+        payFixed(row){
+          const e=this.salaryProjection.rows.find(x=>x.accruedFixed && x.id===row.id);
+          if(!e || !this.editableFixed(e)) return this.showToast('設定已更新，請重新選擇付款項目','info');
+          if(this.newExpenseDraftDirty){this.showExpenseForm=true;this.showToast('請先完成目前的支出草稿','info');return;}
+          Object.assign(this.newExpense,{date:this.operatingToday,category:e.category,amount:e.amount,notes:e.notes,paymentMethod:'非現金'});
+          this.expenseLink=e.id;
+          this.showExpenseForm=true;
+        },
         editableFixed(e){
           return e.accruedFixed && e.date.startsWith(this.fixedMonth) && this.currentFixedRules.find(r=>'fixed:'+r.id+':'+this.fixedMonth===e.id);
         },
@@ -260,6 +268,7 @@
         mounted() {
           this._scheme = window.matchMedia('(prefers-color-scheme: dark)');
           this._dayClock = setInterval(this.refreshOperatingDay,60000);
+          window.addEventListener('focus',this.refreshOperatingDay);
           document.addEventListener('visibilitychange',this.refreshOperatingDay);
           this.updateScheme();
           this.$watch('studioDark', dark => document.getElementById('app').classList.toggle('studio-dark',dark), {immediate:true});
@@ -270,6 +279,7 @@
         },
         beforeUnmount() {
           clearInterval(this._dayClock);
+          window.removeEventListener('focus',this.refreshOperatingDay);clearTimeout(this._undoTimer);
           document.removeEventListener('visibilitychange',this.refreshOperatingDay);
           window.removeEventListener('keydown',this.studioShortcut);
           this._scheme?.removeEventListener?.('change',this.updateScheme);
@@ -417,7 +427,16 @@
         },
         methods: {
           refreshOperatingDay() {
+            const old=this.todayDate;
             this.operatingToday = new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
+            const day=this.operatingToday;
+            if(day===old) return;
+            this.todayDate=day;
+            if(!this.newOrderDraftDirty && this.newOrder.date===old) this.newOrder.date=day;
+            if(!this.newExpenseDraftDirty && this.newExpense.date===old) this.newExpense.date=day;
+            if(!this.showCloseoutSheet && this.closeoutDate===old) this.closeoutDate=day;
+            if(this.salaryPeriod===old.slice(0,7) && !this.hasUnsavedAppWork && !this.showMobileAddOrderForm && !this.showExpenseForm)
+              [this.selectedYear,this.selectedMonth]=day.split('-');
           },
           operatingMonth(number,limit=31) {
             const month = new Date(Date.UTC(+this.selectedYear,number-1,1)).toISOString().slice(0,7);
@@ -550,7 +569,7 @@
       }],
       data() {
         // Init filters
-        const todayStr = new Date().toLocaleDateString('sv-SE');
+        const todayStr = new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'});
         const [curYear, curMonth] = todayStr.split('-');
         const isIOSDevice = /iphone|ipad|ipod/i.test(navigator.userAgent);
 
@@ -823,6 +842,7 @@
           },
 
           // Form fields
+          manualPrice:false, expenseLink:'', stockUndo:null,
           newOrder: {
             date: todayStr,
             customerId: '',
@@ -1784,8 +1804,11 @@
           ];
         },
         quickServiceOptions() {
+          const counts=new Map();
+          for(const o of this.accountingOrders) if(o.paymentMethod!=='儲值進帳') counts.set(o.serviceName,(counts.get(o.serviceName)||0)+1);
           return this.servicesConfig
             .filter(service => service?.name)
+            .sort((a,b)=>(counts.get(b.name)||0)-(counts.get(a.name)||0))
             .slice(0, 8)
             .map(service => ({
               name: service.name,
@@ -1870,7 +1893,7 @@
         cloudOrdersForPeriod() {
           return (this.cloudReceiveReview?.allOrders || []).filter(row => row.date.startsWith(this.cloudOrdersPeriod));
         },
-        accountingOrders() { return this.accountingRowsFrom(this.orders); },
+        accountingOrders() { return this.accountingRowsFrom(this.orders,this.operatingToday); },
 
         // 當期全部有效業績（不受搜尋與明細篩選影響）
         ledgerOrders() {
@@ -1984,6 +2007,11 @@
         filteredExpensesTotal() {
           return this.filteredExpenses.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0);
         },
+        matchingFixed(){
+          const d=this.newExpense;
+          return this.salaryProjection.rows.filter(e=>e.accruedFixed && e.date.slice(0,7)===d.date?.slice(0,7)
+            && e.category===d.category && e.amount===Number(d.amount));
+        },
         expenseTemplateCards() {
           const validExpenses = [...(this.expenses || [])]
             .filter(expense => expense?.date && Number(expense.amount) > 0)
@@ -2081,18 +2109,18 @@
 
         // Today's Stats
         todayRevenue() {
-          const todayStr = new Date().toLocaleDateString('sv-SE');
+          const todayStr = this.operatingToday;
           return this.accountingOrders
             .filter(o => this.isOrderActive(o) && o.date === todayStr && o.customerName && !this.isBlockedSlot(o.customerName) && o.paymentMethod !== '儲值進帳')
             .reduce((sum, o) => sum + (Number(o.amount) || 0), 0);
         },
         todayOrdersCount() {
-          const todayStr = new Date().toLocaleDateString('sv-SE');
+          const todayStr = this.operatingToday;
           return this.accountingOrders.filter(o => !this.isCorrectionSlip(o) && o.date === todayStr && o.customerName && !this.isBlockedSlot(o.customerName) && o.paymentMethod !== '儲值進帳').length;
         },
         todayDateLabel() {
-          const d = new Date();
-          return `${d.getMonth() + 1}/${d.getDate()} ${this.getWeekday(d.toLocaleDateString('sv-SE'))}`;
+          const [,month,day]=this.operatingToday.split('-');
+          return Number(month)+'/'+Number(day)+' '+this.getWeekday(this.operatingToday);
         },
         homeMonthSummary() {
           if (this.activeTab !== 'dashboard') return null;
@@ -2128,7 +2156,7 @@
             .slice(0, 3);
         },
         todayOrders() {
-          const todayStr = new Date().toLocaleDateString('sv-SE');
+          const todayStr = this.operatingToday;
           return this.accountingOrders
             .filter(o => this.isOrderActive(o) && o.date === todayStr && o.customerName && !this.isBlockedSlot(o.customerName))
             .sort((a, b) => String(a.id).localeCompare(String(b.id)));
@@ -2137,7 +2165,7 @@
           return this.todayOrders.find(o => !this.isCorrectionSlip(o) && o.paymentMethod !== '儲值進帳') || this.todayOrders[0] || null;
         },
         todayExpenses() {
-          const todayStr = new Date().toLocaleDateString('sv-SE');
+          const todayStr = this.operatingToday;
           return this.expenses
             .filter(e => e.date === todayStr)
             .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
@@ -3910,13 +3938,13 @@
             this.newOrder.customerId = '';
           }
         },
-        'newOrder.serviceName'(newVal) {
-          if (newVal) {
-            const price = this.getServicePrice(newVal);
-            if (price !== null) {
-              this.newOrder.amount = price;
-            }
-          }
+        'newOrder.paymentMethod'(method){
+          if(method==='現金＋儲值扣款') this.$nextTick(()=>this.$refs.mixedCash?.scrollIntoView({block:'center'}));
+        },
+        'newOrder.amount'(v){ if(v==null || v==='') this.manualPrice=false; },
+        'newOrder.serviceName'(name){
+          const price=name && this.getServicePrice(name);
+          if(!this.manualPrice && price>0) this.newOrder.amount=price;
         }
       },
       async mounted() {
@@ -5259,10 +5287,10 @@
           return ['customers', 'orders', 'prepaidLedger', 'expenses', 'inventory']
             .reduce((sum, key) => sum + (Number(counts[key]) || 0), 0);
         },
-        accountingRowsFrom(orders) {
+        accountingRowsFrom(orders,today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'})) {
           const normalOrders = [];
           const calendarByOrderId = new Map();
-          const today = new Date().toLocaleDateString('sv-SE');
+
           (orders || []).forEach(order => {
             if (!order || !this.isOrderActive(order)) return;
             if (!/^\d{4}-\d{2}-\d{2}$/.test(String(order.date || '')) || String(order.date) > today) return;
@@ -5923,6 +5951,9 @@
         saveExpenseDraft(expense) {
           const draft = this.expenseEditDraft(expense);
           if (!this.assertDateUnlocked(expense?.date) || !this.assertDateUnlocked(draft?.date)) return false;
+          if(String(expense.id).startsWith('fixed:') && draft.date?.slice(0,7)!==expense.date.slice(0,7)){
+            this.showToast('固定支出付款只能調整同月份日期','warning');return false;
+          }
           if (!draft.category) {
             this.showToast('請選擇支出分類', 'error');
             return false;
@@ -6577,7 +6608,7 @@
         applyQuickService(service) {
           if (!service?.name) return;
           this.newOrder.serviceName = service.name;
-          if (Number(service.price) > 0) this.newOrder.amount = Number(service.price);
+          if(!this.manualPrice && Number(service.price)>0) this.newOrder.amount=Number(service.price);
         },
         async onOrderCustomerIdChanged(order) {
           const customer = this.customerMap[order.customerId];
@@ -7728,11 +7759,10 @@
         },
         applyExpensePreset(preset, { openForm = true } = {}) {
           if (!preset) return;
-          this.newExpense.date = new Date().toLocaleDateString('sv-SE');
-          this.newExpense.category = preset.category || this.newExpense.category || '其他';
+          if(this.newExpense.category==='材料費') this.newExpense.category = preset.category || this.newExpense.category || '其他';
           const amount = Number(preset.suggestedAmount ?? preset.amount) || 0;
-          this.newExpense.amount = amount > 0 ? amount : null;
-          this.newExpense.notes = preset.notes || '';
+          if(this.newExpense.amount==null || this.newExpense.amount==='') this.newExpense.amount = amount > 0 ? amount : null;
+          if(!this.newExpense.notes) this.newExpense.notes = preset.notes || '';
           if (openForm) this.showExpenseForm = true;
           this.showToast(`已帶入：${preset.label || preset.category}`, 'info');
         },
@@ -7761,7 +7791,7 @@
         },
         openExpenseFormForToday() {
           this.activeTab = 'expenses';
-          this.newExpense.date = new Date().toLocaleDateString('sv-SE');
+          if(!this.newExpenseDraftDirty) this.newExpense.date=this.operatingToday;
           this.showExpenseForm = true;
         },
         saveSelectedCloseout() {
@@ -12775,7 +12805,7 @@
 
         resetNewOrderDraft() {
           Object.assign(this.newOrder, {
-            date: new Date().toLocaleDateString('sv-SE'),
+            date: this.operatingToday,
             customerId: '',
             customerName: '',
             gender: '女',
@@ -12787,8 +12817,9 @@
           });
         },
         resetNewExpenseDraft() {
+          this.expenseLink='';
           Object.assign(this.newExpense, {
-            date: new Date().toLocaleDateString('sv-SE'),
+            date: this.operatingToday,
             category: '材料費', paymentMethod:'現金',
             amount: null,
             notes: ''
@@ -13511,7 +13542,7 @@
         },
         toggleOrderEditor(id) {
           if (this.expandedOrderId === id) {
-            this.clearOrderDraft(id);
+            if(!this.orderDraftHasChanges(this.orders.find(o=>o.id===id))) this.clearOrderDraft(id);
             this.expandedOrderId = null;
             return;
           }
@@ -13527,14 +13558,20 @@
           await this.$nextTick();
           try {
           if (!this.assertDateUnlocked(this.newExpense.date)) return;
-          const id = 'exp_' + Math.random().toString(36).substr(2, 9);
+          const linked=this.matchingFixed.find(e=>e.id===this.expenseLink);
+          if(this.expenseLink && this.expenseLink!=='extra' && !linked){
+            this.expenseLink='';this.showToast('固定支出已變更，請重新核對','warning');return;
+          }
+          if(this.matchingFixed.length && !this.expenseLink){this.showToast('請選擇付款項目或另記一筆','info');return;}
+          if(linked && this.expenses.some(e=>e.id===linked.id)) return;
+          const id = linked?.id || (this.expenseLink==='extra'?'extra_exp_':'exp_') + Math.random().toString(36).substr(2, 9);
           const expense = {
             id,
             date: this.newExpense.date,
             category: this.newExpense.category,
             amount: Number(this.newExpense.amount) || 0,
             paymentMethod: MomoCore.normalizeExpensePaymentMethod(this.newExpense.paymentMethod),
-            notes: this.newExpense.notes.trim()
+            notes: this.newExpense.notes.trim() || linked?.notes || ''
           };
           this.expenses.push(expense);
 
@@ -13794,7 +13831,7 @@
         },
         toggleExpenseEditor(id) {
           if (this.expandedExpenseId === id) {
-            this.clearExpenseDraft(id);
+            if(!this.expenseDraftHasChanges(this.expenses.find(e=>e.id===id))) this.clearExpenseDraft(id);
             this.expandedExpenseId = null;
             return;
           }
@@ -13847,7 +13884,10 @@
           }
           if (this.manualCloudMode || !this.cloudReady || !this.authUser) {
             this.saveInventory();
-            if (Number(item.stock) !== previousStock)
+            if (Number(item.stock) === previousStock) return;
+            clearTimeout(this._undoTimer);
+            this.stockUndo={id:item.id,item,name:item.name,before:previousStock,after:item.stock};
+            this._undoTimer=setTimeout(()=>{this.stockUndo=null},6500);
               this.recordOperation('inventory_update', '調整庫存', item.name, { itemId: item.id });
             return;
           }
@@ -13885,9 +13925,17 @@
           if (!item?.id || Number(item.stock) >= target) return;
           return this.setInventoryStock(item, target);
         },
+        async undoStock(){
+          const u=this.stockUndo;
+          this.stockUndo=null;
+          const item=this.inventory.find(i=>i.id===u?.id);
+          if(!item || item!==u.item || item.stock!==u.after) return this.showToast('庫存已變動，請核對','info');
+          await this.setInventoryStock(item,u.before);
+          this.stockUndo=null;
+        },
         toggleInventoryEditor(id) {
           if (this.expandedInventoryId === id) {
-            this.clearInventoryDraft(id);
+            if(!this.inventoryDraftHasChanges(this.inventory.find(i=>i.id===id))) this.clearInventoryDraft(id);
             this.expandedInventoryId = null;
             return;
           }

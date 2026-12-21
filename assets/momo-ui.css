@@ -10379,6 +10379,32 @@ html { scroll-padding-block:86px 100px }
 #app main .stock-full-name {white-space:normal!important;overflow-wrap:anywhere;line-height:1.45;overflow:visible!important}
 #app main .inventory-mobile-summary {height:auto!important;align-items:flex-start}
 #app .storage-details summary {cursor:pointer;min-height:40px;font-size:14px;font-weight:600}
+#app .payment-choice {display:grid;gap:6px;font-weight:600}
+#app .payment-choice select,#app .standard-price,#app .pay-fixed,#app .stock-undo button {padding:8px;min-height:42px;border-radius:10px;background:var(--wash);color:var(--ink);max-width:100%;min-width:0;font-size:14px}
+#app .stock-undo {position:fixed;bottom:calc(84px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(92vw,420px);padding:10px;border-radius:14px;box-shadow:0 6px 24px #0002;display:flex;align-items:center;gap:10px;justify-content:space-between;z-index:48;background:var(--paper);border:1px solid var(--line)}
+.stock-undo span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.stock-undo button {flex:none}
+#app .auto-costs>div+div {border-top:1px solid var(--line);padding-top:6px}
+#app .studio-totals strong,#app .auto-costs strong {font-variant-numeric:tabular-nums}
+#app .daily-form-body .daily-form-actions {display:flex!important;align-items:center;gap:8px;padding-block:8px!important}
+#app .daily-form-actions .daily-form-continue {flex:1 0 49%;margin:0!important;padding:5px!important}
+#app .daily-form-actions .daily-form-primary {min-width:0;flex:1;min-height:44px}
+#app .daily-form-body input[placeholder="現金金額"] {scroll-margin-bottom:110px}
+@media(max-width:767px){
+ #app .auto-costs>div {flex-wrap:wrap;gap:6px}
+ #app .auto-costs .edit-cost {flex:1;min-width:95px}
+ #app .auto-costs .pay-fixed {margin-left:auto}
+ #app main .report-monthly-table {display:block!important;min-width:0!important;width:100%!important}
+ #app main .report-monthly-table thead,#app main .report-monthly-table td:last-child {display:none}
+ #app main .report-monthly-table tbody {display:block}
+ #app main .report-monthly-table tr {display:grid;grid-template-columns:1fr 1fr;padding:10px;align-items:center}
+ #app main .report-monthly-table td {display:block;padding:4px!important;text-align:left;font-size:13px;white-space:normal;overflow-wrap:anywhere}
+ #app main .report-monthly-table td:nth-child(4) {grid-area:1/2;font-size:16px;text-align:right}
+ #app main .report-monthly-table td:nth-child(3) {text-align:right}
+ #app main .report-monthly-table td:nth-child(5) {grid-column:1/-1;text-align:right}
+ .report-monthly-table td[data-title]::before {content:attr(data-title) ' '}
+ .report-monthly-table td:nth-child(5)::before {content:'淨利率 '}
+}
 #app .restore-values {font-size:14px;line-height:1.5;padding:12px;margin-bottom:12px;border:1px solid var(--line);border-radius:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:left}
 #app .restore-values>div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 #app .restore-values span {width:100%;font-size:13px}

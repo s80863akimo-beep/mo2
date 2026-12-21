@@ -514,9 +514,10 @@
         const fingerprint=key(rule.name)+':'+month;
         if(used.has(id) || used.has("name:"+fingerprint)) continue;
         used.add(id); used.add("name:"+fingerprint);
-        const matches=projection.rows.filter(e=>e.date?.startsWith(month+'-') &&
+        if(projection.rows.some(e=>e.id===id && e.date?.startsWith(month+'-'))) continue;
+        const matches=projection.rows.filter(e=>!String(e.id).startsWith("extra_exp_") && e.date?.startsWith(month+'-') &&
           (key(e.notes)===key(rule.name) || key(e.notes)===key('固定支出 · '+rule.name)));
-        const duplicate=projection.rows.some(e=>e.id===id) || matches.some(e=>Number(e.amount)===rule.amount);
+        const duplicate=matches.some(e=>Number(e.amount)===rule.amount);
         const maxDay=month===today.slice(0,7) ? +today.slice(8) : new Date(Date.UTC(Math.floor(n/12),n%12+1,0)).getUTCDate();
         let date;
         for(let day=1;day<=maxDay;day++) {
