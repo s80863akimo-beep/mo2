@@ -10379,6 +10379,10 @@ html { scroll-padding-block:86px 100px }
 #app main .stock-full-name {white-space:normal!important;overflow-wrap:anywhere;line-height:1.45;overflow:visible!important}
 #app main .inventory-mobile-summary {height:auto!important;align-items:flex-start}
 #app .storage-details summary {cursor:pointer;min-height:40px;font-size:14px;font-weight:600}
+#app .restore-values {font-size:14px;line-height:1.5;padding:12px;margin-bottom:12px;border:1px solid var(--line);border-radius:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:left}
+#app .restore-values>div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+#app .restore-values span {width:100%;font-size:13px}
+#app .restore-values small {display:block;margin-top:8px;font-size:12px;color:var(--sub)}
 #app .daily-form-body .daily-form-label {font-size:13px!important;color:var(--sub)!important}
 #app .daily-form-body input[placeholder="金額"] {font-size:21px!important;font-variant-numeric:tabular-nums}
 #app .daily-form-body .expense-form-templates {border:none!important;padding:6px 0!important;background:transparent!important}

@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.20-studio-4';
+    const APP_VERSION = '2026.12.21-report-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -1870,29 +1870,7 @@
         cloudOrdersForPeriod() {
           return (this.cloudReceiveReview?.allOrders || []).filter(row => row.date.startsWith(this.cloudOrdersPeriod));
         },
-        accountingOrders() {
-          const normalOrders = [];
-          const calendarByOrderId = new Map();
-          const today = new Date().toLocaleDateString('sv-SE');
-          (this.orders || []).forEach(order => {
-            if (!order || !this.isOrderActive(order)) return;
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(String(order.date || '')) || String(order.date) > today) return;
-            const externalId = order.source === 'google_calendar' && order.orderId
-              ? String(order.orderId).trim().toLocaleLowerCase('zh-TW')
-              : '';
-            if (!externalId) {
-              normalOrders.push(order);
-              return;
-            }
-            const current = calendarByOrderId.get(externalId);
-            const currentStamp = String(current?.lastSyncedAt || current?.updatedAt || current?.createdAt || '');
-            const candidateStamp = String(order.lastSyncedAt || order.updatedAt || order.createdAt || '');
-            if (!current || candidateStamp > currentStamp || (candidateStamp === currentStamp && String(order.id) < String(current.id))) {
-              calendarByOrderId.set(externalId, order);
-            }
-          });
-          return [...normalOrders, ...calendarByOrderId.values()];
-        },
+        accountingOrders() { return this.accountingRowsFrom(this.orders); },
 
         // 當期全部有效業績（不受搜尋與明細篩選影響）
         ledgerOrders() {
@@ -3602,7 +3580,7 @@
           return source.filter(item => item.amount > 0).sort((a, b) => b.amount - a.amount);
         },
         reportMonthlyRows() {
-          return this.annualMonthlyData.filter(month => month.revenue > 0 || month.expenses > 0);
+          return this.annualMonthlyData.filter(month => month.revenue !== 0 || month.expenses > 0);
         },
         monthRanking() {
           return [...this.annualMonthlyData]
@@ -5082,16 +5060,25 @@
             this.showToast(`無法下載本機快照：${error.message}`, 'error');
           }
         },
-        restoreBackupSnapshot(snapshot) {
+        async restoreBackupSnapshot(snapshot) {
           if (!snapshot?.id) return;
           this.deviceRecoveryError = '';
+          let payload, moneyRows;
+          try {
+            payload=await this.readLocalSnapshotPayload(snapshot);
+            moneyRows=this.restoreMoneyRows(this.validateDeviceBackup(payload).data);
+          } catch(error) {
+            this.deviceRecoveryError=error.message;
+            this.showToast(error.message,'error');
+            return;
+          }
           this.showConfirm(`確定還原這份本機快照嗎？\n\n${this.formatBackupTime(snapshot.createdAt)} · ${this.backupReasonLabel(snapshot.reason)}\n\n系統會先保存這台裝置的保護副本，再還原本機帳目，不會上傳雲端。`, async () => {
-            const payload = await this.readLocalSnapshotPayload(snapshot);
+
             const servicesIncluded = await this.restoreBackupOnThisDevice(payload, 'local_snapshot_restore');
             this.activeTab = 'safety';
             const priceNote = servicesIncluded ? '' : '；沿用這台裝置原有價目表';
             this.showToast(`本機快照已還原；雲端同步已暫停${priceNote}`, 'success', 8000);
-          }, { title: '還原本機快照', subtitle: '目前資料將由快照內容取代', tone: 'danger', confirmLabel: '確認還原', loadingLabel: '還原中…' });
+          }, { moneyRows, title: '還原本機快照', subtitle: '目前資料將由快照內容取代', tone: 'danger', confirmLabel: '確認還原', loadingLabel: '還原中…' });
         },
         deleteBackupSnapshot(snapshotId) {
           if (!snapshotId) return;
@@ -5272,6 +5259,50 @@
           return ['customers', 'orders', 'prepaidLedger', 'expenses', 'inventory']
             .reduce((sum, key) => sum + (Number(counts[key]) || 0), 0);
         },
+        accountingRowsFrom(orders) {
+          const normalOrders = [];
+          const calendarByOrderId = new Map();
+          const today = new Date().toLocaleDateString('sv-SE');
+          (orders || []).forEach(order => {
+            if (!order || !this.isOrderActive(order)) return;
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(String(order.date || '')) || String(order.date) > today) return;
+            const externalId = order.source === 'google_calendar' && order.orderId
+              ? String(order.orderId).trim().toLocaleLowerCase('zh-TW')
+              : '';
+            if (!externalId) {
+              normalOrders.push(order);
+              return;
+            }
+            const current = calendarByOrderId.get(externalId);
+            const currentStamp = String(current?.lastSyncedAt || current?.updatedAt || current?.createdAt || '');
+            const candidateStamp = String(order.lastSyncedAt || order.updatedAt || order.createdAt || '');
+            if (!current || candidateStamp > currentStamp || (candidateStamp === currentStamp && String(order.id) < String(current.id))) {
+              calendarByOrderId.set(externalId, order);
+            }
+          });
+          return [...normalOrders, ...calendarByOrderId.values()];
+        },
+        marginText(revenue,expenses,net) {
+          if(revenue<=0) return '—';
+          return expenses===0 ? '待確認' : Math.round(net/revenue*100)+'%';
+        },
+        restoreAmounts(data) {
+          const orders=this.accountingRowsFrom(data.momo_orders).filter(o=>o.customerName && !this.isBlockedSlot(o.customerName));
+          const total=(rows,field)=>rows.reduce((sum,r)=>sum+(Number(r[field])||0),0);
+          return {
+            revenue:total(orders.filter(o=>o.paymentMethod!=='儲值進帳'),'amount'),
+            expenses:total(data.momo_expenses,'amount'),
+            prepaid:Array.isArray(data.momo_prepaidLedger)?total(data.momo_prepaidLedger,'signedAmount'):null
+          };
+        },
+        restoreMoneyRows(data) {
+          const local=this.restoreAmounts({momo_orders:this.orders,momo_expenses:this.expenses,momo_prepaidLedger:this.prepaidLedger});
+          const backup=this.restoreAmounts(data);
+          return Object.entries({revenue:'服務營業額',expenses:'已記支出',prepaid:'儲值餘額'}).map(([key,label])=>({
+            key,label,local:local[key],backup:backup[key],
+            delta:backup[key]==null ? null : backup[key]-local[key]
+          }));
+        },
         buildCloudRestorePreview(full = {}) {
           const localCounts = this.backupComparableCounts();
           const backupCounts = this.backupComparableCounts(full.payload || {});
@@ -5322,6 +5353,7 @@
           return {
             localCounts,
             backupCounts,
+            moneyRows: validation.ok ? this.restoreMoneyRows(validation.data) : [],
             rows,
             warnings,
             riskTone: errorCount ? 'error' : warningCount ? 'warn' : 'ok',
@@ -7890,7 +7922,7 @@
             `服務 ${s.ordersCount} 筆，${this.settlementAttendance.label}${this.settlementAttendance.note ? '（' + this.settlementAttendance.note + '）' : ''}`,
             `營業額：NT$ ${this.formatNumber(s.serviceRevenue)}（${s.ordersCount} 筆，客單 NT$ ${this.formatNumber(s.avgTicket)}）`,
             `支出：NT$ ${this.formatNumber(s.expenses)}`,
-            `淨利：NT$ ${this.formatNumber(s.netProfit)}（淨利率 ${completeness.expenseMissing ? '待確認，本月支出為 0' : `${s.profitMargin}%`}）`,
+            `淨利：NT$ ${this.formatNumber(s.netProfit)}（淨利率 ${this.marginText(s.serviceRevenue,s.expenses,s.netProfit)}）`,
             `現金入帳：NT$ ${this.formatNumber(s.cashIn)}`,
             `轉帳入帳：NT$ ${this.formatNumber(s.transferIn)}`,
             `儲值扣款：NT$ ${this.formatNumber(s.prepaidOut)}`,
@@ -8581,6 +8613,7 @@
         // 自訂確認對話框（取代瀏覽器原生 confirm()）
         showConfirm(message, onConfirm, options = {}) {
           this.confirmModal.message = message;
+          this.confirmModal.moneyRows=options.moneyRows || null;
           this.confirmModal.onConfirm = onConfirm;
           this.confirmModal.title = options.title || '確認操作';
           this.confirmModal.subtitle = options.subtitle || '請確認內容後再繼續';
@@ -11558,10 +11591,16 @@
             const historicalNote = counts.detachedPrepaidHistory
               ? `\n\n有 ${counts.detachedPrepaidHistory} 筆歷史儲值分錄的原訂單已不在雲端；分錄、金額和原訂單編號會照原樣保留。` : '';
             const local = this.restoreCountSummary(this.backupComparableCounts());
+            const customers=new Map(snapshot.customers.map(c=>[c.id,c]));
+            const moneyRows=this.restoreMoneyRows({
+              momo_orders:snapshot.orders.map(row=>this.cloudOrderLocalRow(row,customers.get(row.customer_id))),
+              momo_expenses:snapshot.expenses.map(this.cloudExpenseLocalRow),
+              momo_prepaidLedger:snapshot.prepaid_ledger.map(this.cloudPrepaidLocalRow)
+            });
             this.showConfirm(
               `這台裝置：${local}\n雲端版本：${cloud}${historicalNote}\n\n確認後會先保存並驗證這台裝置的保護副本，再改用雲端帳目。未上傳的本機修改只留在副本，不會送到雲端。電腦和雲端原有資料都不會被覆蓋。`,
               () => this.replaceThisDeviceFromCloud(snapshot, owner),
-              { title: '使用雲端覆蓋這台裝置', subtitle: '只取代這台裝置的本機帳目', tone: 'danger', confirmLabel: '備份後覆蓋這台' }
+              { moneyRows, title: '使用雲端覆蓋這台裝置', subtitle: '只取代這台裝置的本機帳目', tone: 'danger', confirmLabel: '備份後覆蓋這台' }
             );
           } catch (error) {
             this.deviceRecoveryError = `讀取雲端：${error.message || '無法取得完整資料，未覆蓋本機'}`;
@@ -12983,7 +13022,7 @@
                 ['儲值進帳(NT$)', s.prepaidIn],
                 ['支出(NT$)', s.expenses],
                 ['淨利(NT$)', s.netProfit],
-                ['淨利率', completeness.expenseMissing ? '待確認（本月支出為 0）' : `${s.profitMargin}%`],
+                ['淨利率',this.marginText(s.serviceRevenue,s.expenses,s.netProfit)],
                 ['有資料日期', s.businessDays],
                 ['快照天數', s.snapshotDays],
                 ['帳務明細天數', s.liveDays]
@@ -13102,7 +13141,7 @@
             m.revenue || 0,
             m.expenses || 0,
             m.net || 0,
-            m.revenue > 0 && m.expenses === 0 ? '待確認' : m.revenue > 0 ? Math.round(m.net / m.revenue * 100) + '%' : '-',
+            this.marginText(m.revenue,m.expenses,m.net),
             m.count || 0,
             this.costWarning(this.selectedYear+'-'+String(m.month).padStart(2,'0')) || (m.revenue > 0 && m.expenses === 0 ? '支出為 0，淨利率待確認' : m.revenue > 0 ? '已包含支出資料' : '尚無資料')
           ]);
@@ -13110,7 +13149,7 @@
             this.annualSummary.totalRevenue,
             this.annualSummary.totalExpenses,
             this.annualSummary.netProfit,
-            this.annualSummary.totalRevenue > 0 && this.annualSummary.totalExpenses === 0 ? '待確認' : this.annualSummary.profitMargin + '%',
+            this.marginText(this.annualSummary.totalRevenue,this.annualSummary.totalExpenses,this.annualSummary.netProfit),
             this.annualMonthlyData.reduce((s, m) => s + m.count, 0),
             this.annualCostStatus || (this.annualSummary.totalRevenue > 0 && this.annualSummary.totalExpenses === 0 ? '全年支出為 0，淨利率待確認' : '已包含支出資料')
           ]);
@@ -14560,7 +14599,7 @@
               this.showConfirm(
                 `${file.name}\n備份時間：${this.formatBackupTime(data.createdAt)}\n\n目前：${current}\n備份：${restoring}${validation.warnings.length ? '\n\n' + validation.warnings.slice(0, 4).join('\n') : ''}\n\n確認後才會保存本機的保護副本並還原。這不會用備份覆蓋雲端，也不是接收其他裝置的更新。`,
                 () => this.applySelectedBackupFile(data),
-                { title: '預覽備份檔', subtitle: '尚未還原，請確認檔案內容', tone: 'warning', confirmLabel: '確認還原到本機' }
+                { moneyRows:this.restoreMoneyRows(validation.data), title: '預覽備份檔', subtitle: '尚未還原，請確認檔案內容', tone: 'warning', confirmLabel: '確認還原到本機' }
               );
             } catch (err) {
               this.deviceRecoveryError = `檢查備份檔：${err instanceof SyntaxError ? '這不是可讀取的 JSON 備份檔，請選擇從摸摸頭下載的備份。' : err.message || '無法驗證備份檔'}`;
