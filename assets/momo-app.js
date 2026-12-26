@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.22-studio-1';
+    const APP_VERSION = '2026.12.26-studio-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -124,6 +124,14 @@
           return snapshot.rules.filter(r=>!this.fixedRules.some(x=>x.id===r.id || key(x.name)===key(r.name)));
         },
         currentFixedRules(){ return this.fixedRules.filter(r=>!r.end || r.end>=this.fixedMonth); },
+        waivedFixed(){
+          if(!this.fixedMonth.startsWith(this.cloudOrdersPeriod.slice(0,-1)) || this.expenseMatch) return [];
+          const query=this.expenseSearchQuery.trim().toLowerCase();
+          return this.currentFixedRules.filter(r=>Array.isArray(r.waivedMonths) && r.waivedMonths.includes(this.fixedMonth)
+            && (this.expenseFilterCategory==='All' || r.category===this.expenseFilterCategory)
+            && (r.category+' '+r.name).toLowerCase().includes(query)
+            && !this.expenses.some(e=>e.id==='fixed:'+r.id+':'+this.fixedMonth));
+        },
         fixedSkipped(){ return this.salaryProjection.skipped.filter(s=>s.month.startsWith(this.cloudOrdersPeriod.slice(0,-1))); },
         costStatus(){return this.costWarning(this.reportSettlementPrefix);},
         annualCostStatus(){return this.costWarning(String(this.selectedYear));}
@@ -151,8 +159,24 @@
           if(!e || !this.editableFixed(e)) return this.showToast('設定已更新，請重新選擇付款項目','info');
           if(this.newExpenseDraftDirty){this.showExpenseForm=true;this.showToast('請先完成目前的支出草稿','info');return;}
           Object.assign(this.newExpense,{date:this.operatingToday,category:e.category,amount:e.amount,notes:e.notes,paymentMethod:'非現金'});
+          this.expensePresetDefaults=null;
           this.expenseLink=e.id;
           this.showExpenseForm=true;
+        },
+        async setFixedWaiver(rule, waive){
+          if(!rule || !this.fixedReady || this.fixedBusy || this.fixedPending || this.fixedDraft) return;
+          const month=this.fixedMonth;
+          const id='fixed:'+rule.id+':'+month;
+          const eligible=waive ? this.salaryProjection.rows.some(e=>e.accruedFixed && e.id===id)
+            : this.waivedFixed.includes(rule);
+          if(!eligible || !this.currentFixedRules.includes(rule)) return this.showToast('請重新核對固定支出','info');
+          const months=(rule.waivedMonths || []).filter(m=>m!==month);
+          if(waive) months.push(month);
+          const rules=this.fixedRules.map(r=>r===rule ? {...r,waivedMonths:months} : r);
+          const owner=this.fixedOwner, revision=this.fixedRevision;
+          await this.requestFixed(rules);
+          if(owner===this.fixedOwner && this.fixedVerified && this.fixedRevision===revision+1)
+            this.showToast(rule.name+' · '+month+(waive?' 免繳，其他月份不變':' 已恢復預估'));
         },
         editableFixed(e){
           return e.accruedFixed && e.date.startsWith(this.fixedMonth) && this.currentFixedRules.find(r=>'fixed:'+r.id+':'+this.fixedMonth===e.id);
@@ -245,7 +269,9 @@
           const rules=this.fixedRules.filter(r=>r!==old);
           if(old && old.start<current){
             const previous=new Date(Date.UTC(+current.slice(0,4),+current.slice(5)-2,1)).toISOString().slice(0,7);
-            rules.push({...old,end:previous});
+            const history={...old,end:previous};
+            if(old.waivedMonths) history.waivedMonths=old.waivedMonths.filter(m=>m<current);
+            rules.push(history);
           }
           if(!stop){
             const normalize=s=>s.normalize('NFKC').replace(/\s/g,'').toLowerCase();
@@ -253,6 +279,7 @@
               return warn('已有同名固定支出，請編輯原項目');
             const keepAnchor=old && old.every===d.every && d.start===current && old.start<=current;
             rules.push({id:old?.id || crypto.randomUUID(),name,amount:d.amount,category:d.category,
+              ...(keepAnchor && old.waivedMonths?.includes(current)?{waivedMonths:[current]}:{}),
               start:d.start,end:d.end || '',every:d.every,anchor:keepAnchor?old.anchor:d.start});
           }
           this.fixedNotice='';
@@ -323,9 +350,7 @@
             if (this.studioMode === '儲值') {
               collect('topup','顧客',this.crmList,c=>c.name);
             } else if (this.studioMode === '快速新增') {
-              const actions = ['業績','支出','儲值','庫存','顧客（記業績時建立）'];
-              const first = {expenses:'支出',inventory:'庫存',crm:'儲值'}[this.activeTab];
-              if (first) actions.unshift(...actions.splice(actions.indexOf(first),1));
+              const actions = ['業績','支出','儲值','庫存'];
               collect('add','新增',actions,s=>s);
             } else {
               collect('page','頁面',this.navTabs,t=>t.label);
@@ -498,7 +523,10 @@
             this.studioIndex = 0;
             this.searchPage=-1;
             this.$refs.studioDialog.showModal();
-            this.$nextTick(()=>this.$refs.studioInput?.focus());
+            this.$nextTick(()=>{
+              if (this.$refs.studioInput) this.$refs.studioInput.focus();
+              else this.$refs.studioDialog.querySelector('.studio-line button')?.focus({preventScroll:true});
+            });
           },
           studioMove(n) {
             this.studioIndex = Math.max(0,Math.min(this.studioResults.length-1,this.studioIndex+n));
@@ -624,6 +652,7 @@
           syncing: false,
           headerSyncFeedback: 'idle',
           headerSyncFeedbackTimer: null,
+          calendarPickerYear: '',
           apiBaseUrl: '',
           authLoading: true,
           authConfig: {
@@ -856,6 +885,7 @@
             topupChannel: '現金'
           },
           continueAddingOrders: false,
+          expensePresetDefaults: {category:'材料費',amount:null,notes:''},
           newExpense: {
             date: todayStr,
             category: '材料費',
@@ -961,7 +991,7 @@
           return `最後檢查 ${this.formatDateTime(this.pwaLastCheckedAt)}`;
         },
         calendarSyncCaption() {
-          if (this.syncing && this.calendarAutoSyncStatus === 'syncing') return '背景同步行事曆…';
+          if (this.syncing && this.calendarAutoSyncStatus === 'syncing') return `正在抓取 ${this.calendarAutoSyncState.period} 行事曆…`;
           if (this.syncing) return '同步中…';
           if (this.calendarAutoSyncMessage) return this.calendarAutoSyncMessage;
           if (this.lastSyncTime) return `最後同步：${this.lastSyncTime}`;
@@ -970,7 +1000,7 @@
         headerSyncState() {
           if (!this.online) return 'offline';
           if (this.syncing) return 'syncing';
-          if (this.headerSyncFeedback === 'success') return 'success';
+          if (this.headerSyncFeedback === 'success' || this.headerSyncFeedback === 'read') return 'success';
           if (this.calendarSyncProblem) return 'error';
           return 'idle';
         },
@@ -982,7 +1012,7 @@
           return {
             offline: '離線',
             syncing: '抓取中',
-            success: '已存本機',
+            success: this.headerSyncFeedback === 'read' ? '已讀取' : '已存本機',
             error: '抓取失敗',
             idle: '抓行事曆'
           }[this.headerSyncState] || '抓行事曆';
@@ -1078,11 +1108,15 @@
               serviceName: name,
               count: 0,
               latestDate: '',
+              periods: new Set(),
               customers: new Set(),
               examples: [],
               unmatchedServices: new Set()
             };
             existing.count += Number(payload.count) || 1;
+            // 一個服務可能跨好幾個月未定價，不能只用最後一筆的日期。
+            const period = String(payload.date || this.syncReport?.period || '').slice(0,7);
+            if (period) existing.periods.add(period);
             if (payload.date && payload.date > existing.latestDate) existing.latestDate = payload.date;
             if (payload.customerName) existing.customers.add(payload.customerName);
             if (payload.unmatchedServices) {
@@ -1095,7 +1129,7 @@
           (this.syncReport?.unmatchedServices || []).forEach(row => {
             addRow(row.serviceName || row.name, {
               count: row.count,
-              date: row.latestDate,
+              date: row.latestDate || row.example?.date,
               customerName: row.customerName,
               unmatchedServices: row.unmatchedServices || [],
               example: row.example
@@ -1121,6 +1155,7 @@
           return Array.from(rows.values())
             .map(row => ({
               ...row,
+              periods: Array.from(row.periods),
               customers: Array.from(row.customers).slice(0, 4),
               unmatchedServices: Array.from(row.unmatchedServices).filter(Boolean)
             }))
@@ -1343,16 +1378,20 @@
         },
         syncStageRows() {
           const time = value => value ? this.formatDateTime(value) : '尚無紀錄';
+          const calendar = this.calendarAutoSyncState || {};
           return [
-            { key: 'calendar', label: '行事曆已讀取', value: time(this.calendarAutoSyncState?.lastReadAt || this.calendarAutoSyncState?.lastSuccessAt) },
-            { key: 'device', label: '此裝置已保存', value: time(this.calendarAutoSyncState?.lastSavedAt ||
-              (!this.calendarAutoSyncState?.cloudAppendOnly && this.calendarAutoSyncState?.lastSuccessAt)) },
-            { key: 'cloud', label: '最近雲端同步', value: this.manualChangesPending || this.cloudSyncInFlight
-              ? '本機已存，待完成上傳' : this.cloudLastSync && this.cloudStatus === 'synced'
-                ? `已同步 · ${time(this.cloudLastSync)}` : time(this.cloudLastSync) },
-            { key: 'backup', label: '雲端備份', value: this.backupStatus === 'error' ? '尚未完成，將另行重試'
-              : ['queued', 'saving', 'retrying'].includes(this.backupStatus) ? this.backupSummaryText : time(this.lastCloudBackupAt) }
+            { key: 'calendar', label: '上次讀取行事曆', value: time(calendar.lastReadAt || calendar.lastSuccessAt) },
+            { key: 'device', label: '上次行事曆存入本機', value: time(calendar.lastSavedAt) },
+            { key: 'cloud', label: '上次雲端同步成功', value: time(this.cloudLastSync) },
+            { key: 'backup', label: '上次雲端備份成功', value: time(this.lastCloudBackupAt) }
           ];
+        },
+        safetyCurrentSync() {
+          if (this.safetySyncLine) return this.safetySyncLine;
+          if (!this.online) return '離線中，顯示本機資料';
+          if (this.cloudStatus === 'loading' || this.cloudVersionChecking) return '正在讀取雲端';
+          if (!this.cloudReady) return '目前顯示本機資料';
+          return this.cloudStatus === 'synced' ? '雲端已同步' : '已連接雲端';
         },
         safetyPageSummary() {
           const errors = this.safetyActionRows.filter(item => item.severity === 'error').length;
@@ -1816,6 +1855,17 @@
               price: Number(service.price) || null
             }));
         },
+        isTopupForm() { return this.newOrder.paymentMethod === '儲值進帳'; },
+        topupAccounts() {
+          return this.isTopupForm && this.newOrder.customerName.trim()
+            ? this.findCustomersByName(this.newOrder.customerName) : [];
+        },
+        topupBalance() {
+          const account = this.customerMap[this.newOrder.customerId] ||
+            (this.topupAccounts.length===1 ? this.topupAccounts[0] : null);
+          if (!account && (this.topupAccounts.length || !this.newOrder.customerName.trim())) return null;
+          return Number(this.prepaidTotalsByCustomer[account?.id]?.balance || 0);
+        },
         newOrderWarningsPreview() {
           const amount = Number(this.newOrder.amount) || 0;
           const serviceName = String(this.newOrder.serviceName || '').trim();
@@ -2011,7 +2061,7 @@
         matchingFixed(){
           const d=this.newExpense;
           return this.salaryProjection.rows.filter(e=>e.accruedFixed && e.date.slice(0,7)===d.date?.slice(0,7)
-            && e.category===d.category && (e.id===this.expenseLink || e.amount===Number(d.amount) || e.notes===d.notes?.trim()));
+            && e.category===d.category);
         },
         expenseTemplateCards() {
           const validExpenses = [...(this.expenses || [])]
@@ -2671,7 +2721,7 @@
             totalSpent: list.reduce((sum, c) => sum + c.totalSpent, 0),
             prepaidLiability: this.activeCustomers.reduce((sum, customer) =>
               sum + Math.max(0, this.prepaidTotalsByCustomer[customer.id]?.balance || 0), 0),
-            inactiveCustomers: list.filter(c => c.daysSinceLastVisit >= 90).length,
+            inactiveCustomers: list.filter(c => c.daysSinceLastVisit >= 90 && c.daysSinceLastVisit > c.revisitDays).length,
             lowPrepaidCustomers: list.filter(c => c.prepaidLow).length,
             formulaCount: list.filter(c => c.hasFormula || c.hasStructuredFormula).length,
             negativeBalanceCount: list.filter(c => c.prepaidBalance < 0).length
@@ -2688,7 +2738,7 @@
             .filter(order => order.customerId);
           return MomoCore.calculateCustomerOperationKpis(
             rows,
-            new Date().toLocaleDateString('sv-SE')
+            this.operatingToday
           );
         },
         customerOperationKpiCards() {
@@ -2849,7 +2899,7 @@
         // CRM Aggregation & Grid
         crmList() {
           const map = {};
-          const today = new Date(new Date().toLocaleDateString('sv-SE') + 'T00:00:00');
+          const today = Date.parse(this.operatingToday);
 
           this.customerTitleGroups.groups.forEach(group => {
             const chosen = this.crmProfileByTitleGroup[group.id];
@@ -2963,14 +3013,18 @@
             const primaryService = Object.entries(cust.serviceMap).sort((a, b) => b[1] - a[1])[0]?.[0] || '尚無服務';
             const lastService = recentOrders[0]?.serviceName || '';
             const avgTicket = cust.count > 0 ? Math.round(cust.totalSpent / cust.count) : 0;
-            const lastDateObj = cust.lastDate ? new Date(cust.lastDate + 'T00:00:00') : today;
+            const lastDateObj = cust.lastDate ? Date.parse(cust.lastDate) : today;
             const daysSinceLastVisit = Math.max(0, Math.floor((today - lastDateObj) / 86400000));
             const hasFormula = !!this.crmNotes[cust.profileId]?.trim();
             const formula = this.crmFormulas[cust.profileId] || {};
             const hasStructuredFormula = ['color', 'perm', 'hair', 'preference', 'caution']
               .some(key => typeof formula[key] === 'string' && formula[key].trim());
-            const autoRevisitDays = this.getCustomerReturnCycleDays(primaryService || lastService);
-            const revisitDays = Math.max(1, Number(formula.followupDays) || autoRevisitDays);
+            // 以最近一次到店為準，同日拆成多筆時取較長週期，避免隨機單號影響判斷。
+            const autoRevisitDays = Object.keys(cust.serviceLastDateMap)
+              .filter(name => cust.serviceLastDateMap[name] === cust.lastDate)
+              .reduce((days,name) => Math.max(days,this.getCustomerReturnCycleDays(name)),0) || 60;
+            const customDays = Number(formula.followupDays);
+            const revisitDays = Number.isSafeInteger(customDays) && customDays > 0 ? customDays : autoRevisitDays;
             const returnDueDate = cust.lastDate ? this.addDaysToDate(cust.lastDate, revisitDays) : '';
             const tags = Array.isArray(formula.tags) ? formula.tags.filter(Boolean) : [];
             const contact = formula.contact || '';
@@ -2979,7 +3033,7 @@
               : 0;
             const lowPrepaidThreshold = Math.max(500, Math.round((avgTicket || 0) * 0.5));
             const prepaidLow = prepaidTotals.prepaidIn > 0 && prepaidBalance <= lowPrepaidThreshold;
-            const prepaidDormant = prepaidBalance > 0 && daysSinceLastVisit >= 90;
+            const prepaidDormant = prepaidBalance > 0 && daysSinceLastVisit >= 90 && daysSinceLastVisit > revisitDays;
             const formulaSummary = this.compactFormulaSummary(formula, this.crmNotes[cust.profileId]);
             const valueTier = (cust.totalSpent >= 8000 || cust.count >= 5 || avgTicket >= 2500) ? 'high' : cust.count >= 3 ? 'regular' : 'light';
             const valueTierLabel = valueTier === 'high' ? '高價值' : valueTier === 'regular' ? '固定觀察' : '低頻';
@@ -3005,7 +3059,7 @@
                 count: cust.serviceMap[serviceName],
                 totalAmount: cust.serviceAmountMap[serviceName]
               })),
-              today.toLocaleDateString('sv-SE')
+              this.operatingToday, customDays
             );
             const spendTrend = MomoCore.calculateCrmSpendTrend(recentOrders);
             const visitPaceTrend = MomoCore.calculateCrmVisitPaceTrend(recentOrders);
@@ -3479,10 +3533,18 @@
         monthlyReportCompleteness() {
           const s = this.monthlySettlementSummary;
           const p = this.monthlyPrepaidReconciliation;
-          const syncTotal = Math.max(0, Number(this.syncIssueSummary.total) || 0);
-          const pricing = (this.priceMatchWorkbenchRows || []).length;
-          const pricingFromSync = Math.max(0, Number(this.syncIssueSummary.pricing) || 0);
-          const issueCount = syncTotal + Math.max(0, pricing - pricingFromSync);
+          const period = this.reportSettlementPrefix;
+          // 依預約日期歸月，無日期的行事曆診斷才使用抓取範圍。備份問題只在安全頁處理。
+          const sync = (this.syncIssueItems || []).filter(issue =>
+            issue.source !== 'backup' && !this.isBackupIssueType(issue.type)
+            && issue.type !== 'unmatched_service_config'
+            && String(issue.date || this.syncReport?.period || '').slice(0,7) === period);
+          const pricing = (this.priceMatchWorkbenchRows || []).filter(row => row.periods.includes(period));
+          const issueCount = sync.length + pricing.length;
+          const reasons = [
+            sync.length && (sync[0].message || '行事曆資料待確認'),
+            pricing.length && `價目未匹配 ${pricing.length} 項（${pricing[0].serviceName}）`
+          ].filter(Boolean);
           const expenseMissing = s.serviceRevenue > 0 && s.expenses === 0;
           const ready = !this.costStatus && s.businessDays > 0 && !expenseMissing && issueCount === 0 && p.balanced;
           const items = [
@@ -3498,7 +3560,7 @@
               key: 'sync',
               label: '同步資料',
               value: issueCount ? `${issueCount} 項待確認` : '資料正常',
-              detail: pricing ? `包含價目未匹配 ${pricing} 項` : '金額、付款與價目資料可用',
+              detail: reasons.join('；') || '本月無同步或價目異常',
               tone: issueCount ? 'warn' : 'good'
             },
             {
@@ -3576,11 +3638,33 @@
           };
         },
         reportComparisons() {
-          const percentage = (current, previous) => previous ? Math.round((current - previous) / previous * 100) : null;
+          const year = String(this.selectedYear);
+          const currentYear = this.operatingToday.slice(0,4);
+          const through = this.operatingToday.slice(5);
+          const partial = year === currentYear && through !== '12-31';
+          const percentage = (current, previous) => previous && year <= currentYear
+            ? Math.round((current - previous) / previous * 100) : null;
+          // 只限制同比範圍；年度合計與匯出仍保留整年原本的數字。
+          const toDate = y => {
+            const inPeriod = row => row.date?.startsWith(y+'-') && row.date.slice(5) <= through;
+            let totalRevenue = 0, totalExpenses = 0;
+            for (const row of this.accountingOrders) {
+              if (inPeriod(row) && this.isOrderActive(row) && row.customerName &&
+                  !this.isBlockedSlot(row.customerName) && row.paymentMethod !== '儲值進帳')
+                totalRevenue += Number(row.amount) || 0;
+            }
+            for (const row of this.salaryProjection.rows) {
+              if (inPeriod(row)) totalExpenses += Number(row.amount) || 0;
+            }
+            return {totalRevenue, totalExpenses, netProfit: totalRevenue - totalExpenses};
+          };
+          const now = partial ? toDate(year) : this.annualSummary;
+          const prior = partial ? toDate(Number(year)-1) : this.lastYearSummary;
           return {
-            revenue: percentage(this.annualSummary.totalRevenue, this.lastYearSummary.totalRevenue),
-            expenses: percentage(this.annualSummary.totalExpenses, this.lastYearSummary.totalExpenses),
-            net: percentage(this.annualSummary.netProfit, this.lastYearSummary.netProfit)
+            basis: partial ? '較去年同期（至 '+through.replace('-','/')+'）' : '較去年全年',
+            revenue: percentage(now.totalRevenue, prior.totalRevenue),
+            expenses: percentage(now.totalExpenses, prior.totalExpenses),
+            net: percentage(now.netProfit, prior.netProfit)
           };
         },
         reportTrendChart() {
@@ -3948,7 +4032,7 @@
         'newOrder.amount'(v){ if(v==null || v==='') this.manualPrice=false; },
         'newOrder.serviceName'(name,previous){
           const price=name && this.getServicePrice(name);
-          if(this.manualPrice) return;
+          if(this.manualPrice || this.isTopupForm) return;
           if(price>0) this.newOrder.amount=price;
           else if(previous && this.newOrder.amount===this.getServicePrice(previous)) this.newOrder.amount=null;
         }
@@ -5679,7 +5763,14 @@
             actualDurationSource: actualDurationMinutes ? 'manual' : null
           };
         },
+        rejectMisclassifiedTopup(draft) {
+          if (draft.paymentMethod === '儲值進帳' || !/^(儲值進帳|儲值入帳|儲值|充值|加值)$/.test(String(draft.serviceName || '').trim())) return false;
+          this.showToast('儲值不能算入服務營收，請選「儲值進帳」再指定收款方式', 'error');
+          return true;
+        },
         validateOrderDraft(order, draft, options = {}) {
+          if ((order?.paymentMethod !== draft.paymentMethod || order?.serviceName !== draft.serviceName)
+              && this.rejectMisclassifiedTopup(draft)) return false;
           if (!options.allowLocked && (!this.assertDateUnlocked(order?.date) || !this.assertDateUnlocked(draft?.date))) return false;
           if (!(MomoCore.isDirectPayment(draft.paymentMethod) && !draft.customerId && draft.customerName?.trim()) && !this.customerMap[draft.customerId]) {
             this.showToast('請選擇有效顧客', 'error');
@@ -5964,8 +6055,8 @@
             this.showToast('請選擇支出分類', 'error');
             return false;
           }
-          if ((Number(draft.amount) || 0) <= 0) {
-            this.showToast('支出金額必須大於 0', 'error');
+          if (!Number.isSafeInteger(Number(draft.amount)) || Number(draft.amount) <= 0) {
+            this.showToast('支出金額請填正整數', 'error');
             return false;
           }
           const before = JSON.parse(JSON.stringify(expense));
@@ -7764,13 +7855,26 @@
           this.scrollToTopForNavigation();
         },
         applyExpensePreset(preset, { openForm = true } = {}) {
-          if (!preset) return;
-          if(this.newExpense.category==='材料費') this.newExpense.category = preset.category || this.newExpense.category || '其他';
+          if (!preset || !this.expensePresetDefaults) return;
           const amount = Number(preset.suggestedAmount ?? preset.amount) || 0;
-          if(this.newExpense.amount==null || this.newExpense.amount==='') this.newExpense.amount = amount > 0 ? amount : null;
-          if(!this.newExpense.notes) this.newExpense.notes = preset.notes || '';
+          const values={category:preset.category || '其他',amount:amount>0?amount:null,notes:preset.notes || ''};
+          let kept=false;
+          for(const [field,value] of Object.entries(values)){
+            if(this.newExpense[field]!==this.expensePresetDefaults[field]){kept=true;continue;}
+            this.newExpense[field]=value;
+            this.expensePresetDefaults[field]=value;
+          }
+          this.expenseLink='';
           if (openForm) this.showExpenseForm = true;
-          this.showToast(`已帶入：${preset.label || preset.category}`, 'info');
+          this.showToast(kept?'已保留手填欄位，請核對分類與金額':`已帶入：${preset.label || preset.category}`, 'info');
+        },
+        touchExpenseField(field){
+          if(this.expensePresetDefaults) delete this.expensePresetDefaults[field];
+          if(this.expensePresetDefaults && (field==='category' || field==='date')) {
+            this.$nextTick(()=>{
+              if(!this.matchingFixed.some(e=>e.id===this.expenseLink)) this.expenseLink='';
+            });
+          }
         },
         expenseTemplateAmountText(template) {
           if (Number(template?.suggestedAmount) > 0) return `帶入 NT$ ${this.formatNumber(template.suggestedAmount)}`;
@@ -7993,7 +8097,7 @@
               urgency: 0
             };
           }
-          if (prepaidDormant) {
+          if (days > cycle && prepaidDormant) {
             return {
               group: 'prepaidDormant',
               label: '儲值久未來',
@@ -8003,7 +8107,7 @@
               urgency: 5
             };
           }
-          if (days >= 180) {
+          if (days > cycle && days >= 180) {
             return {
               group: 'dormant',
               label: '180天沉睡',
@@ -8013,7 +8117,7 @@
               urgency: 4
             };
           }
-          if (days >= 90) {
+          if (days > cycle && days >= 90) {
             return {
               group: 'inactive',
               label: '90天未回',
@@ -8743,7 +8847,7 @@
           if (options.willRetry && !isTimeout && status !== 401) {
             message = '已保留本機資料，系統會在稍後自動重試一次。';
           }
-          this.syncError = { title, message: String(message).slice(0, 240), status, retrying: Boolean(options.willRetry), at: new Date().toISOString() };
+          this.syncError = { title, message: String(message).slice(0, 240), status, period: options.period, retrying: Boolean(options.willRetry), at: new Date().toISOString() };
           try { localStorage.setItem('momo_sync_error', JSON.stringify(this.syncError)); } catch (_) {}
           const logFailure = options.willRetry ? this.recordRuntimeDiagnostic : this.recordRuntimeAnomaly;
           logFailure.call(this, 'sync', options.willRetry ? 'info' : 'error', `${title}：${message}`, {
@@ -8756,7 +8860,7 @@
             causeLabel: 'Google Calendar 同步',
             dedupeKey: `calendar:${status || error?.name || 'unknown'}:${title}`
           }, 60000);
-          if (!options.silent && !options.willRetry) this.showToast(`${title}：${message}`, 'error', 8000);
+          if (!options.silent && !options.willRetry) this.showToast(`${options.period ? options.period+' ' : ''}${title}：${message}`, 'error', 8000);
         },
         clearCalendarSyncError() {
           this.syncError = null;
@@ -8765,7 +8869,7 @@
         retryCalendarSync() {
           if (this.syncing) return this._calendarSyncPromise || false;
           this.cancelCalendarSyncRetry();
-          return this.syncFromApi();
+          return this.syncFromApi({period:this.syncError?.period});
         },
         cancelCalendarSyncRetry() {
           if (this.calendarSyncRetryTimer) clearTimeout(this.calendarSyncRetryTimer);
@@ -8818,7 +8922,7 @@
             status,
             retryAttempt: options.retryAttempt
           });
-          this.setCalendarSyncError(error, status, detail, { silent: Boolean(options.silent), willRetry: retryable });
+          this.setCalendarSyncError(error, status, detail, { period:options.period, silent: Boolean(options.silent), willRetry: retryable });
           this.markCalendarSyncFailure(error, options);
           this.calendarSyncFallbackActive = retryable || !navigator.onLine;
           if (retryable) this.scheduleCalendarSyncRetry(options, 20000, error?.message || `HTTP ${status || 0}`);
@@ -8853,14 +8957,14 @@
           if (!this.online || !navigator.onLine) return { run: false, reason: 'offline' };
           if (document.hidden) return { run: false, reason: 'hidden' };
           if (this.syncing) return { run: false, reason: 'syncing' };
-          if (this.selectedMonth === 'All') return { run: false, reason: 'annual' };
+          if (this.annualNavigation || this.selectedMonth === 'All') return { run: false, reason: 'annual' };
           if (this.authConfig.required && !this.authSession?.access_token) return { run: false, reason: 'auth' };
           if (this.calendarSyncConfigured === false) return { run: false, reason: 'calendar_not_configured' };
           if (this.cloudConflict) return { run: false, reason: 'conflict' };
           if (this.cloudReceiveReview && !this.canAppendCalendarWhileReviewing(this.authUser?.id)) return { run: false, reason: 'migration' };
           if (this.cloudMigrationNeeded) return { run: false, reason: 'migration' };
-          if (state.lastAttemptResult === 'error' && lastAttemptAt && now - lastAttemptAt < minRetryInterval) return { run: false, reason: 'recent_error' };
-          if (state.period !== period || state.lastSuccessDate !== today) return { run: true, reason: 'new_day_or_period' };
+          if (state.period === period && state.lastAttemptResult === 'error' && lastAttemptAt && now - lastAttemptAt < minRetryInterval) return { run: false, reason: 'recent_error' };
+          if (state.period !== period || state.lastAttemptResult !== 'success' || state.lastSuccessDate !== today) return { run: true, reason: 'new_day_or_period' };
           if (!lastSuccessAt || now - lastSuccessAt >= minSuccessInterval) return { run: true, reason: 'stale' };
           return { run: false, reason: 'fresh' };
         },
@@ -8893,7 +8997,7 @@
           if (this.headerSyncFeedbackTimer) clearTimeout(this.headerSyncFeedbackTimer);
           this.headerSyncFeedback = 'idle';
           this.persistCalendarAutoSyncState({
-            period: this.calendarAutoSyncPeriod(),
+            period: options.period,
             lastAttemptAt: new Date().toISOString(),
             lastAttemptResult: 'pending',
             source: options.automatic ? 'auto' : 'manual'
@@ -8901,22 +9005,19 @@
         },
         markCalendarSyncSuccess(options = {}) {
           const syncedAt = new Date();
-          const timeText = syncedAt.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
-          const last = this.calendarAutoSyncState;
           this.persistCalendarAutoSyncState({
-            period: this.calendarAutoSyncPeriod(),
+            period: options.period,
             lastSuccessAt: syncedAt.toISOString(),
             lastSuccessDate: syncedAt.toLocaleDateString('sv-SE'),
             lastAttemptAt: syncedAt.toISOString(),
             lastAttemptResult: 'success',
             cloudAppendOnly: Boolean(options.cloudAppendOnly),
-            lastSavedAt: options.cloudAppendOnly && !options.localAppended
-              ? last?.lastSavedAt || (!last?.cloudAppendOnly && last?.lastSuccessAt) || null
-              : syncedAt.toISOString(),
+            ...(options.saved ? {lastSavedAt:syncedAt.toISOString()} : {}),
             source: options.automatic ? 'auto' : 'manual'
           });
           this.calendarAutoSyncStatus = 'synced';
-          this.calendarAutoSyncMessage = options.automatic ? `行事曆已自動更新 ${timeText}` : `行事曆已更新 ${timeText}`;
+          this.calendarAutoSyncMessage = this.calendarResultMessage(options.saved);
+          if (!options.silent) this.showToast(this.calendarAutoSyncMessage, options.saved ? 'success' : 'info', 6500);
           this.calendarSyncFallbackActive = false;
           this.cancelCalendarSyncRetry();
           this.recordRuntimeDiagnostic('sync', 'ok', options.retryAttempt
@@ -8926,7 +9027,7 @@
             retryAttempt: Number(options.retryAttempt) || 0
           });
           if (this.headerSyncFeedbackTimer) clearTimeout(this.headerSyncFeedbackTimer);
-          this.headerSyncFeedback = 'success';
+          this.headerSyncFeedback = options.saved ? 'success' : 'read';
           this.headerSyncFeedbackTimer = setTimeout(() => {
             this.headerSyncFeedback = 'idle';
             this.headerSyncFeedbackTimer = null;
@@ -8937,7 +9038,7 @@
           this.headerSyncFeedback = 'idle';
           this.headerSyncFeedbackTimer = null;
           this.persistCalendarAutoSyncState({
-            period: this.calendarAutoSyncPeriod(),
+            period: options.period,
             lastAttemptAt: new Date().toISOString(),
             lastAttemptResult: 'error',
             lastErrorAt: new Date().toISOString(),
@@ -11725,8 +11826,35 @@
           if (response.status === 401 && !expiring && await this.refreshSupabaseSession()) return await send();
           return response;
         },
+        calendarResultMessage(saved) {
+          const report = this.syncReport;
+          const [year,month] = report.period.split('-');
+          // Count a booking once even if it has multiple issues. Backups and
+          // duplicate notices already handled by Order ID are not action items.
+          const pending = new Set();
+          let grouped = 0;
+          for (const issue of this.syncIssueItems) {
+            if (issue.source === 'backup' || (issue.severity !== 'error' && ['duplicate_order_id','duplicate_event'].includes(issue.type))) continue;
+            if (issue.count) grouped += Number(issue.count) || 0;
+            else pending.add(issue.orderId || issue.sourceEventId || issue.id);
+          }
+          const status = report.cloudAppendUnavailable ? '已讀取，裝置尚未核對，未寫入'
+            : saved ? (this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : '已存本機')
+            : report.cloudConfirmed ? `雲端已新增 ${report.cloudConfirmed} 筆` : '已讀取，本機未變動';
+          const counts = [`新增 ${report.merged || 0} 筆`, `更新 ${report.updated || 0} 筆`];
+          if (report.cancelled) counts.push(`取消 ${report.cancelled} 筆`);
+          if (report.cloudDeferred) counts.push(`暫緩 ${report.cloudDeferred} 筆`);
+          if (report.localDeferred) counts.push(`未存本機 ${report.localDeferred} 筆`);
+          counts.push(`待確認 ${pending.size + grouped} 筆`);
+          return `${year} 年 ${Number(month)} 月行事曆${status}\n${counts.join(' · ')}`;
+        },
+        pickCalendarMonth(month) {
+          const period = this.calendarPickerYear + '-' + month;
+          this.$refs.calendarPicker.close();
+          return this.syncFromApi({period});
+        },
         syncFromApi(options = {}) {
-          const syncOptions = this.normalizeCalendarSyncOptions(options);
+          const syncOptions = { ...this.normalizeCalendarSyncOptions(options) };
           if (this.deviceRecoveryBusy || this.manualUpload) return Promise.resolve(false);
           if (this.cloudRestorePending) {
             if (!syncOptions.silent) this.showToast('本機還原受保護，請先決定是否改用雲端版本', 'info');
@@ -11746,6 +11874,16 @@
             }
             return this._calendarSyncPromise;
           }
+          if (!syncOptions.period && (this.annualNavigation || this.selectedMonth === 'All')) {
+            if (!syncOptions.silent) {
+              this.calendarPickerYear = this.selectedYear;
+              this.$nextTick(() => this.$refs.calendarPicker?.showModal());
+            }
+            return Promise.resolve(false);
+          }
+          // Keep the same month through network waits, retries and completion
+          // even when the user navigates elsewhere while the request is open.
+          syncOptions.period ||= `${this.selectedYear}-${this.selectedMonth}`;
           const trackedPromise = this._syncFromApiOnce(syncOptions).catch(error =>
             this.handleCalendarSyncFailure(error, syncOptions)
           ).finally(() => {
@@ -11764,13 +11902,12 @@
             this.authError = '請先登入後再同步行事曆';
             if (!silent) this.showAuthSheet = true;
             const error = new Error('尚未登入');
-            this.setCalendarSyncError(error, 401, '', { silent });
+            this.setCalendarSyncError(error, 401, '', { silent, period:syncOptions.period });
             this.markCalendarSyncFailure(error, syncOptions);
             return false;
           }
-          // 全年模式下提示用戶選擇月份
-          if (this.selectedMonth === 'All') {
-            if (!silent) this.showToast('請先選擇特定月份再同步，全年模式下後端只會回傳當月資料', 'error', 5000);
+          if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(syncOptions.period)) {
+            if (!silent) this.showToast('請先選擇有效的行事曆月份', 'error', 5000);
             return false;
           }
 
@@ -11786,15 +11923,8 @@
             this.calendarAutoSyncMessage = '同步中…';
           }
 
-          // 根據當前選擇的年月份建立 Query 參數，讓同步能配合當前檢視區間
-          const params = [];
-          if (this.selectedYear) {
-            params.push(`year=${this.selectedYear}`);
-          }
-          if (this.selectedMonth && this.selectedMonth !== 'All') {
-            params.push(`month=${parseInt(this.selectedMonth, 10)}`);
-          }
-          const queryString = params.length > 0 ? `?${params.join('&')}` : '';
+          const [year, month] = syncOptions.period.split('-');
+          const queryString = `?year=${year}&month=${Number(month)}`;
 
           let response;
           const productionApi = 'https://mo2-z7d1.onrender.com';
@@ -11887,18 +12017,12 @@
                 ...report,
                 diagnostics: resData.diagnostics || (resData.data && resData.data.diagnostics) || {},
                 syncedAt: new Date().toISOString(),
-                period: `${this.selectedYear}-${this.selectedMonth}`
+                period: syncOptions.period
               });
               this.queueLocalDiagnosticRecord('calendar', this.syncReport);
               this.clearCalendarSyncError();
-              this.markCalendarSyncSuccess({ ...syncOptions, cloudAppendOnly: appendOnly, localAppended: report.localAppended });
-              if (appendOnly) {
-                this.calendarAutoSyncMessage = this.manualCloudMode && report.localAppended ? `已存本機 ${report.localAppended} 筆，待上傳` : report.cloudConfirmed
-                  ? `已確認雲端新增 ${report.cloudConfirmed} 筆${report.localDeferred ? '，本機仍保留原帳' : ''}`
-                  : report.cloudAppendUnavailable ? '行事曆已讀取，這台裝置目前不能安全寫入雲端' : '行事曆已讀取，本次沒有新增到雲端';
-                if (!silent) this.showToast(this.calendarAutoSyncMessage + (report.cloudDeferred ? `；${report.cloudDeferred} 筆先保留原帳` : ''),
-                  report.cloudDeferred || report.localDeferred ? 'info' : 'success', 7000);
-              }
+              this.markCalendarSyncSuccess({ ...syncOptions, cloudAppendOnly: appendOnly,
+                saved: appendOnly ? report.localAppended > 0 : report.saved });
               this.runIntegrityCheck(false);
               return true;
             } else {
@@ -12220,7 +12344,7 @@
             if (pending) this.cloudPendingWrite = pending;
             this.queueCloudSync(1200, { pendingStored: Boolean(pending) });
           } else if (original) Object.assign(this, original);
-          return report;
+          return { ...report, saved: changed };
         },
         washAndMergeOrders(rawOrders, cancelledEventIds = [], options = {}) {
           if (this.storageRecoveryBlocked) {
@@ -12759,7 +12883,33 @@
         showMoreCrmCustomers() {
           this.crmVisibleLimit = Math.min(this.crmVisibleLimit + 40, this.filteredCrmList.length);
         },
+        openNewTopup() {
+          this.$refs.studioDialog.close();
+          if (this.resumePendingOrder()) return;
+          this.resetNewOrderDraft();
+          this.newOrder.customerName = this.studioQuery.trim();
+          this.selectEntryMethod('儲值進帳');
+          this.activeTab = 'orders';
+          this.showMobileAddOrderForm = true;
+        },
+        selectEntryMethod(method) {
+          if (method === '儲值進帳') {
+            if (!this.manualPrice) this.newOrder.amount = null;
+            this.newOrder.serviceName = method;
+            this.newOrder.cashAmount = null;
+            this.newOrder.topupChannel = '現金';
+          }
+          this.newOrder.paymentMethod = method;
+        },
+        resumePendingOrder() {
+          if (!this.newOrderDraftDirty) return false;
+          this.activeTab='orders';
+          this.openOrdersAddForm();
+          this.showToast('請先完成目前的草稿','info');
+          return true;
+        },
         startOrderForCustomer(cust) {
+          if (this.resumePendingOrder()) return;
           this.newOrder.date = new Date().toLocaleDateString('sv-SE');
           this.newOrder.customerId = cust.profileIds?.length > 1 ? '' : (cust.profileId || cust.id);
           this.newOrder.customerName = this.rawCustomerMap[this.newOrder.customerId]?.name || cust.name;
@@ -12778,7 +12928,8 @@
           });
         },
         startPrepaidForCustomer(cust) {
-          this.newOrder.date = new Date().toLocaleDateString('sv-SE');
+          if (this.resumePendingOrder()) return;
+          this.newOrder.date = this.operatingToday;
           const needsAccount = cust.profileIds?.length > 1 && this.crmProfileByTitleGroup[cust.id] !== cust.profileId;
           this.newOrder.customerId = needsAccount ? '' : (cust.profileId || cust.id);
           this.newOrder.customerName = this.rawCustomerMap[this.newOrder.customerId]?.name || cust.name;
@@ -12790,11 +12941,7 @@
           this.newOrder.topupChannel = '現金';
           this.showMobileAddOrderForm = true;
           this.activeTab = 'orders';
-          this.ordersSearchQuery = cust.name;
-          this.showToast(needsAccount ? '請先選擇要入帳的原始儲值帳戶' : `已帶入 ${cust.name}，請輸入本次儲值金額`, 'info');
-          this.$nextTick(() => {
-            if (this.$refs.customerNameInput) this.$refs.customerNameInput.focus();
-          });
+          if (needsAccount) this.showToast('請先選擇要入帳的原始儲值帳戶', 'info');
         },
         openCustomerOrders(customerRef) {
           const group = this.customerDisplayGroup(customerRef, customerRef);
@@ -12826,6 +12973,7 @@
         },
         resetNewExpenseDraft() {
           this.expenseLink='';
+          this.expensePresetDefaults={category:'材料費',amount:null,notes:''};
           Object.assign(this.newExpense, {
             date: this.operatingToday,
             category: '材料費', paymentMethod:'現金',
@@ -12847,13 +12995,15 @@
             this.showMobileAddOrderForm = false;
             return;
           }
-          this.showConfirm('這筆業績尚未新增。確定要放棄目前輸入內容嗎？', () => {
+          const kind = this.isTopupForm ? '儲值' : '業績';
+          this.showConfirm(`這筆${kind}尚未新增。確定要放棄目前輸入內容嗎？`, () => {
             this.resetNewOrderDraft();
             this.showMobileAddOrderForm = false;
-          }, { title: '放棄業績草稿', subtitle: '尚未新增的內容將會清除', tone: 'warning', confirmLabel: '放棄草稿' });
+          }, { title: `放棄${kind}草稿`, subtitle: '尚未新增的內容將會清除', tone: 'warning', confirmLabel: '放棄草稿' });
         },
         requestCloseExpenseForm() {
           if (!this.newExpenseDraftDirty) {
+            this.resetNewExpenseDraft();
             this.showExpenseForm = false;
             return;
           }
@@ -13001,6 +13151,9 @@
         },
         openReportMonth(month) {
           this.ordersCustomerHistoryId = null;
+          this.locatedOrder = null;
+          this.clearOrdersFilters();
+          this.collapsedOrderDates = {};
           this.selectedMonth = String(month).padStart(2, '0');
           this.activeTab = 'orders';
           this.scrollToTopForNavigation();
@@ -13024,7 +13177,7 @@
           const s = this.monthlySettlementSummary;
           const p = this.monthlyPrepaidReconciliation;
           const completeness = this.monthlyReportCompleteness;
-          const operations = this.monthlyOperationsSummary;
+          const comparison = Object.fromEntries(this.monthlyOperationsSummary.cards.map(card => [card.key, card.detail]));
           const sections = [
             {
               title: `帳務完整度與本月營運 ${s.label}`,
@@ -13032,9 +13185,9 @@
               rows: [
                 ['月結狀態', completeness.label],
                 ...completeness.items.map(item => [item.label, `${item.value}｜${item.detail}`]),
-                ['營業額比較', operations.cards[0].detail],
-                ['服務筆數比較', operations.cards[1].detail],
-                ['平均客單比較', operations.cards[2].detail],
+                ['營業額比較', comparison.revenue],
+                ['服務筆數比較', comparison.orders],
+                ['平均客單比較', comparison.ticket],
                 ['時間產值(NT$/hr)', this.settlementYieldSummary.average || ''],
                 ['實際工時覆蓋率', `${this.settlementYieldSummary.actualCoverage}%`]
               ]
@@ -13287,6 +13440,7 @@
         // --- Tab 2: Orders CRUD ---
         addOrder() {
           if (this.formActionBusy.order) return false;
+          if (this.rejectMisclassifiedTopup(this.newOrder)) return false;
           if (!this.assertDateUnlocked(this.newOrder.date)) return;
           if (!/^\d{4}-\d{2}-\d{2}$/.test(String(this.newOrder.date || '')) || this.newOrder.date > this.todayDate) {
             this.showToast('業績日期不可晚於今天；未完成預約不會提前入帳', 'error', 6000);
@@ -13421,13 +13575,18 @@
             if (pending) this.cloudPendingWrite = pending;
             Object.assign(this.newOrder, { customerId: '', customerName: '', serviceName: '', amount: null,
               paymentMethod: '現金', cashAmount: null, topupChannel: '現金' });
-            if (!this.continueAddingOrders) this.newOrder.date=this.operatingToday;
-            this.showMobileAddOrderForm = this.continueAddingOrders;
-            if (this.continueAddingOrders) this.$nextTick(() => this.$refs.customerNameInput?.focus());
+            const topup = order.paymentMethod === '儲值進帳';
+            const keepAdding = !topup && this.continueAddingOrders;
+            if (!keepAdding) this.newOrder.date=this.operatingToday;
+            this.showMobileAddOrderForm = keepAdding;
+            if (keepAdding) this.$nextTick(() => this.$refs.customerNameInput?.focus());
             this.activeTab = 'orders';
             try {
               this.queueCloudSync(1200, { pendingStored: Boolean(pending) });
-              this.showToast(this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : '業績新增成功');
+              const pendingUpload=this.manualCloudMode && this.manualChangesPending;
+              this.showToast(topup
+                ? `${order.customerName} 儲值成功 · 餘額 NT$ ${this.formatNumber(this.prepaidTotalsByCustomer[order.customerId]?.balance || 0)}${pendingUpload?' · 待上傳':''}`
+                : pendingUpload ? '已存本機，待上傳' : '業績新增成功');
             } catch (error) {
               console.warn('Manual order saved; could not start cloud sync:', error);
               this.showToast('業績已存到這台裝置；雲端同步稍後再確認', 'warning', 7500);
@@ -13566,8 +13725,14 @@
           this.formActionBusy.expense = true;
           await this.$nextTick();
           try {
+          if (!Number.isSafeInteger(this.newExpense.amount) || this.newExpense.amount<=0) {
+            this.showToast('支出金額請填正整數；本月免繳請至固定支出明細設定','error');return;
+          }
           if (!this.assertDateUnlocked(this.newExpense.date)) return;
           const linked=this.matchingFixed.find(e=>e.id===this.expenseLink);
+          if(!this.expensePresetDefaults && !linked){
+            this.showToast('固定支出已變更，請關閉表單後重新核對','warning');return;
+          }
           if(this.expenseLink && this.expenseLink!=='extra' && !linked){
             this.expenseLink='';this.showToast('固定支出已變更，請重新核對','warning');return;
           }

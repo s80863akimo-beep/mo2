@@ -233,7 +233,10 @@ const path = require('node:path');
     await page.evaluate(async()=>{
       const app=window.__MOMO_QA_APP__;
       localStorage.removeItem(app.cloudMigrationKey());
+      const savedAt=app.calendarAutoSyncState.lastSavedAt;
       if(!await app.syncFromApi({silent:true}) || !app.syncReport.cloudAppendUnavailable) throw Error('Unverified device should read only');
+      if(app.headerSyncLabel!=='已讀取' || app.calendarAutoSyncState.lastSavedAt!==savedAt ||
+        !app.calendarAutoSyncMessage.includes('未寫入')) throw Error('Reading alone must not claim a local save');
     });
     assert.equal(successfulWrites.length,3);
     assert.equal(calendarReads,4);
@@ -247,6 +250,8 @@ const path = require('node:path');
       localStorage.setItem(app.cloudMigrationKey(),'1');
       if(!await app.syncFromApi({silent:true}) || app.syncReport.localAppended!==1 || !app.cloudPendingWrite)
         throw Error('Calendar should only stage a local order: '+JSON.stringify({report:app.syncReport,error:app.syncError?.title,message:app.syncError?.message,detail:app.syncError?.detail,review:!!app.cloudReceiveReview}));
+      if(!app.calendarAutoSyncMessage.includes('已存本機，待上傳') || !app.calendarAutoSyncMessage.includes('新增 1 筆'))
+        throw Error('Expected a local-only calendar receipt');
       if(app.syncReport.unchanged!==2 || app.syncReport.issues.filter(i=>i.type==='calendar_source_difference').length!==1)
         throw Error('During upload review, preserve orders from the previous source and report only real differences');
       await app.retryDeviceCloudSync();
@@ -282,6 +287,51 @@ const path = require('node:path');
       source:'google_calendar',syncStatus:'active'}));
     assert.deepEqual(protectedBooks,{newCount:1,kept:1,changes:0,same:true,
       ledger:[['gcal_event-NEWPREPAID',-200],['prior-order',-600]],noRepeat:true});
+    assert.equal(successfulWrites.length,4);
+    // The chosen month must survive a slow response and a change of view.
+    for(const width of [390,1280]){
+      await page.setViewportSize({width,height:850});
+      await page.evaluate(()=>{
+        const app=window.__MOMO_QA_APP__;
+        Object.assign(app,{activeTab:'report',reportViewMode:'annual',selectedYear:'2026',selectedMonth:'10',
+          cloudPendingWrite:null,cloudReceiveReview:null,cloudConflict:null});
+        app.closeToast();
+        window.calendarQuery=null;
+        app.fetchCalendarSyncResponse=(_,query)=>new Promise(resolve=>{
+          window.calendarQuery=query;
+          window.finishCalendar=()=>resolve({ok:true,json:async()=>({orders:[],preserveExistingCalendarOrders:true})});
+        });
+      });
+      await page.locator('.momo-sync-button:visible').click();
+      const picker=page.getByRole('dialog',{name:/2026 年 · 選擇抓取月份/});
+      await picker.waitFor();
+      assert.equal(await page.evaluate(()=>window.calendarQuery),null);
+      await picker.getByRole('button',{name:'11 月',exact:true}).click();
+      const receipt=await page.evaluate(async()=>{
+        const app=window.__MOMO_QA_APP__;
+        const before=app.calendarAutoSyncState.lastSavedAt;
+        app.selectedMonth='12';
+        app.selectedYear='2027';
+        app.reportViewMode='monthly';
+        window.finishCalendar();
+        await app._calendarSyncPromise;
+        return [window.calendarQuery,app.syncReport.period,app.calendarAutoSyncState.period,
+          app.calendarAutoSyncState.lastSavedAt===before,app.toast.message];
+      });
+      assert.deepEqual(receipt.slice(0,4),['?year=2026&month=11','2026-11','2026-11',true]);
+      assert.match(receipt[4],/2026 年 11 月行事曆已讀取，本機未變動\n新增 0 筆 · 更新 0 筆 · 待確認 0 筆/);
+      await page.evaluate(()=>{
+        const app=window.__MOMO_QA_APP__;
+        app.closeToast();
+        Object.assign(app,{activeTab:'safety',cloudStatus:'error',
+          manualUploadReceipt:{owner:app.authUser.id,at:'2026-11-01T10:00:00Z',count:2}});
+      });
+      const overview=page.locator('.safety-overview-panel');
+      await overview.getByText('雲端同步失敗，本機資料保留',{exact:true}).waitFor();
+      await overview.getByText(/上次上傳成功.*雲端確認 2 筆/).waitFor();
+      assert.equal(await overview.getByRole('button',{name:'上傳',exact:true}).count(),0);
+      assert.equal(await overview.getByText('已上傳',{exact:true}).count(),0);
+    }
     assert.equal(successfulWrites.length,4);
     console.log('Calendar sync: storage rollback, real isolated uploads during review, Order ID dedupe and protected rows passed in '+browserName);
   } finally {
