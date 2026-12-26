@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.26-studio-2';
+    const APP_VERSION = '2026.12.26-studio-3';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -117,6 +117,22 @@
         autoExpenses(){return this.filteredExpenses.filter(e=>e.accruedSalary || e.accruedFixed);},
         autoTotal(){return this.autoExpenses.reduce((n,e)=>n+Number(e.amount),0);},
         estimatedSalary(){return this.autoExpenses.filter(e=>e.accruedSalary).reduce((sum,e)=>sum+Number(e.amount),0);},
+        missingSalaryMonths(){
+          const prefix = this.activeTab==='report' && this.reportViewMode==='annual' || this.selectedMonth==='All'
+            ? String(this.selectedYear) : this.salaryPeriod;
+          const months=new Set(this.accountingOrders.filter(o=>o.date?.startsWith(prefix+'-') &&
+            o.date<'2026-12-01' && o.paymentMethod!=='儲值進帳' && Number(o.amount)>0 &&
+            o.customerName && !this.isBlockedSlot(o.customerName)).map(o=>o.date.slice(0,7)));
+          for(const e of this.expenses) if(e.category==='薪資' && Number(e.amount)>0) months.delete(e.date?.slice(0,7));
+          return [...months].sort();
+        },
+        salaryNote(){
+          const months=this.missingSalaryMonths;
+          return months.length ? '淨利暫估 · '+months.map(m=>Number(m.slice(5))+' 月').join('、')+'未見薪資支出' : '';
+        },
+        entryMonth(){
+          return this.selectedMonth==='All' ? '' : this.salaryPeriod;
+        },
         missingFixed(){
           const snapshot=this.fixedImport;
           if(!this.fixedReady || !snapshot || snapshot.owner_id!==this.fixedOwner) return [];
@@ -428,6 +444,15 @@
             });
             return {current,previous,weekdays,from:recent[0].month,peak:Math.max(1,...weekdays.map(w=>w.average || 0))};
           },
+          calendarReceipt(){
+            const r=this.syncReport;
+            if(!r?.syncedAt) return '行事曆尚無同步紀錄';
+            const period=r.period ? r.period+' 行事曆' : '行事曆';
+            const amounts=Number.isFinite(r.addedAmount) && r.merged ? ' · NT$ '+this.formatNumber(r.addedAmount) : '';
+            return period+' · '+this.formatDateTime(r.syncedAt)+' 讀取 · 新增 '+(r.merged||0)+' 筆'+amounts+
+              (r.updated?' · 更新 '+r.updated+' 筆':'')+(r.cancelled?' · 取消 '+r.cancelled+' 筆':'')+
+              (r.cloudAppendUnavailable?' · 未寫入':r.deviceSaved?' · 已存本機':'');
+          },
           studioComparison() {
             const prefix = this.selectedYear + '-' + this.selectedMonth;
             const today = this.operatingToday;
@@ -533,6 +558,27 @@
             this.$refs.studioDialog.querySelector('[data-selected="true"]')?.blur();
             this.$nextTick(()=>this.$refs.studioDialog.querySelector('[data-selected="true"]')?.scrollIntoView({block:'nearest'}));
           },
+          pickEntryDay(draft) {
+            const [y,m]=this.entryMonth.split('-').map(Number);
+            draft.date=this.entryMonth+'-'+String(Math.min(+this.operatingToday.slice(8),new Date(y,m,0).getDate())).padStart(2,'0');
+            if(draft===this.newExpense) this.touchExpenseField('date');
+          },
+          openPeriodPicker(){
+            this.pickerYear=Number(this.selectedYear);
+            this.$nextTick(()=>this.$refs.periodPicker?.showModal());
+          },
+          choosePeriod(month){
+            if(month==='today'){
+              this.pickerYear=Number(this.operatingToday.slice(0,4));
+              month=this.operatingToday.slice(5,7);
+            }
+            if(month==='All' && this.selectedMonth!=='All') this.lastMonthlySelection=this.selectedMonth;
+            this.selectedYear=String(this.pickerYear);
+            this.selectedMonth=month;
+            if(this.activeTab==='report' && this.reportViewMode!=='yield')
+              this.setReportViewMode(month==='All'?'annual':'monthly');
+            this.$refs.periodPicker.close();
+          },
           visitTab(tab) {
             this.tabOffsets[this.activeTab] = window.scrollY;
             if (tab===this.activeTab) return this.scrollToTopForNavigation();
@@ -544,6 +590,9 @@
               document.querySelector('[data-expense-match="true"]')?.scrollIntoView({block:'center'});
             if (this._returnTab===this.activeTab) window.scrollTo({top:this.tabOffsets[this.activeTab] || 0,behavior:'instant'});
             this._returnTab=null;
+            const reveal=this._reviewAfterEnter;
+            this._reviewAfterEnter=null;
+            reveal?.();
           },
           studioPick(row) {
             if (!row) return;
@@ -653,6 +702,7 @@
           headerSyncFeedback: 'idle',
           headerSyncFeedbackTimer: null,
           calendarPickerYear: '',
+          pickerYear: 0,
           apiBaseUrl: '',
           authLoading: true,
           authConfig: {
@@ -2702,10 +2752,8 @@
         crmPrimaryFilters() {
           const shortLabels = {
             all: '全部',
-            first:'初次來店', returned:'二訪',
-            stable: '穩定',
-            upcoming: '快到',
-            overdue: '超期'
+            first:'初次', returned:'二訪',
+            stable: '穩定'
           };
           return this.crmFilters
             .filter(filter => Object.prototype.hasOwnProperty.call(shortLabels, filter.value))
@@ -4501,7 +4549,7 @@
             'orderId', 'customerId', 'customerIds', 'customerName', 'serviceName', 'amount', 'unmatchedServices', 'count', 'affectedCount', 'duration', 'price'];
           return {
             ...pick(report, ['syncedAt', 'period', 'received', 'merged', 'updated', 'unchanged', 'cancelled', 'skipped', 'warnings', 'quarantined',
-              'cloudAppendOnly', 'cloudConfirmed', 'cloudDeferred', 'localDeferred', 'localAppended', 'cloudAppendUnavailable']),
+              'cloudAppendOnly', 'cloudConfirmed', 'cloudDeferred', 'localDeferred', 'localAppended', 'cloudAppendUnavailable','addedAmount','deviceSaved']),
             diagnostics: Object.fromEntries(Object.entries(report.diagnostics || {}).filter(([, value]) => Number.isFinite(value))),
             issues: (Array.isArray(report.issues) ? report.issues : [])
               .filter(issue => issue?.type && issue.type !== 'missing_description').map(issue => pick(issue, issueFields)),
@@ -7697,23 +7745,35 @@
             this.showToast('已跳到對應顧客 CRM', 'info');
             return;
           }
-          if (issue.tab === 'orders') {
-            this.activeTab = 'orders';
-            this.ordersCustomerHistoryId = null;
-            this.ordersFilterCategory = 'All';
-            this.ordersFilterPayment = 'All';
-            if (issue.orderId) this.expandedOrderId = issue.orderId;
-            this.scrollToTopForNavigation();
-            this.showToast(issue.orderId ? '已展開異常業績' : '已跳到業績頁，請依提示查找');
-            return;
-          }
-          if (issue.tab === 'expenses') {
-            this.activeTab = 'expenses';
-            this.expenseSearchQuery = '';
-            this.expenseFilterCategory = 'All';
-            if (issue.expenseId) this.expandedExpenseId = issue.expenseId;
-            this.scrollToTopForNavigation();
-            this.showToast(issue.expenseId ? '已展開異常支出' : '已跳到支出頁，請依提示查找');
+          if (issue.tab==='orders' || issue.tab==='expenses') {
+            const order=issue.tab==='orders';
+            const id=order ? issue.orderId : issue.expenseId;
+            const row=(order ? this.orders : this.expenses).find(r=>r.id===id);
+            if (!id) {
+              this.activeTab=issue.tab;
+              this.scrollToTopForNavigation();
+              return;
+            }
+            if (!row || !/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(row.date))
+              return this.showToast('找不到可定位的日期或紀錄，請重新檢查','warning');
+            const samePage=this.activeTab===issue.tab;
+            this.studioPick({kind:order?'order':'expense',item:row});
+            if(order) {
+              this.beginOrderDraft(row);
+              this.expandedOrderId=id;
+            } else {
+              this.beginExpenseDraft(row);
+              this.expandedExpenseId=id;
+            }
+            const reveal=()=>{
+              if(this.activeTab!==issue.tab) return;
+              const target=document.querySelector('[data-review-target="true"]');
+              if(!target) return this.showToast('目前清單找不到這筆紀錄，請重新檢查','warning');
+              target.scrollIntoView({block:'center'});
+              this.showToast('已展開 '+row.date+' 的'+(order?'業績':'支出'),'info');
+            };
+            if(samePage) this.$nextTick(reveal);
+            else this._reviewAfterEnter=reveal;
             return;
           }
           if (issue.tab === 'closeout') {
@@ -11861,6 +11921,7 @@
             : saved ? (this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : '已存本機')
             : report.cloudConfirmed ? `雲端已新增 ${report.cloudConfirmed} 筆` : '已讀取，本機未變動';
           const counts = [`新增 ${report.merged || 0} 筆`, `更新 ${report.updated || 0} 筆`];
+          if(report.merged && Number.isFinite(report.addedAmount)) counts.splice(1,0,'新增合計 NT$ '+this.formatNumber(report.addedAmount));
           if (report.cancelled) counts.push(`取消 ${report.cancelled} 筆`);
           if (report.cloudDeferred) counts.push(`暫緩 ${report.cloudDeferred} 筆`);
           if (report.localDeferred) counts.push(`未存本機 ${report.localDeferred} 筆`);
@@ -12034,6 +12095,7 @@
                try { localStorage.setItem('momo_last_sync_time', this.lastSyncTime); } catch (_) {}
               this.syncReport = this.compactCalendarSyncReport({
                 ...report,
+                deviceSaved: appendOnly ? report.localAppended > 0 : !!report.saved,
                 diagnostics: resData.diagnostics || (resData.data && resData.data.diagnostics) || {},
                 syncedAt: new Date().toISOString(),
                 period: syncOptions.period
@@ -12234,6 +12296,7 @@
               this.orders = next;
               this.cloudPendingWrite = marker;
               report.localAppended = report.merged = additions.length;
+              report.addedAmount=additions.reduce((sum,row)=>sum+Number(row.amount),0);
             }
             return report;
           }
@@ -12370,6 +12433,7 @@
             throw new Error('資料回復尚未完成，已阻止 Calendar 改寫本機資料');
           }
           let mergedCount = 0;
+          let addedAmount = 0;
           let updatedCount = 0;
           let unchangedCount = 0;
           let cancelledCount = 0;
@@ -12790,6 +12854,7 @@
               bySourceEventId.set(sourceEventId, newOrder);
               byExternalOrderId.set(normalizedOrderId, newOrder);
               mergedCount++;
+              addedAmount+=Number(newOrder.amount);
             } else {
               const mergedFields = {
                 ...syncedFields,
@@ -12864,6 +12929,7 @@
           return {
             received: rawOrders.length,
             merged: mergedCount,
+            addedAmount,
             updated: updatedCount,
             unchanged: unchangedCount,
             cancelled: cancelledCount,

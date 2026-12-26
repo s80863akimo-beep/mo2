@@ -10572,3 +10572,36 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
 @media(hover:hover) {
   #app .yield-list summary:hover, #app .yield-tools button:hover, #app .yield-heading button:hover {background:var(--wash)}
 }
+
+/* Period and review context */
+#app .entry-context, #app .calendar-receipt {font-size:13px;line-height:1.6;color:var(--sub);margin-top:6px}
+#app .entry-context {padding:8px 12px;border-radius:12px;background:var(--wash)}
+#app .entry-context button {display:block;text-decoration:underline;min-height:44px;color:var(--ink)}
+#app [data-review-target=true] {outline:2px solid var(--ink);outline-offset:-2px;scroll-margin-top:140px}
+#app .period-picker button {min-width:44px;min-height:44px}
+#app .period-picker button[aria-pressed=true] {background:var(--ink)!important;color:var(--paper)!important}
+#app main .report-settlement-details-subtitle {white-space:normal!important;overflow:visible!important;line-height:1.5;display:block;font-size:13px!important}
+#app main .studio-month-foot {flex-wrap:wrap}
+#app main .crm-filter-controls .crm-primary-filter-grid {
+  display:grid!important; grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:4px;flex:1;max-width:440px!important;
+}
+#app main .crm-primary-filter-grid .crm-filter-button {min-width:0!important;padding-inline:2px!important}
+#app main .crm-customer-meta {flex-wrap:wrap!important;white-space:normal!important;overflow:visible!important}
+#app main .crm-customer-service {max-width:none!important;white-space:normal;overflow-wrap:anywhere;font-size:13px!important}
+#app main .crm-customer-metric-value {font-size:14px!important;line-height:1.5}
+#app .inventory-table .inventory-stock-controls button {height:auto;white-space:normal}
+@media(min-width:1024px){
+  #app main .inventory-ledger-toolbar {display:flex!important;flex-wrap:wrap;gap:10px;align-items:center}
+  #app main .inventory-ledger-toolbar .restock-link {width:auto!important;min-width:0;justify-self:start}
+}
+@media(max-width:767px){
+  #app main .crm-customer-service {flex-basis:100%}
+}
+#app main .ledger-head {
+  position:sticky;top:74px;z-index:9;display:grid;grid-template-columns:18% 8% 31% 17% 17% 9%;
+  background:var(--paper);border-bottom:1px solid var(--line);padding-block:10px;color:var(--sub);font-size:13px;
+}
+#app main .ledger-head span {padding-inline:10px}
+#app main .ledger-head span:last-child {text-align:center}
+#app main .orders-ledger-table {table-layout:fixed;overflow-wrap:anywhere}
+#app main .orders-day-group {margin-top:6px!important}
