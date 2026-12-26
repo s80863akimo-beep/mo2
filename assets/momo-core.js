@@ -1487,6 +1487,14 @@
     const previousCustomers = customersInRange(previousStart, previousEnd);
     const currentCustomers = customersInRange(currentStart, today);
     const returnedCustomers = new Set([...previousCustomers].filter(customerId => currentCustomers.has(customerId)));
+    // Lifetime repeat visits include customers whose first and second visits
+    // fall in the same window. Multiple services on a single date count once.
+    const repeatVisitors = { total: 0, current: 0 };
+    for (const [id, dates] of visitDatesByCustomer) {
+      if (dates.size < 2) continue;
+      repeatVisitors.total++;
+      if (currentCustomers.has(id)) repeatVisitors.current++;
+    }
 
     const fixedActiveCustomers = customersInRange(fixedStart, today);
     const fixedCustomers = new Set([...fixedActiveCustomers].filter(customerId => {
@@ -1521,6 +1529,7 @@
       previousStart,
       previousEnd,
       fixedStart,
+      repeatVisitors,
       returnRate: {
         value: percent(returnedCustomers.size, previousCustomers.size),
         numerator: returnedCustomers.size,

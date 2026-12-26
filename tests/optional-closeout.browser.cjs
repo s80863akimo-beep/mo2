@@ -171,9 +171,9 @@ const legacyLedger = [
         app.orders = [
           {...base,id:'time-actual',serviceName:'剪髮',actualDurationMinutes:20},
           {...base,id:'time-standard',serviceName:'剪髮'},
-          {...base,id:'time-space-combo',serviceName:'剪髮 燙髮'},
+          {...base,id:'time-space-combo',serviceName:'剪髮 燙髮',amount:2400},
           {...base,id:'time-missing-1',serviceName:'剪髮 ＋ 熱療',calendarDurationMinutes:70},
-          {...base,id:'time-missing-2',serviceName:'剪髮+熱療'},
+          {...base,id:'time-missing-2',serviceName:'剪髮+熱療',amount:800},
           {...base,id:'time-combo-actual',serviceName:'剪髮+熱療',actualDurationMinutes:40},
           {...base,id:'time-missing-3',serviceName:'未知單做'},
           {...base,id:'time-topup',serviceName:'儲值進帳',paymentMethod:'儲值進帳'}
@@ -195,11 +195,37 @@ const legacyLedger = [
       await standardList.getByRole('button',{name:'查看價目表'}).click();
       await page.getByRole('dialog',{name:/服務價目表/}).waitFor();
       await page.getByRole('button',{name:'關閉服務價目表'}).click();
-      await durationPanel.getByRole('button',{name:'查看排行',exact:true}).click();
       assert.equal(await durationPanel.locator('.report-yield-row').count(),1);
+      const average = await durationPanel.locator('.yield-overview strong').innerText();
+      await durationPanel.getByRole('button',{name:/^篩選/}).click();
       await durationPanel.getByRole('combobox',{name:'排行最少有工時筆數'}).selectOption('1');
       assert.equal(await durationPanel.locator('.report-yield-row').count(),3);
-      await durationPanel.locator('.report-yield-row').filter({hasText:'剪髮 燙髮'}).getByText('平均工時 120 分',{exact:true}).waitFor();
+      await durationPanel.getByRole('button',{name:/^收合 ·/}).click();
+      // Rankings (unlike missing-standard hints) keep exact service names.
+      // The two services tied at two visits use revenue as a tie breaker.
+      for (const [label,name,metric] of [['時薪排行','剪髮','NT$ 1,440 / 時'],['筆數排行','剪髮+熱療','2 筆'],['營收排行','剪髮 燙髮','NT$ 2,400']]) {
+        const sort = durationPanel.getByRole('button',{name:label,exact:true});
+        await sort.click();
+        assert.equal(await sort.getAttribute('aria-pressed'),'true');
+        const first = durationPanel.locator('.report-yield-row').first();
+        assert.equal(await first.locator('.yield-name').innerText(),name);
+        assert.equal(await first.locator('strong').innerText(),metric);
+        assert.equal(await first.locator('.yield-meter i').evaluate(el=>el.style.width),'100%');
+        assert.equal(await durationPanel.locator('.yield-overview strong').innerText(),average);
+      }
+      const combo = durationPanel.locator('.report-yield-row').first();
+      assert.equal(await combo.getAttribute('open'),null);
+      await combo.locator('summary').click();
+      await combo.getByText('平均工時 120 分',{exact:true}).waitFor();
+      assert.ok(await durationPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      const exported = await page.evaluate(()=>{
+        const app=window.__MOMO_QA_APP__, download=app.downloadCSV;
+        let result;
+        app.downloadCSV=(filename,headers,rows)=>{result=rows.map(row=>row.slice(0,4));};
+        try { app.exportServiceYieldCSV(); } finally { app.downloadCSV=download; }
+        return result;
+      });
+      assert.deepEqual(exported,[[1,'剪髮 燙髮',1,2400],[2,'剪髮+熱療',2,1400],[3,'剪髮',2,1200]]);
       assert.deepEqual(await page.evaluate(() => [localStorage.getItem('momo_orders'),localStorage.getItem('momo_servicesConfig')]),originalYieldStorage);
       await page.evaluate(() => {
         Object.assign(window.__MOMO_QA_APP__,window.__originalYieldFixture,{ reportViewMode:'monthly',reportYieldMinCount:2 });
@@ -213,6 +239,12 @@ const legacyLedger = [
       assert.equal(await page.locator('.customer-operation-kpi-panel').count(),0);
       await page.getByRole('button',{name:'經營分析',exact:true}).click();
       await page.locator('.customer-operation-kpi-panel').waitFor();
+      const kpiGrid = page.locator('.customer-operation-kpi-grid');
+      assert.deepEqual(await kpiGrid.locator('article > div:first-child span:first-child').allTextContents(),
+        ['再次來店人數','跨期回流率','舊客貢獻營收','固定客比例','沉睡率']);
+      assert.ok(await kpiGrid.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await page.locator('.customer-operation-kpi-source summary').click();
+      await page.getByText(/同一天做多項服務只算一天/).waitFor();
       await page.evaluate(() => {
         Object.assign(window.__MOMO_QA_APP__, {activeTab:'expenses', selectedYear:'2026', selectedMonth:'07'});
       });

@@ -10483,3 +10483,92 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
  #app .daily-form-body :is(select,input) {font-size:16px!important}
  #app .inventory-mobile-item .inventory-mobile-summary {gap:6px}
 }
+
+/* CRM: group the three return measures above the two activity measures. */
+#app .customer-operation-kpi-grid {
+  display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); background:var(--line);
+}
+#app main .customer-operation-kpi-card {
+  grid-column:span 2; min-height:0; background:var(--paper)!important;
+}
+#app .customer-operation-kpi-card:nth-child(n+4) {grid-column:span 3}
+#app .customer-operation-kpi-card>div:first-child span:first-child,
+#app .customer-operation-kpi-card>div:last-child,
+#app .customer-operation-kpi-header p {font-size:13px!important; color:var(--sub)!important}
+#app main .customer-operation-kpi-card>div:nth-child(2) {
+  white-space:normal; overflow-wrap:anywhere; line-height:1.25;
+}
+@media(max-width:767px) {
+  #app .customer-operation-kpi-card:nth-child(-n+2) {grid-column:span 3}
+  #app .customer-operation-kpi-card[data-kpi-key="return_revenue"] {grid-column:1/-1}
+}
+
+/* Report: the active ranking measure sets both the number and the bar. */
+#app .report-yield-panel {
+  --gutter:clamp(14px,3vw,24px);
+  color:var(--ink); font-size:14px; font-variant-numeric:tabular-nums;
+}
+#app .yield-heading, #app .yield-tools {
+  display:flex; justify-content:space-between; align-items:center; gap:6px;
+  padding:0 var(--gutter); flex-wrap:wrap;
+}
+#app .yield-heading {padding-top:16px}
+#app .yield-heading h2 {font-size:18px; font-weight:650}
+#app .yield-heading span, #app .yield-overview p,
+#app .yield-options p, #app .yield-sort-note {font-size:13px; color:var(--sub); line-height:1.65}
+#app .yield-heading button, #app .yield-tools button, #app .yield-switch button {
+  min-height:44px; font-weight:600; font-size:14px; color:var(--ink);
+}
+#app .yield-heading button, #app .yield-tools button:last-child {
+  border:1px solid var(--line); border-radius:12px; padding:0 12px;
+}
+#app .yield-tools button:disabled {opacity:.55}
+#app .yield-tools {padding-block:8px}
+#app .yield-tools button:first-child {font-size:13px; color:var(--sub)}
+#app .yield-overview {padding:20px var(--gutter) 16px}
+#app .yield-overview strong {display:block; font-size:clamp(26px,5vw,34px); letter-spacing:-.035em; font-weight:650}
+#app .yield-switch {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px;
+  padding:3px; border-radius:14px; margin:0 var(--gutter); background:var(--wash);
+}
+#app .yield-switch button {border-radius:11px!important; background:transparent!important; border:none!important}
+#app .yield-switch button[aria-pressed=true] {background:var(--ink)!important; color:var(--paper)!important}
+#app .yield-options {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:10px;
+  border-top:1px solid var(--line); padding:14px var(--gutter); background:var(--wash);
+}
+#app .yield-options select {
+  display:block; width:100%; padding:8px; margin-top:5px; min-height:44px; font-size:16px;
+  background:var(--paper); border-radius:10px; border:1px solid var(--line);
+}
+#app .yield-options p {grid-column:1/-1}
+#app .yield-sort-note {padding:0 var(--gutter) 12px}
+#app .yield-results {border-top:1px solid var(--line)}
+#app .yield-list .report-yield-row {padding:0!important; border-color:var(--line)!important}
+#app .yield-list summary {
+  display:grid; grid-template-columns:22px minmax(0,1fr) auto 12px; gap:8px; align-items:center;
+  padding:16px var(--gutter); cursor:pointer; list-style:none; font-weight:600;
+}
+#app .yield-list summary::-webkit-details-marker {display:none}
+#app .yield-index {font-size:12px; color:var(--sub)}
+#app .yield-name {overflow-wrap:anywhere; font-size:15px}
+#app .yield-list strong {font-size:15px; text-align:right; overflow-wrap:anywhere}
+#app .yield-chevron {
+  width:7px; height:7px; border:solid var(--sub); border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg); justify-self:end;
+}
+#app .report-yield-row[open] .yield-chevron {transform:rotate(225deg)}
+#app .yield-meter, #app .yield-sub {grid-column:2/4}
+#app .yield-meter {height:5px; border-radius:5px; background:var(--hover)}
+#app .yield-meter i {display:block; height:100%; border-radius:inherit; background:var(--ink); opacity:.75}
+#app .yield-sub {display:flex; flex-wrap:wrap; gap:3px 14px; font-size:13px; font-weight:500; color:var(--sub)}
+#app .yield-facts {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px;
+  font-size:13px; padding:14px var(--gutter); background:var(--wash);
+}
+@media(min-width:960px) {
+  #app .yield-facts {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(hover:hover) {
+  #app .yield-list summary:hover, #app .yield-tools button:hover, #app .yield-heading button:hover {background:var(--wash)}
+}
