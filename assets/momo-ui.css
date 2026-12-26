@@ -10605,3 +10605,27 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
 #app main .ledger-head span:last-child {text-align:center}
 #app main .orders-ledger-table {table-layout:fixed;overflow-wrap:anywhere}
 #app main .orders-day-group {margin-top:6px!important}
+
+/* Keep the saved notice and the pending-upload row on dark surfaces. */
+#app.studio-dark .momo-app-header .studio-upload-bar {
+  background:var(--paper)!important;
+  border-color:var(--line)!important;
+}
+#app.studio-dark .momo-app-header .studio-upload-bar .studio-upload-info {
+  background:transparent!important;
+  color:var(--ink)!important;
+}
+#app.studio-dark .momo-app-header .studio-upload-bar .studio-upload {
+  background:var(--hover)!important;
+  color:var(--ink)!important;
+  border:1px solid #595b60!important;
+}
+#app.studio-dark .momo-toast.is-success {
+  background:#252c2a;
+  border-color:#435d51;
+  color:var(--ink);
+}
+#app.studio-dark .momo-toast.is-success .momo-toast-icon {
+  background:#234537;
+  color:#91e6ba;
+}
