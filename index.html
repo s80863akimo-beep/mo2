@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.26-studio-2">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.26-studio-3">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.26-studio-2"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.26-studio-3"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.26-studio-2">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.26-studio-3">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -68,6 +68,21 @@
       </div>
     </dialog>
 
+    <dialog v-if="pickerYear" ref="periodPicker" class="fixed-dialog period-picker" aria-label="選擇年月" @close="pickerYear=0" @click.self="$refs.periodPicker.close()">
+      <div class="flex items-center justify-between">
+        <button aria-label="往前一年" @click="pickerYear--">‹</button>
+        <h3>{{ pickerYear }} 年</h3>
+        <button aria-label="往後一年" @click="pickerYear++">›</button>
+        <button @click="$refs.periodPicker.close()">取消</button>
+      </div>
+      <div class="calendar-month-grid">
+        <button v-for="m in monthOptions" :key="m" :aria-pressed="!annualNavigation && pickerYear===Number(selectedYear) && m===selectedMonth" @click="choosePeriod(m)">{{ Number(m) }} 月</button>
+      </div>
+      <div class="flex justify-between mt-3">
+        <button @click="choosePeriod('today')">回到本月</button>
+        <button @click="choosePeriod('All')">查看全年</button>
+      </div>
+    </dialog>
     <dialog v-if="calendarPickerYear" ref="calendarPicker" class="fixed-dialog" aria-labelledby="calendar-picker-title"
             @close="calendarPickerYear=''" @click.self="$refs.calendarPicker.close()">
       <div class="flex items-center justify-between gap-2">
@@ -116,7 +131,7 @@
         <div class="mobile-header-controls">
           <div class="momo-header-pill mobile-month-selector flex items-center px-0.5">
             <button type="button" @click="shiftMonth(-1)" class="mobile-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '上一年' : '上一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
-            <button type="button" @click="toggleAnnualView" class="mobile-month-label flex-1 text-xs font-black whitespace-nowrap" title="點擊切換全年／月份">
+            <button type="button" @click="openPeriodPicker" class="mobile-month-label flex-1 text-xs font-black whitespace-nowrap" title="選擇年月">
               {{ annualNavigation || selectedMonth === 'All' ? selectedYear + ' 全年' : selectedYear + '/' + selectedMonth }}
             </button>
             <button type="button" @click="shiftMonth(1)" class="mobile-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '下一年' : '下一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
@@ -154,7 +169,7 @@
           <!-- Month/Year Selector -->
           <div class="momo-header-pill desktop-month-selector flex items-center p-1">
             <button type="button" @click="shiftMonth(-1)" class="desktop-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '上一年' : '上一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
-            <button type="button" @click="toggleAnnualView" class="desktop-month-label min-w-[126px] px-3 py-1.5 text-sm font-black" title="點擊切換全年／月份">
+            <button type="button" @click="openPeriodPicker" class="desktop-month-label min-w-[126px] px-3 py-1.5 text-sm font-black" title="選擇年月">
               {{ selectedYear }} 年 {{ annualNavigation || selectedMonth === 'All' ? '全年' : selectedMonth + ' 月' }}
             </button>
             <button type="button" @click="shiftMonth(1)" class="desktop-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '下一年' : '下一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
@@ -1055,6 +1070,7 @@
                 <div>其他支出<strong>NT$ {{ formatNumber(homeMonthSummary.expenses-homeMonthSummary.salary) }}</strong></div>
                 <div>工作室淨利{{ costWarning(selectedMonth==='All'?selectedYear:salaryPeriod)?'（待確認）':'' }}<strong :class="{'is-loss':homeMonthSummary.profit<0}">NT$ {{ formatNumber(homeMonthSummary.profit) }}</strong></div>
               </div>
+              <small v-if="salaryNote">{{ salaryNote }}</small>
               <div class="day-stats" aria-label="營業日統計">
                 <span>營業日<b>{{ homeOperating.open }} 天</b></span>
                 <span>休假日<b>{{ homeOperating.rest }} 天</b></span>
@@ -1067,7 +1083,8 @@
           <section class="studio-recent momo-surface momo-home-card bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
             <div class="momo-section-header momo-home-card-header px-4 py-4 sm:px-6 border-b border-slate-100">
               <h2 class="text-base font-black text-slate-800">最近 3 筆入帳</h2>
-              <p class="mt-1 text-[11px] font-bold text-slate-500">{{ syncReport?.syncedAt ? '行事曆上次同步：' + formatDateTime(syncReport.syncedAt) : '行事曆尚無同步紀錄' }} · 依帳務日期</p>
+              <p class="calendar-receipt">{{ calendarReceipt }}</p>
+              <small>依帳務日期排列</small>
             </div>
             <p v-if="!homeRecentEntries.length" class="px-4 py-4 sm:px-6 text-sm text-slate-500">這段期間沒有已入帳紀錄。</p>
             <ul v-else class="divide-y divide-slate-100">
@@ -1334,6 +1351,10 @@
                   <label class="daily-form-label block text-[11px] font-black text-slate-400 mb-1">日期</label>
                   <input type="date" v-model="newOrder.date" :max="todayDate" required
                          class="w-full jelly-input bg-orange-50/30 border border-orange-100 rounded-2xl px-4 py-2.5 text-sm font-semibold text-slate-700">
+                  <div class="entry-context" v-if="newOrder.date && entryMonth && !newOrder.date.startsWith(entryMonth+'-')">
+                    入帳 {{ newOrder.date.slice(0,7) }} · 正在查看 {{ entryMonth }}
+                    <button type="button" v-if="entryMonth<=operatingToday.slice(0,7)" @click="pickEntryDay(newOrder)">改記到 {{ Number(selectedMonth) }} 月</button>
+                  </div>
                 </div>
                 <template v-if="isTopupForm">
                   <div class="topup-entry">
@@ -1519,6 +1540,9 @@
               </div>
 
               <!-- Daily / Weekly Grouped Orders -->
+               <div v-if="desktopListLayout && visibleOrderGroups.length" class="ledger-head" aria-hidden="true">
+                 <span>顧客</span><span>性別</span><span>服務項目</span><span>金額 (NT$)</span><span>付款方式</span><span>操作</span>
+               </div>
                <div v-for="group in visibleOrderGroups" :key="group.date" class="orders-day-group space-y-2">
 
                 <!-- Day Header -->
@@ -1552,7 +1576,8 @@
                 <!-- Mount only the currently needed detail layout. -->
                 <div v-if="!collapsedOrderDates[group.date] && desktopListLayout" class="orders-table-shell overflow-x-auto rounded-2xl border border-orange-100/30">
                   <table class="orders-ledger-table w-full min-w-[600px] border-collapse text-left">
-                    <thead>
+                    <colgroup><col style="width:18%"><col style="width:8%"><col><col style="width:17%"><col style="width:17%"><col style="width:9%"></colgroup>
+                    <thead class="sr-only">
                       <tr class="bg-orange-50/30 text-slate-400 text-[10px] font-black border-b border-orange-100/50">
                         <th class="py-2 px-3 w-[110px]">顧客</th>
                         <th class="py-2 px-2 w-[50px]">性別</th>
@@ -1564,7 +1589,7 @@
                     </thead>
                     <tbody class="divide-y divide-orange-50/50 text-sm font-semibold text-slate-700">
                       <template v-for="order in group.orders" :key="order.id">
-                        <tr @click="toggleOrderEditor(order.id)" class="orders-table-row hover:bg-orange-50/30 cursor-pointer transition-colors">
+                        <tr :data-review-target="locatedOrder?.id===order.id && ordersSearchQuery===locatedOrder.label" @click="toggleOrderEditor(order.id)" class="orders-table-row hover:bg-orange-50/30 cursor-pointer transition-colors">
                           <td class="py-3 px-3 font-extrabold">{{ order.customerName }}</td>
                           <td class="py-3 px-2 text-xs text-slate-400">{{ order.gender }}</td>
                           <td class="py-3 px-3">
@@ -1637,7 +1662,7 @@
                 <!-- Mobile Card List (Visible on mobile/tablet) -->
                 <div v-else-if="!collapsedOrderDates[group.date]" class="orders-mobile-list space-y-1.5">
                   <div v-for="order in group.orders" :key="order.id" class="orders-mobile-card bg-white rounded-xl border border-slate-100 overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
-                    <button type="button" @click="toggleOrderEditor(order.id)" :aria-expanded="expandedOrderId === order.id" class="orders-mobile-button w-full px-3 py-2.5 text-left">
+                    <button :data-review-target="locatedOrder?.id===order.id && ordersSearchQuery===locatedOrder.label" type="button" @click="toggleOrderEditor(order.id)" :aria-expanded="expandedOrderId === order.id" class="orders-mobile-button w-full px-3 py-2.5 text-left">
                       <div class="orders-mobile-summary-row">
                         <div class="orders-mobile-main min-w-0">
                           <div class="orders-mobile-customer truncate">{{ order.customerName }}</div>
@@ -1822,6 +1847,10 @@
                   <input type="date" v-model="newExpense.date" required @change="touchExpenseField('date')"
                          :min="expensePresetDefaults ? null : fixedMonth+'-01'" :max="expensePresetDefaults ? null : operatingToday"
                          class="w-full jelly-input bg-orange-50/30 border border-orange-100 rounded-2xl px-4 py-2.5 text-sm font-semibold text-slate-700">
+                  <div class="entry-context" v-if="expensePresetDefaults && newExpense.date && entryMonth && !newExpense.date.startsWith(entryMonth+'-')">
+                    入帳 {{ newExpense.date.slice(0,7) }} · 正在查看 {{ entryMonth }}
+                    <button type="button" v-if="entryMonth<=operatingToday.slice(0,7)" @click="pickEntryDay(newExpense)">改記到 {{ Number(selectedMonth) }} 月</button>
+                  </div>
                 </div>
                 <div class="daily-form-field">
                   <label class="daily-form-label block text-xs font-black text-slate-400 uppercase mb-1">支出分類</label>
@@ -1975,10 +2004,10 @@
               </div>
 
               <section v-if="autoExpenses.length || waivedFixed.length" class="auto-costs">
-                <button type="button" class="w-full text-left font-bold" :aria-expanded="costsExpanded" @click="costsExpanded=!costsExpanded">{{ costsExpanded?'▾':'▸' }} 自動計入明細與付款
-                  <span class="cost-split"><span>薪資 <b>NT$ {{ formatNumber(estimatedSalary) }}</b></span><span>固定支出 <b>NT$ {{ formatNumber(autoTotal-estimatedSalary) }}</b></span><span>已登記 <b>NT$ {{ formatNumber(filteredExpensesTotal-autoTotal) }}</b></span></span>
+                <button type="button" class="w-full text-left font-bold" :aria-expanded="(costsExpanded || expenseFilterActive)" :disabled="expenseFilterActive" @click="costsExpanded=!costsExpanded">{{ (costsExpanded || expenseFilterActive)?'▾':'▸' }} {{ expenseFilterActive?'符合篩選的自動支出':'自動計入明細與付款' }}
+                  <span v-if="!expenseFilterActive" class="cost-split"><span>薪資 <b>NT$ {{ formatNumber(estimatedSalary) }}</b></span><span>固定支出 <b>NT$ {{ formatNumber(autoTotal-estimatedSalary) }}</b></span><span>已登記 <b>NT$ {{ formatNumber(filteredExpensesTotal-autoTotal) }}</b></span></span>
                 </button>
-                <div v-for="e in autoExpenses" v-show="costsExpanded || expenseMatch?.id===e.id" :key="e.id" :data-expense-match="expenseMatch?.id===e.id">
+                <div v-for="e in autoExpenses" v-show="(costsExpanded || expenseFilterActive) || expenseMatch?.id===e.id" :key="e.id" :data-expense-match="expenseMatch?.id===e.id">
                   <small>{{ e.date.slice(0,7) }}</small>
                   <button class="edit-cost" v-if="editableFixed(e)" @click="openFixedCost(e)" :disabled="fixedBusy || !online">{{ e.notes }} ›</button>
                   <span v-else>{{ e.accruedSalary?'薪資 · 45%':e.notes }}</span>
@@ -1988,7 +2017,7 @@
                     <button type="button" class="waive-fixed" @click="setFixedWaiver(editableFixed(e),true)" :disabled="fixedBusy || fixedPending || !!fixedDraft">本月免繳</button>
                   </span>
                 </div>
-                <div v-for="r in waivedFixed" v-show="costsExpanded" :key="'waived:'+r.id">
+                <div v-for="r in waivedFixed" v-show="costsExpanded || expenseFilterActive" :key="'waived:'+r.id">
                   <small>{{ fixedMonth }}</small>
                   <span>{{ r.name }} · 本月免繳</span>
                   <button type="button" class="restore-fixed" @click="setFixedWaiver(r,false)" :disabled="fixedBusy || fixedPending || !!fixedDraft">恢復預估</button>
@@ -2021,7 +2050,7 @@
                     <thead><tr class="bg-orange-50/40 text-[10px] font-black text-slate-400"><th class="px-4 py-2 w-[140px]">分類</th><th class="px-4 py-2">備註</th><th class="px-4 py-2 w-[150px] text-right">金額</th><th class="w-12"></th></tr></thead>
                     <tbody class="divide-y divide-orange-50">
                       <template v-for="expense in group.expenses" :key="expense.id">
-                        <tr :data-expense-match="expenseMatch?.id===expense.id" @click="!(expense.accruedSalary || expense.accruedFixed) && toggleExpenseEditor(expense.id)" class="expense-table-row cursor-pointer hover:bg-orange-50/30">
+                        <tr :data-review-target="expenseMatch?.id===expense.id" :data-expense-match="expenseMatch?.id===expense.id" @click="!(expense.accruedSalary || expense.accruedFixed) && toggleExpenseEditor(expense.id)" class="expense-table-row cursor-pointer hover:bg-orange-50/30">
                           <td class="px-4 py-3">
                             <span class="expense-category-badge expense-category-tone" :class="'is-' + getExpenseCategoryInfo(expense.category).key">
                               <svg class="expense-category-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use :href="'#expense-category-' + getExpenseCategoryInfo(expense.category).key"></use></svg>
@@ -2062,7 +2091,7 @@
                 <!-- Mobile cards -->
                 <div v-else-if="!collapsedExpenseDates[group.date]" class="expense-mobile-list space-y-1.5">
                   <div v-for="expense in group.expenses" :key="expense.id" :data-expense-match="expenseMatch?.id===expense.id" class="expense-mobile-card rounded-xl border border-slate-100 bg-white overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
-                    <button :disabled="!!(expense.accruedSalary || expense.accruedFixed)" type="button" @click="toggleExpenseEditor(expense.id)" class="expense-mobile-button w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
+                    <button :data-review-target="expenseMatch?.id===expense.id" :disabled="!!(expense.accruedSalary || expense.accruedFixed)" type="button" @click="toggleExpenseEditor(expense.id)" class="expense-mobile-button w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
                       <div class="min-w-0">
                         <div class="flex items-center gap-1.5 min-w-0">
                           <span class="expense-category-badge expense-category-tone" :class="'is-' + getExpenseCategoryInfo(expense.category).key">
@@ -2303,7 +2332,7 @@
                             +
                           </button>
                           <button v-if="inventorySafetyStock(item)-item.stock!==3 && item.stock < inventorySafetyStock(item)" :aria-label="item.name+' 庫存加三'" @click="adjustStock(item,3)">+3</button>
-                          <button v-if="item.stock < inventorySafetyStock(item)" @click="refillInventoryToSafety(item)" class="h-7 px-2 rounded-full bg-slate-900 text-white text-[10px] font-black jelly-btn">補到安全</button>
+                          <button v-if="item.stock < inventorySafetyStock(item)" @click="refillInventoryToSafety(item)" class="h-7 px-2 rounded-full bg-slate-900 text-white text-[10px] font-black jelly-btn">補到安全量 · +{{ inventorySafetyStock(item)-item.stock }} 件</button>
                         </div>
                         <div class="inventory-table-stock-meta mt-1.5 flex items-center justify-center gap-2"><span class="text-[9px] font-bold text-slate-400">安全 {{ inventorySafetyStock(item) }} 件</span><div class="inventory-stock-meter inventory-status-tone" :class="'is-' + getInventoryStatus(item).key" aria-hidden="true"><span :style="{ width: inventoryStockPercent(item) + '%' }"></span></div></div>
                       </td>
@@ -2705,7 +2734,7 @@
                   </div>
                   <div class="crm-customer-preference min-w-0">
                     <div class="text-[9px] font-black text-slate-400">觀察原因</div>
-                    <div class="mt-0.5 text-[10px] font-bold text-slate-500 truncate">{{ cust.observationReason }}</div>
+                    <div class="mt-0.5 text-[10px] font-bold text-slate-500 truncate">{{ cust.observationReason==='目前回流、消費與儲值狀態平穩' ? '無特殊事項' : cust.observationReason }}</div>
                   </div>
                   <span class="crm-customer-open" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
                 </button>
@@ -3057,6 +3086,7 @@
           <!-- Report header -->
           <section v-if="reportViewMode === 'annual'" class="report-panel report-overview-panel report-annual-panel momo-surface momo-page-overview bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
             <p class="fixed-alert" v-if="annualCostStatus">{{ annualCostStatus }}</p>
+            <p v-if="salaryNote" class="fixed-alert">{{ salaryNote }}</p>
             <div class="report-panel-header report-overview-header momo-section-header momo-page-overview-header px-4 py-4 sm:px-6 flex items-center justify-between gap-3 border-b border-slate-100">
               <div class="momo-page-overview-copy min-w-0">
                 <h2 class="momo-page-title text-lg sm:text-xl font-black text-slate-800">年度損益</h2>
@@ -3133,7 +3163,7 @@
                 <h2 class="text-base sm:text-lg font-black text-slate-800">本月營運 · {{ monthlySettlementSummary.label }}</h2>
                   <p class="momo-page-subtitle">{{ studioComparison?.caption || monthlySettlementSummary.label }} · 儲值進帳不計入營業額</p>
                 </div>
-                  <span class="report-settlement-status momo-status-badge momo-status-tone min-h-[26px] inline-flex items-center px-2.5 rounded-lg text-[10px] font-black" :class="monthlyReportCompleteness.ready ? 'is-ok' : 'is-warn'">{{ monthlyReportCompleteness.label }}</span>
+                  <span class="report-settlement-status momo-status-badge momo-status-tone min-h-[26px] inline-flex items-center px-2.5 rounded-lg text-[10px] font-black" :class="monthlyReportCompleteness.ready && !salaryNote ? 'is-ok' : 'is-warn'">{{ salaryNote?'淨利暫估':monthlyReportCompleteness.label }}</span>
               </div>
             <div :ref="alignReportMonth" class="report-month-strip px-4 pt-4 sm:px-6 grid grid-cols-6 gap-1.5">
               <button v-for="m in monthOptions" :aria-pressed="reportSettlementMonth === m" :key="'settle-' + m" @click="selectedMonth = m"
@@ -3148,11 +3178,12 @@
                 <div class="mt-1 text-lg sm:text-xl font-black text-slate-800 tabular-nums" :class="{ 'momo-revenue-text': card.tone === 'brand', 'is-loss': card.tone === 'loss' }">{{ card.value }}</div>
                 <div v-if="card.attendance" class="mt-1 text-xs font-bold text-slate-700">{{ card.attendance.label }}<span class="block text-[10px] text-slate-500">{{ card.attendance.note || '同一人本月只算一次' }}</span></div>
                 <div class="studio-delta" v-if="card.key==='profit'">{{ card.detail }}</div>
-                <div class="studio-delta" v-else-if="studioComparison?.changes[card.key]">{{ card.key==='orders'?'來店人數':'較上月' }} {{ studioComparison.changes[card.key] }}</div>
+                <div class="studio-delta" v-else-if="studioComparison?.changes[card.key]">{{ card.key==='orders'?'來店人數較上月':'較上月' }} {{ studioComparison.changes[card.key]==='0%'?'持平':studioComparison.changes[card.key] }}</div>
               </div>
             </div>
               <div class="studio-month-foot">
                 <span>淨利率 <strong>{{ marginText(monthlySettlementSummary.serviceRevenue,monthlySettlementSummary.expenses,monthlySettlementSummary.netProfit) }}</strong></span>
+                <span v-if="salaryNote">{{ salaryNote }}</span>
               </div>
             <section v-if="reportSettlementPrefix<=operatingToday.slice(0,7)" class="day-panel">
               <h3>營業日分析</h3>
@@ -3453,6 +3484,7 @@
               <div class="mb-3 pb-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 class="text-sm font-black text-slate-800">目前同步狀態</h3>
+                  <p v-if="syncReport?.syncedAt" class="calendar-receipt">{{ calendarReceipt }}</p>
                   <p class="text-xs text-slate-600" role="status">{{ safetyCurrentSync }}</p>
                   <p v-if="backupStatus === 'error'" class="text-xs text-slate-600">備份尚未完成，將另行重試</p>
                   <p v-else-if="['queued','saving','retrying'].includes(backupStatus)" class="text-xs text-slate-600">{{ backupSummaryText }}</p>
@@ -4517,9 +4549,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.26-studio-2"></script>
+  <script src="/assets/momo-core.js?v=2026.12.26-studio-3"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.26-studio-2"></script>
+  <script src="/assets/momo-app.js?v=2026.12.26-studio-3"></script>
 </body>
 </html>

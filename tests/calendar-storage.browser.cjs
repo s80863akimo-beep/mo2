@@ -252,6 +252,8 @@ const path = require('node:path');
         throw Error('Calendar should only stage a local order: '+JSON.stringify({report:app.syncReport,error:app.syncError?.title,message:app.syncError?.message,detail:app.syncError?.detail,review:!!app.cloudReceiveReview}));
       if(!app.calendarAutoSyncMessage.includes('已存本機，待上傳') || !app.calendarAutoSyncMessage.includes('新增 1 筆'))
         throw Error('Expected a local-only calendar receipt');
+      if(app.syncReport.addedAmount!==800 || !app.calendarReceipt.includes('NT$ 800'))
+        throw Error('Receipt total must exclude unchanged and deferred orders');
       if(app.syncReport.unchanged!==2 || app.syncReport.issues.filter(i=>i.type==='calendar_source_difference').length!==1)
         throw Error('During upload review, preserve orders from the previous source and report only real differences');
       await app.retryDeviceCloudSync();

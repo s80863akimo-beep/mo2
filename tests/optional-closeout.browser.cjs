@@ -45,6 +45,9 @@ const legacyLedger = [
       });
       await page.goto('http://localhost/');
       await page.waitForFunction(() => !!window.__MOMO_QA_APP__);
+      await verifyPeriodTools(page);
+      await page.reload();
+      await page.waitForFunction(() => !!window.__MOMO_QA_APP__);
       const beforeStudio = await page.evaluate(()=>[localStorage.momo_orders,localStorage.momo_expenses]);
       const originalDates = await page.evaluate(()=>{
         const app=window.__MOMO_QA_APP__;
@@ -549,6 +552,38 @@ const legacyLedger = [
     }
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });
+
+async function verifyPeriodTools(page) {
+  const before=await page.evaluate(()=>{
+    const a=window.__MOMO_QA_APP__;
+    Object.assign(a,{operatingToday:'2026-12-20',selectedYear:'2026',selectedMonth:'12'});
+    a.newOrder.date=a.newExpense.date=a.operatingToday;
+    return [localStorage.momo_orders,localStorage.momo_expenses];
+  });
+  const picker=page.locator('.mobile-month-label:visible,.desktop-month-label:visible');
+  await picker.click();
+  await page.locator('.period-picker').getByRole('button',{name:'7 月',exact:true}).click();
+  await page.getByText(/淨利暫估.*7 月未見薪資/).first().waitFor();
+  await picker.click();
+  await page.getByRole('button',{name:'回到本月'}).click();
+  for(const [tab,label,editor] of [['expenses','修正支出','expense'],['orders','修正業績','order']]){
+    await page.evaluate(()=>{
+      const a=window.__MOMO_QA_APP__;
+      a.orders[0].paymentMethod=a.expenses[0].paymentMethod='無效';
+      a.activeTab='safety';
+      a.selectedMonth='12';
+      a.runIntegrityCheck(false);
+    });
+    await page.getByRole('button',{name:label,exact:true}).first().click();
+    await page.locator('.momo-'+tab+'-page [data-review-target=true]').first().waitFor();
+    assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.selectedMonth),'07');
+    await page.getByRole('button',{name:editor==='order'?'＋記業績':'＋記支出',exact:true}).click();
+    await page.getByRole('button',{name:'改記到 7 月'}).click();
+    assert.equal(await page.evaluate(e=>window.__MOMO_QA_APP__[e].date,editor==='order'?'newOrder':'newExpense'),'2026-07-20');
+    await page.evaluate(()=>{const a=window.__MOMO_QA_APP__;a.showExpenseForm=a.showMobileAddOrderForm=false;});
+  }
+  assert.deepEqual(await page.evaluate(()=>[localStorage.momo_orders,localStorage.momo_expenses]),before);
+}
 
 async function verifyTopup(page) {
   await page.evaluate(()=>{
