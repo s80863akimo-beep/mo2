@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.26-studio-1';
+    const APP_VERSION = '2026.12.26-studio-2';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -800,9 +800,9 @@
           reportViewMode: 'monthly',
           reportAnalysisTab: 'trend',
           reportShowPrepaidDetails: false,
-          reportShowYieldDetails: false,
+          showYieldOptions: false,
           reportYieldSort: 'yield_desc',
-          reportYieldMinCount: 3,
+          reportYieldMinCount: 1,
           appVersion: APP_VERSION,
           updateAvailable: false,
           pendingServiceWorker: null,
@@ -2623,12 +2623,15 @@
         },
         reportYieldSortOptions() {
           return [
-            { value: 'yield_desc', label: '產值高到低' },
-            { value: 'amount_desc', label: '總營收高到低' },
-            { value: 'count_desc', label: '筆數高到低' },
-            { value: 'duration_desc', label: '平均工時長' },
-            { value: 'coverage_desc', label: '工時覆蓋高到低' }
+            { value: 'yield_desc', label: '時薪排行', field: 'yieldPerHour', prefix: 'NT$ ', unit: ' / 時' },
+            { value: 'amount_desc', label: '營收排行', field: 'totalAmount', prefix: 'NT$ ', unit: '' },
+            { value: 'count_desc', label: '筆數排行', field: 'count', prefix: '', unit: ' 筆' },
+            { value: 'duration_desc', label: '平均工時', field: 'averageMinutes', prefix: '', unit: ' 分' },
+            { value: 'coverage_desc', label: '實際工時記錄率', field: 'actualCoverage', prefix: '', unit: '%' }
           ];
+        },
+        yieldMetric() {
+          return this.reportYieldSortOptions.find(option => option.value === this.reportYieldSort) || this.reportYieldSortOptions[0];
         },
         reportYieldMinCountOptions() {
           return [
@@ -2668,12 +2671,18 @@
             duration_desc: (a, b) => b.averageMinutes - a.averageMinutes || b.totalAmount - a.totalAmount,
             coverage_desc: (a, b) => b.actualCoverage - a.actualCoverage || b.count - a.count
           };
+          const { field, prefix, unit } = this.yieldMetric;
+          const maximum = rows.reduce((max, row) => Math.max(max, row[field]), 0);
+          for (const row of rows) {
+            row.rankText = prefix + this.formatNumber(row[field]) + unit;
+            row.rankWidth = maximum > 0 ? Math.max(0, row[field]) / maximum * 100 : 0;
+          }
           return rows.sort(sorters[this.reportYieldSort] || sorters.yield_desc);
         },
         crmFilters() {
           return [
             { value: 'all', label: '全部顧客' },
-            { value:'first', label:'初次來店' }, { value:'returned', label:'已回流' },
+            { value:'first', label:'初次來店' }, { value:'returned', label:'二訪' },
             { value: 'stable', label: '穩定回流' },
             { value: 'upcoming', label: '快到週期' },
             { value: 'overdue', label: '超過週期' },
@@ -2693,7 +2702,7 @@
         crmPrimaryFilters() {
           const shortLabels = {
             all: '全部',
-            first:'初次來店', returned:'已回流',
+            first:'初次來店', returned:'二訪',
             stable: '穩定',
             upcoming: '快到',
             overdue: '超期'
@@ -2746,18 +2755,36 @@
           const percentText = value => value === null ? '—' : `${value}%`;
           return [
             {
+              key: 'repeat_visitors',
+              label: '再次來店人數',
+              value: `${this.formatNumber(kpis.repeatVisitors.total)} 位`,
+              detail: `累計來店至少 2 天 · 近 ${kpis.returnWindowDays} 天有來 ${kpis.repeatVisitors.current} 位`,
+              definition: '歷來至少有兩個不同來店日，同一天做多項服務只算一天。',
+              tone: 'sky'
+            },
+            {
               key: 'return_rate',
-              label: '回流率',
+              label: '跨期回流率',
               value: percentText(kpis.returnRate.value),
-              detail: `${kpis.returnRate.numerator} / ${kpis.returnRate.denominator} 位前期顧客再次到店`,
-              definition: `前 ${kpis.returnWindowDays} 天有到店的顧客中，近 ${kpis.returnWindowDays} 天再次到店`,
+              detail: kpis.returnRate.denominator
+                ? `前期 ${kpis.returnRate.denominator} 位中，本期回來 ${kpis.returnRate.numerator} 位`
+                : '前期無來店顧客，無法比較',
+              definition: `前期（${kpis.previousStart} 至 ${kpis.previousEnd}）來過的顧客中，本期再次來店的比例。`,
               tone: 'emerald'
+            },
+            {
+              key: 'return_revenue',
+              label: '舊客貢獻營收',
+              value: `NT$ ${this.formatNumber(kpis.returnRevenue.value)}`,
+              detail: `本期 ${kpis.returnRevenue.customerCount} 位舊客` + (kpis.returnRevenue.share === null ? '' : ` · 營收占比 ${percentText(kpis.returnRevenue.share)}`),
+              definition: `${kpis.currentStart} 前已有服務紀錄的顧客，在本期貢獻的服務營收。本期才首次來店者，即使再訪也不列入。`,
+              tone: 'violet'
             },
             {
               key: 'fixed_customer_rate',
               label: '固定客比例',
               value: percentText(kpis.fixedCustomerRate.value),
-              detail: `${kpis.fixedCustomerRate.numerator} / ${kpis.fixedCustomerRate.denominator} 位近期顧客達固定客門檻`,
+              detail: `近 ${kpis.fixedWindowDays} 天來店至少 ${kpis.fixedVisitCount} 天 · ${kpis.fixedCustomerRate.numerator} 位`,
               definition: `近 ${kpis.fixedWindowDays} 天至少 ${kpis.fixedVisitCount} 個不同到店日`,
               tone: 'sky'
             },
@@ -2765,30 +2792,22 @@
               key: 'dormant_rate',
               label: '沉睡率',
               value: percentText(kpis.dormantRate.value),
-              detail: `${kpis.dormantRate.numerator} / ${kpis.dormantRate.denominator} 位歷史顧客已沉睡`,
+              detail: `已滿 ${kpis.dormantDays} 天未到店 · ${kpis.dormantRate.numerator} 位`,
               definition: `有服務紀錄且最後到店已滿 ${kpis.dormantDays} 天`,
               tone: 'amber'
-            },
-            {
-              key: 'return_revenue',
-              label: '回流營收',
-              value: `NT$ ${this.formatNumber(kpis.returnRevenue.value)}`,
-              detail: `${kpis.returnRevenue.customerCount} 位回流顧客 · 佔近 ${kpis.returnWindowDays} 天服務營收 ${percentText(kpis.returnRevenue.share)}`,
-              definition: `近 ${kpis.returnWindowDays} 天由本期前已有服務紀錄的顧客貢獻`,
-              tone: 'violet'
             }
           ];
         },
         customerOperationKpiPeriodLabel() {
           const kpis = this.customerOperationKpis;
           const short = value => String(value || '').replace(/-/g, '/');
-          return `${short(kpis.currentStart)}–${short(kpis.asOf)} · 服務業績自動更新`;
+          return `本期 ${kpis.returnWindowDays} 天 · ${short(kpis.currentStart)}–${short(kpis.asOf)}`;
         },
         crmReturnSegments() {
           const list = this.crmList;
           const count = key => list.filter(c => c.returnGroup === key).length;
           return [
-            ...[['first','初次來店'],['returned','已回流']].map(([key,label])=>({key,label,filter:key,count:count(key),tone:'info',detail:key==='first'?'首次到店':'已來店兩天'})),
+            ...[['first','初次來店'],['returned','二訪']].map(([key,label])=>({key,label,filter:key,count:count(key),tone:'info',detail:key==='first'?'首次到店':'已來店兩天'})),
             { key: 'stable', filter: 'stable', label: '穩定回流', count: count('stable'), tone: 'ok', detail: '仍在常見週期內' },
             { key: 'upcoming', filter: 'upcoming', label: '快到週期', count: count('upcoming'), tone: 'info', detail: '接近常見整理週期' },
             { key: 'overdue', filter: 'overdue', label: '超過週期', count: count('overdue'), tone: 'warn', detail: '已超過服務週期' },
@@ -4000,7 +4019,7 @@
           }
           if (newVal !== 'report') {
             this.reportShowPrepaidDetails = false;
-            this.reportShowYieldDetails = false;
+            this.showYieldOptions = false;
           }
         },
         crmSearchQuery() {
@@ -8149,7 +8168,7 @@
           }
           return {
             group: count===1?'first':count===2?'returned':'stable',
-            label: count===1?'初次來店':count===2?'已回流':'穩定回流',
+            label: count===1?'初次來店':count===2?'二訪':'穩定回流',
             reason: `仍在常見 ${cycle} 天週期內。`,
             className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
             progress,
@@ -13128,7 +13147,7 @@
           if (nextMode === this.reportViewMode) return;
           this.reportViewMode = nextMode;
           this.reportShowPrepaidDetails = false;
-          this.reportShowYieldDetails = false;
+          this.showYieldOptions = false;
         },
         alignReportMonth(strip) {
           if (!strip || strip.dataset.aligned === this.reportSettlementMonth) return;

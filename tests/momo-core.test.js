@@ -951,6 +951,7 @@ function emptyBackup(overrides = {}) {
 
   assert.equal(kpis.currentStart, '2026-04-19');
   assert.equal(kpis.previousStart, '2026-01-19');
+  assert.deepEqual(kpis.repeatVisitors, { total: 2, current: 2 });
   assert.deepEqual(kpis.returnRate, { value: 67, numerator: 2, denominator: 3 });
   assert.deepEqual(kpis.fixedCustomerRate, { value: 25, numerator: 1, denominator: 4 });
   assert.deepEqual(kpis.dormantRate, { value: 20, numerator: 1, denominator: 5 });
@@ -961,7 +962,29 @@ function emptyBackup(overrides = {}) {
     customerCount: 2
   });
 
+  // Repeat visits, consecutive-window retention and revenue from existing
+  // customers have different populations. Same-day services are one visit.
+  const mixed = calculateCustomerOperationKpis([
+    serviceOrder('f1', 'first', '2026-04-19', 100),
+    serviceOrder('f2', 'first', '2026-07-17', 200),
+    serviceOrder('s1', 'same', '2026-06-01', 100),
+    serviceOrder('s2', 'same', '2026-06-01', 200),
+    serviceOrder('s3', 'same', '2026-06-02', 200, { paymentMethod: PAYMENT.PREPAID_TOPUP }),
+    serviceOrder('s4', 'same', '2026-06-03', 200, { correctionSlip: true }),
+    serviceOrder('s5', 'same', '2026-07-18', 200),
+    serviceOrder('o1', 'older', '2025-12-01', 500),
+    serviceOrder('o2', 'older', '2026-05-01', 700),
+    serviceOrder('p1', 'previous', '2026-04-17', 300),
+    serviceOrder('p2', 'previous', '2026-04-18', 300),
+    serviceOrder('p3', 'previous', '2026-04-19', 300, { syncStatus:'cancelled' })
+  ], '2026-07-17');
+  assert.deepEqual(mixed.repeatVisitors, {total:3, current:2});
+  assert.deepEqual(mixed.returnRate, {value:0, numerator:0, denominator:1});
+  assert.equal(mixed.returnRevenue.value, 700);
+  assert.equal(mixed.returnRevenue.customerCount, 1);
+
   const empty = calculateCustomerOperationKpis([], '2026-07-17');
+  assert.deepEqual(empty.repeatVisitors, { total: 0, current: 0 });
   assert.equal(empty.returnRate.value, null);
   assert.equal(empty.fixedCustomerRate.value, null);
   assert.equal(empty.dormantRate.value, null);

@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.26-studio-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.26-studio-2">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.26-studio-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.26-studio-2"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.26-studio-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.26-studio-2">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -2535,7 +2535,7 @@
                 </div>
               </div>
 
-              <div class="customer-operation-kpi-grid grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 divide-slate-100">
+              <div class="customer-operation-kpi-grid">
                 <article v-for="card in customerOperationKpiCards" :key="card.key" :data-kpi-key="card.key"
                          class="customer-operation-kpi-card p-4 sm:p-5 min-w-0"
                          :aria-label="card.label + '：' + card.value">
@@ -3275,38 +3275,43 @@
 
           <!-- Service time productivity ranking -->
           <section v-if="reportViewMode === 'yield'" class="report-panel report-yield-panel momo-surface bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
-            <div class="report-panel-header report-yield-header momo-section-header px-4 py-4 sm:px-6 flex flex-col xl:flex-row xl:items-center justify-between gap-3 border-b border-slate-100">
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <h2 class="text-base sm:text-lg font-black text-slate-800">服務產值明細</h2>
-                  <button type="button" class="report-secondary-button min-h-[44px] px-3 text-xs" @click="toggleAnnualView">{{ selectedMonth==='All' ? '切換為單月' : '切換為全年' }}</button>
-                </div>
-                <p class="text-xs text-slate-600 mt-1">先用實際工時；沒填就沿用價目表，組合服務會合計各項標準工時。行事曆排程時間只供參考。</p>
+            <div class="yield-heading">
+              <div>
+                <h2>服務產值明細</h2>
+                <span>{{ selectedYear }} 年 {{ selectedMonth==='All' ? '全年' : Number(selectedMonth)+' 月' }}</span>
               </div>
-              <div class="report-yield-controls grid grid-cols-2 sm:flex gap-2">
-                <button type="button" @click="reportShowYieldDetails = !reportShowYieldDetails" :aria-expanded="reportShowYieldDetails" class="report-secondary-button min-h-[44px] px-3 border border-slate-200 bg-white text-slate-600 text-xs font-black">
-                   {{ reportShowYieldDetails ? '收合排行' : '查看排行' }}
-                </button>
-                 <select v-if="reportShowYieldDetails" v-model="reportYieldSort" aria-label="排行排序" class="min-h-[44px] px-3 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-black">
-                  <option v-for="option in reportYieldSortOptions" :key="'yield-sort-' + option.value" :value="option.value">{{ option.label }}</option>
-                </select>
-                 <select v-if="reportShowYieldDetails" v-model.number="reportYieldMinCount" aria-label="排行最少有工時筆數" class="min-h-[44px] px-3 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-black">
-                  <option v-for="option in reportYieldMinCountOptions" :key="'yield-min-' + option.value" :value="option.value">{{ option.label }}</option>
-                </select>
-                 <button v-if="reportShowYieldDetails" type="button" @click="exportServiceYieldCSV" :disabled="!reportServiceYieldRows.length" class="min-h-[44px] px-3 rounded-xl bg-slate-900 text-white text-xs font-black disabled:opacity-30">匯出排行</button>
-              </div>
+              <button type="button" @click="toggleAnnualView">{{ selectedMonth==='All' ? '切換為單月' : '切換為全年' }}</button>
             </div>
-
-            <div v-if="!reportShowYieldDetails" class="report-yield-summary-grid grid grid-cols-3">
-               <div class="p-4"><div class="text-[10px] font-black text-slate-500">平均每小時產值</div><div class="mt-1 text-lg font-black text-slate-800">{{ reportAnnualYieldSummary.actualCount + reportAnnualYieldSummary.estimatedCount ? `NT$ ${formatNumber(reportAnnualYieldSummary.average)}` : '尚無' }}</div></div>
-               <div class="p-4"><div class="text-[10px] font-black text-slate-500">符合排行門檻</div><div class="mt-1 text-lg font-black text-sky-700">{{ reportServiceYieldRows.length }} 項</div></div>
-               <div class="p-4"><div class="text-[10px] font-black text-slate-500">已記實際工時</div><div class="mt-1 text-lg font-black text-slate-800">{{ reportAnnualYieldSummary.totalCount ? reportAnnualYieldSummary.actualCoverage + '%' : '—' }}</div></div>
+            <div class="yield-overview">
+              <span>平均每小時產值</span>
+              <strong>{{ reportAnnualYieldSummary.actualCount + reportAnnualYieldSummary.estimatedCount ? 'NT$ '+formatNumber(reportAnnualYieldSummary.average) : '尚無' }}</strong>
+              <p v-if="reportAnnualYieldSummary.totalCount">實際記錄 {{ reportAnnualYieldSummary.actualCount }} 筆 · 標準估算 {{ reportAnnualYieldSummary.estimatedCount }} 筆 · 未納入 {{ reportAnnualYieldSummary.missingCount }} 筆</p>
+              <p v-if="reportAnnualYieldSummary.missingCount">沒有工時的紀錄只排除在每小時產值之外，營業額照算。</p>
             </div>
-             <div v-if="reportAnnualYieldSummary.totalCount" class="border-t border-slate-100 px-4 py-3 sm:px-6 text-xs text-slate-600">
-               <p class="font-bold text-slate-800">工時怎麼算</p>
-               <p class="mt-1">實際記錄 {{ reportAnnualYieldSummary.actualCount }} 筆 · 標準估算 {{ reportAnnualYieldSummary.estimatedCount }} 筆 · 未納入 {{ reportAnnualYieldSummary.missingCount }} 筆</p>
-               <p v-if="reportAnnualYieldSummary.missingCount" class="mt-1">沒有工時的紀錄只排除在每小時產值之外，營業額照算。</p>
-             </div>
+            <div class="yield-switch" role="group" aria-label="服務排行">
+              <button v-for="mode in reportYieldSortOptions.slice(0,3)" :key="mode.value" type="button"
+                :aria-pressed="reportYieldSort===mode.value" @click="reportYieldSort=mode.value">{{ mode.label }}</button>
+            </div>
+            <div class="yield-tools">
+              <button type="button" aria-controls="yield-options" :aria-expanded="showYieldOptions" @click="showYieldOptions=!showYieldOptions">
+                {{ showYieldOptions ? '收合' : '篩選' }} · {{ reportYieldMinCount===1 ? '全部可計算服務' : '至少 '+reportYieldMinCount+' 筆有工時' }} {{ showYieldOptions?'⌃':'⌄' }}
+              </button>
+              <button type="button" @click="exportServiceYieldCSV" :disabled="!reportServiceYieldRows.length">匯出排行</button>
+            </div>
+            <div id="yield-options" v-if="showYieldOptions" class="yield-options">
+              <label>排行門檻
+                <select v-model.number="reportYieldMinCount" aria-label="排行最少有工時筆數">
+                  <option v-for="option in reportYieldMinCountOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+              </label>
+              <label>所有排序
+                <select v-model="reportYieldSort" aria-label="排行排序">
+                  <option v-for="option in reportYieldSortOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+              </label>
+              <p>門檻只篩選排行，不影響整期平均。按完整服務名稱分組，筆數和營收含同組未填工時的紀錄。時薪優先採用實際工時，沒填則用價目表標準工時，組合服務會合計各項時間。</p>
+            </div>
+            <p v-if="['duration_desc','coverage_desc'].includes(reportYieldSort)" class="yield-sort-note">依{{ yieldMetric.label }}由高到低</p>
              <details v-if="reportAnnualYieldSummary.missingStandardRows.length" class="report-missing-standard border-t border-slate-100 px-4 sm:px-6">
                <summary class="min-h-[44px] flex cursor-pointer items-center justify-between gap-2 text-xs font-black text-slate-700">
                  <span>{{ reportAnnualYieldSummary.missingStandardRows.length }} 種服務未配到標準工時</span>
@@ -3324,7 +3329,7 @@
                </ul>
                <button type="button" @click="openServiceConfigModal()" class="my-3 min-h-[44px] rounded-xl border border-slate-200 bg-white px-4 text-xs font-black text-slate-700">查看價目表</button>
              </details>
-             <div v-if="reportShowYieldDetails" class="report-yield-body p-4 sm:p-6">
+            <div class="yield-results">
                <div v-if="!reportAnnualYieldSummary.totalCount" class="momo-inline-empty">
                  此期間沒有可分析的服務紀錄。
                </div>
@@ -3332,51 +3337,37 @@
                  此期間的服務都還沒有可用工時。
               </div>
               <div v-else-if="reportServiceYieldRows.length === 0" class="momo-inline-empty">
-                沒有符合目前最低筆數的服務，請降低樣本門檻。
+                沒有符合目前最低筆數的服務。
+                <button type="button" class="underline min-h-[44px]" @click="reportYieldMinCount=1">顯示全部可計算服務</button>
               </div>
-              <div v-else class="report-yield-list space-y-2.5">
-                <div v-for="(item, idx) in reportServiceYieldRows" :key="'report-yield-' + item.serviceName" class="report-yield-row rounded-2xl border border-orange-100/70 bg-white px-3 py-3">
-                  <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
-                    <div class="min-w-0 flex-1">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <span class="report-yield-rank w-7 h-7 rounded-xl bg-slate-900 text-white text-xs font-black inline-flex items-center justify-center">{{ idx + 1 }}</span>
-                        <div class="text-sm font-black text-slate-800 truncate">{{ item.serviceName }}</div>
-                        <span class="px-2 py-0.5 rounded-full text-[9px] font-black"
-                              :class="item.confidenceTone === 'ok' ? 'bg-emerald-50 text-emerald-700' : item.confidenceTone === 'warn' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-500'">
-                          {{ item.confidenceLabel }}
-                        </span>
-                      </div>
-                      <div class="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] font-bold text-slate-500">
-                         <div><span class="text-slate-500">可計算</span> {{ item.timedCount }} / {{ item.count }} 筆</div>
-                        <div><span class="text-slate-400">總營收</span> NT$ {{ formatNumber(item.totalAmount) }}</div>
-                        <div><span class="text-slate-400">平均客單</span> NT$ {{ formatNumber(item.averageAmount) }}</div>
-                        <div><span class="text-slate-400">平均工時</span> {{ item.averageMinutes || 0 }} 分</div>
-                      </div>
-                      <div class="mt-1 grid grid-cols-1 sm:grid-cols-3 gap-1 text-[10px] font-bold text-slate-400">
-                        <div>實際 {{ formatHours(item.actualHours) }} hr · 標準 {{ formatHours(item.totalHours) }} hr</div>
-                        <div>標準差異 {{ formatMinuteDelta(item.durationDeltaMinutes) }}<span v-if="item.durationDeltaPercent !== null"> · {{ item.durationDeltaPercent > 0 ? '+' : '' }}{{ item.durationDeltaPercent }}%</span></div>
-                        <div>{{ item.timeBasisLabel }} · 可計算 {{ item.effectiveCoverage }}% · 實際 {{ item.actualCoverage }}%</div>
-                      </div>
-                    </div>
-                    <div class="report-yield-value lg:w-[190px] shrink-0 lg:text-right">
-                      <div class="text-2xl font-black text-slate-800">NT$ {{ formatNumber(item.yieldPerHour) }}</div>
-                      <div class="text-[10px] font-black text-slate-400">每小時產值</div>
-                      <span class="mt-1 inline-flex px-2 py-0.5 rounded-full text-[10px] font-black"
-                            :class="item.level === '高效' ? 'text-emerald-700 bg-emerald-50' : item.level === '穩定' ? 'text-sky-700 bg-sky-50' : 'text-amber-700 bg-amber-50'">
-                        {{ item.level }}
-                      </span>
-                    </div>
+              <div v-else class="yield-list" :key="yieldPeriod">
+                <details v-for="(item, idx) in reportServiceYieldRows" :key="item.serviceName" class="report-yield-row">
+                  <summary>
+                    <span class="yield-index">{{ String(idx+1).padStart(2,'0') }}</span>
+                    <span class="yield-name">{{ item.serviceName }}</span>
+                    <strong>{{ item.rankText }}</strong>
+                    <span class="yield-chevron" aria-hidden="true"></span>
+                    <span class="yield-meter" aria-hidden="true"><i :style="{width:item.rankWidth+'%'}"></i></span>
+                    <span class="yield-sub">
+                      <span v-if="yieldMetric.field!=='count'">{{ item.count }} 筆</span>
+                      <span v-if="yieldMetric.field!=='totalAmount'">營收 NT$ {{ formatNumber(item.totalAmount) }}</span>
+                      <span v-if="yieldMetric.field!=='yieldPerHour'">NT$ {{ formatNumber(item.yieldPerHour) }} / 時</span>
+                    </span>
+                  </summary>
+                  <div class="yield-facts">
+                    <span>平均工時 {{ item.averageMinutes }} 分</span>
+                    <span>平均客單 NT$ {{ formatNumber(item.averageAmount) }}</span>
+                    <span>實際每筆 {{ item.actualMatchedCount ? item.actualMinutesPerService+' 分' : '未記錄' }}</span>
+                    <span>標準每筆 {{ item.standardMatchedCount ? item.minutesPerService+' 分' : '未設定' }}</span>
+                    <span>實際記錄 {{ item.actualMatchedCount }} / {{ item.count }} 筆</span>
+                    <span>可計算 {{ item.timedCount }} / {{ item.count }} 筆</span>
+                    <span>每筆差異 {{ formatMinuteDelta(item.durationDeltaMinutes) }}<template v-if="item.durationDeltaPercent!==null">（{{ item.durationDeltaPercent>0?'+':'' }}{{ item.durationDeltaPercent }}%）</template></span>
+                    <span>{{ item.timeBasisLabel }} · {{ item.level }}</span>
                   </div>
-                  <div class="report-yield-bar h-1.5 rounded-full bg-slate-100 overflow-hidden mt-3">
-                    <div class="momo-revenue-bar h-full rounded-full bg-gradient-to-r from-macaron-peach-300 to-macaron-rose"
-                         :style="{ width: Math.min(100, (item.yieldPerHour / Math.max(1, reportServiceYieldRows[0]?.yieldPerHour || 2000)) * 100) + '%' }"></div>
-                  </div>
-                </div>
+                </details>
               </div>
             </div>
           </section>
-
-          <!-- One monthly trend chart -->
           <section v-if="reportViewMode === 'annual' && reportAnalysisTab === 'trend'" class="report-panel report-analysis-panel report-trend-panel momo-surface bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
             <div class="report-panel-header momo-section-header px-4 py-4 sm:px-6 flex items-center justify-between border-b border-slate-100">
               <div><h2 class="text-base sm:text-lg font-black text-slate-800">月度趨勢</h2><p class="text-[10px] font-bold text-slate-400 mt-0.5">營業額、支出與淨利</p></div>
@@ -4526,9 +4517,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.26-studio-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.26-studio-2"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.26-studio-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.26-studio-2"></script>
 </body>
 </html>
