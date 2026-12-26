@@ -10082,7 +10082,8 @@
       .momo-dashboard-page > * { grid-column: 1 / -1; min-width: 0; }
       .momo-dashboard-page > .momo-today-overview { grid-area: 1 / 1; }
       .momo-dashboard-page > .momo-primary-actions { grid-area: 2 / 1; }
-      .momo-dashboard-page > .studio-recent { grid-area: 1 / 2 / 3 / 3; }
+      .momo-dashboard-page > .studio-recent { grid-area: 1 / 2; }
+      .momo-dashboard-page > .home-trend { grid-area: 2 / 2; }
       body.momo-polish .momo-today-overview .momo-revenue-text { font-size: clamp(2rem, 3vw, 2.65rem); line-height: 1.25; }
     }
 
@@ -10333,6 +10334,8 @@ html { scroll-padding-block:86px 100px }
 #app.studio-dark :is(.studio-upload,.studio-solid,.studio-plus,.report-view-button.is-active,.momo-primary-actions button:first-child,button.bg-slate-900) { background:var(--ink)!important; color:var(--paper)!important }
 #app .fixed-dialog { margin:auto; width:min(460px,94vw); max-height:86dvh; overflow:auto; background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:20px; padding:18px }
 .fixed-dialog::backdrop { background:#0007 }
+.calendar-month-grid {display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+#app .calendar-month-grid button {background:var(--wash);border:1px solid var(--line);font-size:14px}
 #app .fixed-dialog .fixed-fields { grid-template-columns:repeat(2,minmax(0,1fr)) }
 .fixed-fields footer,.fixed-fields>button,.fixed-fields footer p { grid-column:1/-1 }
 #app .fixed-fields>button { color:var(--momo-warning-ink)!important; justify-self:start }
@@ -10343,6 +10346,14 @@ html { scroll-padding-block:86px 100px }
 .auto-costs>div { display:flex; align-items:center; gap:10px; margin-top:10px; color:var(--ink) }
 .auto-costs span { overflow-wrap:anywhere }
 .auto-costs strong { margin-left:auto; white-space:nowrap }
+.auto-costs .fixed-actions { display:flex; gap:4px; flex-shrink:0 }
+.auto-costs :is(.waive-fixed,.restore-fixed) { min-height:44px; padding:6px 8px; font-weight:600; color:var(--sub); white-space:nowrap }
+.auto-costs .restore-fixed { margin-left:auto }
+@media(max-width:639px){
+ #app .auto-costs>div { flex-wrap:wrap; gap:6px }
+ #app .auto-costs .edit-cost { flex:1; min-width:85px }
+ #app .auto-costs .fixed-actions { width:100%; justify-content:flex-end }
+}
 #app.studio-dark main .momo-expenses-page .expense-ledger-toolbar button:not(.studio-solid) { border-color:var(--line)!important; background:var(--wash)!important; color:var(--ink)!important }
 #app.studio-dark main .momo-expenses-page .expense-ledger .expense-ledger-toolbar,
 #app.studio-dark main .momo-expenses-page .expense-ledger .expense-ledger-toolbar .fixed-alert {background:var(--paper)!important;color:var(--ink)!important;border-color:var(--line)!important}
@@ -10355,7 +10366,7 @@ html { scroll-padding-block:86px 100px }
 @media(max-width:360px){.trend-controls output {font-size:12px;text-wrap:balance}}
 .auto-costs .edit-cost {min-height:42px;text-align:left;overflow-wrap:anywhere}
 #app main .momo-list-page input[type=search],#app main .momo-list-page input[type=text] {border-radius:12px!important;min-height:42px}
-#app .momo-toast-message {line-height:1.5;overflow-wrap:anywhere}
+#app .momo-toast-message {line-height:1.5;overflow-wrap:anywhere;white-space:pre-line}
 @media(max-width:767px){
  #app main .crm-filter-controls .crm-primary-filter-grid {display:flex!important;flex-wrap:nowrap!important;min-width:0;overflow-x:auto;gap:6px}
  #app main .crm-primary-filter-grid button {flex:none;min-height:42px}
@@ -10394,6 +10405,52 @@ html { scroll-padding-block:86px 100px }
 #app .daily-form-body .daily-form-actions {display:flex!important;align-items:center;gap:8px;padding-block:8px!important}
 #app .daily-form-actions .daily-form-continue {flex:1 0 49%;margin:0!important;padding:5px!important}
 #app .daily-form-actions .daily-form-primary {min-width:0;flex:1;min-height:44px}
+.topup-entry {display:grid;gap:14px;font-size:13px;font-weight:600}
+.topup-entry label {display:grid;gap:6px;min-width:0}
+#app .topup-entry :is(input,select) {width:100%;min-width:0;border:1px solid var(--line);padding:10px 12px;font-size:16px;min-height:46px;border-radius:12px;background:var(--wash);color:var(--ink)}
+.topup-choice {display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+#app .topup-choice button {min-height:44px;border:1px solid var(--line);font-size:15px}
+#app main .topup-entry .topup-choice button[aria-pressed=true] {color:var(--paper)!important;background:var(--ink)!important}
+.balance-pair {display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.topup-after {border-top:1px solid var(--line);padding:15px 0 6px}
+.topup-after strong {font-size:21px}
+.home-trend summary, .customer-operation-kpi-source summary {cursor:pointer;font-size:14px;font-weight:600;color:var(--ink)}
+.home-trend summary {padding:12px 16px}
+.home-trend .studio-trend {padding:0 16px 14px}
+#app main .day-stats {margin:0;padding:10px 0 0;border-bottom:none}
+#app main .day-stats b {white-space:nowrap}
+#app .quick-sheet i {display:grid;place-items:center;width:30px;height:30px;font:normal 20px system-ui;background:var(--wash);border-radius:9px}
+#app .quick-sheet .studio-list button {min-height:54px;gap:14px;font-weight:600;font-size:16px}
+#app .quick-sheet .studio-list button::after {content:'›';color:var(--sub)}
+#app .studio-list .topup-new {font-weight:600;border-top:1px solid var(--line)}
+#app.studio-dark main :is(.momo-page-subtitle,.momo-dialog-subtitle,.report-operations-metric>div:first-child,.momo-command-subtitle,.daily-form-label,.customer-operation-kpi-source,.studio-totals div,.studio-recent li button .mt-1) {color:var(--sub)!important;font-weight:500!important}
+#app.studio-dark main :is(.momo-home-card-header p,.customer-operation-kpi-card>div:nth-child(3),.orders-mobile-service-name,.day-stats,.trend-axis) {color:var(--sub)!important;font-weight:500!important}
+@media(max-width:1023px) {
+ #app dialog.studio-dialog.quick-sheet {margin:auto auto 0;width:min(100%,540px);border-radius:22px 22px 0 0!important;padding:6px 6px calc(env(safe-area-inset-bottom,0px) + 10px)}
+ #app .quick-sheet .studio-list {max-height:none}
+ #app .quick-sheet .studio-list button[data-selected=true]:not(:focus-visible) {background:transparent!important}
+ #app .quick-sheet .studio-line {border-bottom:1px solid var(--line)}
+ #app .quick-sheet .studio-line strong {font-size:17px}
+ #app main .customer-operation-kpi-card {padding:11px 13px!important;min-height:0!important}
+ #app main .customer-operation-kpi-card>div:nth-child(2) {font-size:clamp(16px,4.7vw,21px)!important;line-height:1.3;overflow-wrap:normal;word-break:normal;white-space:normal!important}
+}
+@media(min-width:640px) and (max-width:1023px){
+ #app main .crm-filter-controls .crm-primary-filter-grid {display:grid!important;grid-template-columns:repeat(6,minmax(0,1fr))!important;flex:1;max-width:none!important}
+}
+@media(max-width:639px) {
+ #app main .momo-today-overview>.px-4,#app main .momo-dashboard-page :is(.momo-today-overview-header,.momo-home-card-header) {padding:12px 15px!important}
+ #app main .momo-dashboard-page .momo-revenue-text {font-size:clamp(26px,7.3vw,34px)!important;line-height:1.24}
+ #app main .momo-dashboard-page .studio-recent li button {padding-block:10px!important}
+ #app main .studio-totals {display:flex;flex-wrap:wrap;gap:7px 12px}
+ #app main .studio-totals>div {flex:1 1 max-content}
+ #app main .studio-totals strong {font-size:clamp(14px,3.7vw,17px);white-space:nowrap;font-weight:650}
+ #app main .studio-totals>div:last-child strong {font-size:clamp(15px,4vw,18px)}
+ #app main .day-stats b {font-size:clamp(13px,3.7vw,16px)}
+ #app main .studio-recent button strong {white-space:nowrap;font-size:14px}
+ #app main :is(.inventory-overview-metric,.report-operations-metric,.orders-day-total,.expense-day-total) {text-wrap:balance;word-break:keep-all}
+ #app main .inventory-overview-metric {padding-inline:7px!important}
+ #app main .inventory-overview-metric .text-rose-400 {white-space:nowrap;font-size:11px!important}
+}
 #app .daily-form-body input[placeholder="現金金額"] {scroll-margin-bottom:110px}
 @media(max-width:767px){
  #app .auto-costs>div {flex-wrap:wrap;gap:6px}
@@ -10408,6 +10465,7 @@ html { scroll-padding-block:86px 100px }
  #app main .report-monthly-table td:nth-child(3) {text-align:right}
  #app main .report-monthly-table td:nth-child(5) {grid-column:1/-1;text-align:right}
  .report-monthly-table td[data-title]::before {content:attr(data-title) ' '}
+ .report-monthly-table td[data-title="淨利"]::before {display:block;font-size:12px;font-weight:600}
  .report-monthly-table td:nth-child(5)::before {content:'淨利率 '}
 }
 #app .restore-values {font-size:14px;line-height:1.5;padding:12px;margin-bottom:12px;border:1px solid var(--line);border-radius:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:left}

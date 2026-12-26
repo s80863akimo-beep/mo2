@@ -79,6 +79,26 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
       return a.missingFixed.length;
     },backup),0);
     assert.deepEqual(await state(phone),[54660,54660,54660,0]);
+    // Waivers travel only with the recurring settings. Never create an expense or change another month.
+    const ledger=page=>page.evaluate(()=>JSON.stringify([window.__MOMO_QA_APP__.orders,
+      window.__MOMO_QA_APP__.expenses,localStorage.getItem('momo_orders'),localStorage.getItem('momo_expenses')]));
+    const beforeWaiver=await ledger(phone);
+    await phone.evaluate(()=>{window.__MOMO_QA_APP__.activeTab='expenses';});
+    await phone.locator('.momo-expenses-page:not(.fade-enter-active) .auto-costs > button').click();
+    await phone.getByRole('button',{name:'本月免繳',exact:true}).click();
+    await phone.locator('.restore-fixed').waitFor();
+    assert.deepEqual(await state(phone),[42660,42660,42660,0]);
+    assert.equal(await ledger(phone),beforeWaiver);
+    assert.deepEqual(await phone.evaluate(()=>window.__MOMO_QA_APP__.buildBackupData().momo_fixedSettings.rules[0].waivedMonths),['2026-12']);
+    await desktop.evaluate(async()=>{const a=window.__MOMO_QA_APP__;await a.requestFixed();});
+    assert.deepEqual(await state(desktop),await state(phone));
+    await desktop.locator('.auto-costs > button').click();
+    await desktop.locator('.restore-fixed').click();
+    await desktop.locator('.waive-fixed').waitFor();
+    assert.deepEqual(await state(desktop),[54660,54660,54660,0]);
+    await phone.evaluate(async()=>{const a=window.__MOMO_QA_APP__;await a.requestFixed();});
+    assert.deepEqual(await state(phone),await state(desktop));
+    assert.equal(await ledger(phone),beforeWaiver);
     for(const page of [phone,desktop]){
       const result=await page.evaluate(async()=>{
         const a=window.__MOMO_QA_APP__,files=[];
@@ -107,10 +127,36 @@ const engine=require('playwright-core')[process.env.MOMO_BROWSER||'chromium'];
       await page.waitForFunction(()=>!window.__MOMO_QA_APP__.fixedBusy);
       await page.evaluate(async()=>{const a=window.__MOMO_QA_APP__;await a.requestFixed();a.selectedMonth='12';a.activeTab='expenses';a.expenseSearchQuery='';});
       await page.waitForFunction(()=>window.__MOMO_QA_APP__.currentFixedRules[0]?.amount===12000);
-      await page.locator('.momo-expenses-page:not(.fade-enter-active) .auto-costs > button').click();
+      await page.locator('.momo-expenses-page:not(.fade-enter-active) .auto-costs > button[aria-expanded=true]').waitFor();
       await page.locator('.pay-fixed').first().click();
       await page.locator('.payment-choice select').waitFor();
-      await page.locator('input[type=number]:visible').first().fill('11900');
+      const amount=page.locator('.expense-form-sheet input[type=number]');
+      await amount.fill('0');
+      assert.equal(await amount.evaluate(el=>el.validity.rangeUnderflow),true);
+      await page.evaluate(async()=>{await window.__MOMO_QA_APP__.addExpense();});
+      assert.deepEqual(await state(page),[33780,33780,33780,0]);
+      await amount.fill('11900');
+      if(page===desktop) {
+        // Enter through regular +支出 (not 登記付款) and change a template after hand editing.
+        await page.evaluate(()=>{const a=window.__MOMO_QA_APP__;a.resetNewExpenseDraft();a.showExpenseForm=false;});
+        await page.locator('.expense-form-sheet').waitFor({state:'hidden'});
+        await page.getByRole('button',{name:'＋記支出',exact:true}).click();
+        const preset=text=>page.locator('.expense-form-template-card').filter({hasText:text}).click();
+        await preset('房租');
+        await preset('水電瓦斯');
+        const draft=()=>page.evaluate(()=>{const d=window.__MOMO_QA_APP__.newExpense;return [d.category,d.notes,d.amount,d.date]});
+        assert.deepEqual(await draft(),['水電費','水電費',null,'2026-12-20']);
+        await amount.fill('11900');
+        await page.locator('.expense-form-sheet input[type=date]').fill('2026-12-12');
+        await page.locator('.expense-form-sheet input[type=text]').fill('保留這段');
+        await preset('房租');
+        assert.deepEqual(await draft(),['房租','保留這段',11900,'2026-12-12']);
+        const link=page.locator('.payment-choice select');
+        assert.equal(await link.inputValue(),'');
+        await page.evaluate(async()=>{await window.__MOMO_QA_APP__.addExpense();});
+        assert.deepEqual(await state(page),[33780,33780,33780,0]);
+        await link.selectOption('fixed:'+saved.rules[0].id+':2026-12');
+      }
       await page.getByRole('button',{name:'新增支出',exact:true}).click();
       await page.locator('.payment-choice').waitFor({state:'hidden'});
       assert.deepEqual(await page.evaluate(()=>{const a=window.__MOMO_QA_APP__;return [a.expensesSummary.total,a.expenses.length,a.autoExpenses.length]}),[33680,1,1]);

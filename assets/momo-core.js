@@ -515,6 +515,8 @@
         if(used.has(id) || used.has("name:"+fingerprint)) continue;
         used.add(id); used.add("name:"+fingerprint);
         if(projection.rows.some(e=>e.id===id && e.date?.startsWith(month+'-'))) continue;
+        // A waiver only suppresses the estimate, never an actual payment or the next cycle.
+        if(Array.isArray(rule.waivedMonths) && rule.waivedMonths.includes(month)) continue;
         const matches=projection.rows.filter(e=>!String(e.id).startsWith("extra_exp_") && e.date?.startsWith(month+'-') &&
           (key(e.notes)===key(rule.name) || key(e.notes)===key('固定支出 · '+rule.name)));
         const duplicate=matches.some(e=>Number(e.amount)===rule.amount);
@@ -1316,6 +1318,7 @@
           !Array.isArray(fixed.rules) || fixed.rules.some(r=>
             !text(r?.id) || !text(r.name) || !text(r.category) || r.category==='薪資' ||
             !Number.isSafeInteger(r.amount) || r.amount<=0 || ![1,2,12].includes(r.every) ||
+            (r.waivedMonths!==undefined && (!Array.isArray(r.waivedMonths) || r.waivedMonths.some(m=>!month(m)))) ||
             !month(r.start) || !month(r.anchor) || (r.end!=='' && (!month(r.end) || r.end<r.start)))) {
         errors.push('固定支出設定不完整');
       }
@@ -1554,7 +1557,7 @@
     return preferredOrder.map(key => matches.find(item => item.key === key)).find(Boolean) || matches[0];
   }
 
-  function buildCrmServiceObservations(orders = [], todayDate = '') {
+  function buildCrmServiceObservations(orders = [], todayDate = '', customDays = 0) {
     const today = crmDateEpoch(todayDate) === null
       ? new Date().toISOString().slice(0, 10)
       : String(todayDate);
@@ -1568,7 +1571,7 @@
           grouped[cycle.key] = {
             key: cycle.key,
             label: cycle.label,
-            cycleDays: cycle.days,
+            cycleDays: Number.isSafeInteger(customDays) && customDays > 0 ? customDays : cycle.days,
             count: 0,
             totalSpent: 0,
             lastDate: '',

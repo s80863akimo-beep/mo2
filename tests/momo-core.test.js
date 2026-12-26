@@ -17,6 +17,12 @@ const MomoCore = require('../assets/momo-core.js');
   assert.equal(run([old],[{...manual,notes:'另租場地'}]).length,2);
   assert.equal(run([old,{...old,name:'改名'}]).length,1);
   assert.equal(run([old,{...old,id:'b',name:'另一間'}]).length,2);
+  const waived={...base,waivedMonths:['2026-12']};
+  assert.deepEqual(run([waived]).map(e=>e.date),run([base]).slice(1).map(e=>e.date));
+  const paid={...manual,id:'fixed:rent:2026-12',amount:9800};
+  assert.deepEqual(run([waived],[paid])[0],paid);
+  assert.deepEqual(run([old],[paid]),[paid]);
+  assert.equal(run([old],[{...manual,id:'extra_exp_test'}]).length,2);
 }
 
 {
@@ -666,6 +672,15 @@ function emptyBackup(overrides = {}) {
   const result = validateAndNormalizeBackupPayload(backup, { currentSchemaVersion: 2 });
 
   assert.equal(result.ok, true);
+  const fixedBackup = override => validateAndNormalizeBackupPayload({
+    ...backup, momo_fixedSettings:{ owner_id:'owner',revision:1,rules:[{
+      id:'rent',name:'租金',category:'房租',amount:12000,start:'2026-12',end:'',anchor:'2026-12',every:1,...override
+    }] }
+  }, { currentSchemaVersion:2 });
+  assert.equal(fixedBackup({}).ok,true);
+  assert.deepEqual(fixedBackup({waivedMonths:['2026-12']}).data.momo_fixedSettings.rules[0].waivedMonths,['2026-12']);
+  assert.equal(fixedBackup({waivedMonths:['2026-13']}).ok,false);
+  assert.equal(fixedBackup({waivedMonths:'2026-12'}).ok,false);
   assert.equal(result.servicesIncluded, true);
   assert.notEqual(result.data, backup);
   backup.momo_orders[0].amount = 9999;

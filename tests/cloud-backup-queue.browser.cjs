@@ -105,7 +105,10 @@ async function wireFixture(page) {
     assert.deepEqual(result,{ok:true,pending:null,status:'synced',busy:false,backup:'queued',uploads:1,posts:0,same:true});
     assert.deepEqual(Object.keys(job).sort(),['attempts','dueAt','id','kind','owner']);
     assert.equal(job.kind,'auto');
-    await page.getByText(/^已同步 ·/).first().waitFor();
+    const overview=page.locator('.safety-overview-panel');
+    await overview.getByText('雲端已同步',{exact:true}).waitFor();
+    const syncedAt=await page.evaluate(()=>{const a=window.__MOMO_QA_APP__;return a.formatDateTime(a.cloudLastSync)});
+    assert.equal(await overview.locator('dl > div').filter({hasText:'上次雲端同步成功'}).locator('dd').innerText(),syncedAt);
     await page.clock.fastForward(3000);
     await page.waitForFunction(()=>window.__MOMO_QA_APP__.backupStatus==='retrying');
     await page.getByText('雲端備份將自動重試',{exact:true}).first().waitFor();

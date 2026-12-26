@@ -55,6 +55,10 @@ const legacyLedger = [
       const homeDays=page.locator('.day-stats');
       await homeDays.getByText('8 天',{exact:true}).waitFor();
       assert.deepEqual(await homeDays.locator('b').allTextContents(),['1 天','8 天','NT$ 600']);
+      const trend=page.locator('.home-trend');
+      assert.equal(await trend.getAttribute('open'),null);
+      await trend.locator('summary').click();
+      await trend.evaluate(node=>node.scrollIntoView({block:'center',behavior:'instant'}));
       const chartOutput=page.locator('.trend-controls output');
       const points=await page.locator('.studio-bars i').evaluateAll(bars=>bars.map(bar=>bar.getBoundingClientRect().left+bar.offsetWidth/2));
       const plot=await page.locator('.studio-bars').boundingBox();
@@ -97,7 +101,8 @@ const legacyLedger = [
         await page.getByRole('button',{name:'展開側欄'}).click();
       }
       await page.getByRole('button',{name:'快速新增',exact:true}).click();
-      await page.locator('dialog').getByText('儲值',{exact:true}).click();
+      assert.equal(await page.locator('dialog input:visible').count(),width>=1024?1:0);
+      await page.locator('dialog').getByText('顧客儲值',{exact:true}).click();
       await page.locator('dialog input[placeholder="輸入名稱篩選"]').waitFor();
       await page.keyboard.press('Escape');
       await page.locator('dialog').waitFor({state:'hidden'});
@@ -125,7 +130,7 @@ const legacyLedger = [
       await home.getByRole('heading', { name: '工作室近況' }).waitFor();
       await home.getByText('本月服務營業額').waitFor();
       await home.getByRole('heading', { name: '最近 3 筆入帳' }).waitFor();
-      const daily = home.locator('details');
+      const daily = home.locator('details.momo-daily-home');
       assert.equal(await daily.getAttribute('open'), null);
       await daily.locator('summary').click();
       assert.notEqual(await daily.getAttribute('open'), null);
@@ -155,6 +160,8 @@ const legacyLedger = [
       await page.locator('.report-annual-panel .day-panel summary').click();
       await page.locator('.report-annual-panel .day-row').first().waitFor();
       assert.equal(await page.locator('.report-yield-panel').count(),0);
+      await checkReportScopes(page, width);
+      assert.deepEqual(await page.evaluate(()=>[localStorage.momo_orders,localStorage.momo_expenses]),beforeStudio);
       const originalYieldStorage = await page.evaluate(() => [localStorage.getItem('momo_orders'),localStorage.getItem('momo_servicesConfig')]);
       await page.evaluate(() => {
         const app = window.__MOMO_QA_APP__;
@@ -504,8 +511,103 @@ const legacyLedger = [
       assert.equal(await page.evaluate(() => localStorage.getItem('momo_restore_in_progress')),null);
       assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('momo_cloud_restore_pending')).source),'json_import_restore');
       assert.deepEqual(await page.evaluate(() => window.__MOMO_QA_APP__.crmList.map(c => [c.name,c.count,c.totalSpent])), [['備份測試',3,1000]]);
+      await verifyTopup(page);
       await ctx.close();
-      console.log('Optional closeout passed at width', width);
+      console.log('Optional closeout and topup passed at width', width);
     }
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });
+
+async function verifyTopup(page) {
+  await page.evaluate(()=>{
+    const app=window.__MOMO_QA_APP__;
+    const day=app.operatingToday;
+    const payment={customerId:'acct',customerName:'測試儲值',date:day};
+    Object.assign(app,{activeTab:'dashboard',selectedYear:day.slice(0,4),selectedMonth:day.slice(5,7),
+      customers:[{id:'acct',name:'測試儲值'}],prepaidLedger:[],cloudRestorePending:null,
+      orders:[{...payment,id:'first',serviceName:'儲值進帳',paymentMethod:'儲值進帳',topupChannel:'現金',amount:1500},
+        {...payment,id:'cut',serviceName:'剪髮',paymentMethod:'現金',amount:600}]});
+    app.reconcilePrepaidLedger();
+    window.topupOriginal=JSON.stringify(app.orders);
+  });
+  await page.getByRole('button',{name:'快速新增',exact:true}).click();
+  await page.locator('.quick-sheet').getByText('顧客儲值',{exact:true}).click();
+  await page.locator('.studio-list').getByText('測試儲值',{exact:true}).click();
+  const form=page.locator('.daily-form-dialog');
+  await form.getByText('NT$ 1,500',{exact:true}).first().waitFor();
+  assert.equal(await form.getByPlaceholder('如: 洗+剪').count(),0);
+  await form.getByPlaceholder('輸入儲值金額').fill('3000');
+  await form.getByRole('button',{name:'轉帳',exact:true}).click();
+  await form.getByText('NT$ 4,500',{exact:true}).waitFor();
+  await form.getByRole('button',{name:'確認儲值'}).click();
+  await form.waitFor({state:'hidden',timeout:6000});
+  assert.deepEqual(await page.evaluate(()=>{
+    const a=window.__MOMO_QA_APP__;
+    const added=a.orders.at(-1);
+    return [added.paymentMethod,added.topupChannel,a.prepaidTotalsByCustomer.acct.balance,
+      a.monthlySettlementSummary.serviceRevenue,JSON.stringify(a.orders.slice(0,-1))===window.topupOriginal];
+  }),['儲值進帳','轉帳',4500,600,true]);
+}
+
+async function checkReportScopes(page, width) {
+  const result = await page.evaluate(() => {
+    const app = window.__MOMO_QA_APP__;
+    const saved = Object.fromEntries(['orders','expenses','customers','syncReport','backupStatus','selectedMonth',
+      'operatingToday','downloadSectionedCSV','recordOperation','crmFormulas','showToast'].map(key=>[key,app[key]]));
+    try {
+      const order = saved.orders[0], expense = saved.expenses[0];
+      app.operatingToday = '2026-07-20';
+      app.selectedMonth = '07';
+      app.orders = [order, {...order,id:'same',date:'2025-07-02'}, {...order,id:'later',date:'2025-07-21'}];
+      app.expenses = [expense, {...expense,id:'prev',date:'2025-07-02'}, {...expense,id:'after',date:'2025-09-01'}];
+      const {revenue,expenses} = app.reportComparisons;
+      app.syncReport = {period:'2026-11',issues:[
+        {type:'invalid_amount',date:'2026-11-15',message:'其他月'},
+        {type:'unmatched_service_config',date:'2026-11-15',serviceName:'其他月份服務'}
+      ]};
+      app.backupStatus = 'error';
+      const clean = app.monthlyReportCompleteness.ready;
+      app.syncReport.issues.push({type:'invalid_amount',date:'2026-07-10',message:'當月金額異常'});
+      const issueCount = app.monthlyReportCompleteness.issueCount;
+      app.syncReport.issues.push({type:'unmatched_service_config',date:'2026-07-01',serviceName:'其他月份服務'});
+      const withPricing = app.monthlyReportCompleteness.issueCount;
+      app.orders.push({...order,id:'last-month',date:'2026-06-10',amount:300});
+      let rows;
+      app.downloadSectionedCSV = (_,sections)=>{rows = Object.fromEntries(sections[0].rows);};
+      app.recordOperation = app.showToast = () => {};
+      app.exportMonthlySettlementReport();
+      app.customers = [{id:'perm',name:'燙髮測試'}];
+      app.orders = ['2025-08-01','2025-12-01','2026-04-11'].map((date,i)=>({
+        ...order,id:'perm'+i,date,customerName:'燙髮測試',customerId:'perm',amount:4000,serviceName:'燙髮'
+      }));
+      const customer = app.crmList[0];
+      const risk = app.crmReturnMatrix.find(cell=>cell.key==='attention').count;
+      app.crmFormulas = {perm:{followupDays:200}};
+      app.operatingToday='2026-10-20';
+      return [revenue, expenses, clean, issueCount, withPricing, rows['服務筆數比較'], rows['平均客單比較'],
+        customer.daysSinceLastVisit, customer.returnGroup, risk, app.crmList[0].returnGroup,app.crmList[0].serviceObservations[0].group];
+    } finally {Object.assign(app,saved);}
+  });
+  assert.deepEqual(result.slice(0,5), [0,0,true,1,2]);
+  assert.match(result[5], / 0%$/);
+  assert.match(result[6], / 100%$/);
+  assert.deepEqual(result.slice(7),[100,'upcoming',0,'upcoming','upcoming']);
+  await page.evaluate(()=>void Object.assign(window.__MOMO_QA_APP__,{
+    reportAnalysisTab:'monthly', ordersSearchQuery:'其他人',ordersFilterCategory:'染髮',ordersFilterPayment:'轉帳'
+  }));
+  const july = page.locator('.report-monthly-table tbody tr').filter({hasText:'7月'}).first();
+  await july.waitFor();
+  if (width < 640) {
+    const net = july.locator('td:nth-child(4)');
+    assert.equal(await net.getAttribute('data-title'),'淨利');
+    assert.notEqual(await net.evaluate(e=>getComputedStyle(e,'::before').content),'none');
+  }
+  await july.click();
+  await page.locator('.momo-orders-page').waitFor();
+  assert.deepEqual(await page.evaluate(()=>{
+    const a=window.__MOMO_QA_APP__;
+    return [a.selectedMonth,a.ordersFilterActive,a.filteredOrders.length];
+  }),['07',false,1]);
+  await page.evaluate(()=>void Object.assign(window.__MOMO_QA_APP__,{activeTab:'report',reportAnalysisTab:'trend'}));
+  await page.locator('.report-annual-panel').waitFor();
+}
