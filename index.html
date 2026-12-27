@@ -4096,7 +4096,7 @@
     </transition>
 
     <div v-if="isStandalone && (expandedCrmCustomerName || flowBack?.tab===activeTab) && !showMobileAddOrderForm && !showExpenseForm && !showInventoryForm && !showMobileMorePages && !showMobileTools && !showCloseoutSheet && !showServiceConfigModal" class="ios-edge" :class="{'profile-edge':expandedCrmCustomerName}" aria-hidden="true"></div>
-    <button v-if="numericEntry" type="button" class="keyboard-done" @pointerdown.prevent @click="finishNumeric">完成</button>
+    <button v-if="numericEntry" type="button" class="keyboard-done" @pointerdown.prevent @pointerup="finishNumeric" @click="finishNumeric">完成</button>
     <button v-if="flowBack && flowBack.tab===activeTab && !expandedCrmCustomerName && !showMobileAddOrderForm && !showExpenseForm && !showInventoryForm" class="flow-back" @click="returnFlow">‹ {{ flowBack.label }}</button>
     <dialog v-if="flowActions.length" ref="flowMenu" @close="flowActions=[]" aria-label="快捷操作" class="studio-dialog flow-menu" @click.self="$refs.flowMenu.close()">
       <div><button v-for="action in flowActions" :key="action" @click="runFlow(action)" :disabled="action==='抓行事曆' && (syncing || !!manualUpload || !online)">{{ action }}</button>

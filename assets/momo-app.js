@@ -431,6 +431,7 @@
             if(!panel||panel.closest('.momo-confirm-overlay')||panel.matches('.momo-dialog--auth')||panel.querySelector('.cloud-conflict-header,.cloud-restore-header'))return;
             const close=panel.querySelector('.momo-dialog-close,.momo-settings-close,.studio-line button,.service-config-header button[aria-label]');
             if(!close)return;
+            if(e.pointerType==='mouse')e.preventDefault();
             this._touchFlow={panel,close,bar,id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,
               height:panel.offsetHeight,shade:panel.matches('dialog')?null:panel.parentElement};
             bar.setPointerCapture?.(e.pointerId);

@@ -10847,7 +10847,7 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
 @media(max-width:767px){
  #app dialog.flow-menu{position:fixed;inset:auto;margin:0;width:min(244px,90vw);max-height:72dvh;overflow:auto}
  #app .ios-search-back{min-height:44px;font-size:13px;color:var(--accent)!important}
- #app :is(.ios-sheet-handle,.momo-dialog-header,.momo-settings-header,.momo-more-header,.quick-sheet .studio-line){touch-action:none;user-select:none}
+ #app :is(.ios-sheet-handle,.momo-dialog-header,.momo-settings-header,.momo-more-header,.quick-sheet .studio-line){touch-action:none;-webkit-user-select:none;user-select:none}
  #app main>.momo-crm-page:has(.crm-customer-card--expanded){opacity:1!important;transition:none!important;transform:none!important}
  #app :is(.momo-app-header,.mobile-primary-nav):has(~ main .crm-customer-card--expanded){visibility:hidden}
 }
@@ -10858,7 +10858,7 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
  #app .profile-edge{z-index:101}
  #app:has(.momo-dialog-overlay) .ios-edge{display:none}
  #app :is(.orders-mobile-card,.expense-mobile-card,.inventory-mobile-item,.crm-customer-card:not(.crm-customer-card--expanded)){position:relative}
- #app button[data-swipe]{touch-action:pan-y;scroll-margin:84px 0 96px;user-select:none}
+ #app button[data-swipe]{touch-action:pan-y;scroll-margin:84px 0 96px;-webkit-user-select:none;user-select:none}
  #app main .swipe-actions{position:absolute;right:0;top:0;display:flex;width:140px;height:64px;z-index:1;background:var(--paper)!important}
  #app main .swipe-actions button{flex:1;border-radius:10px;background:var(--tint)!important;color:var(--accent)!important;font-size:14px;font-weight:600}
  #app main .swipe-actions button:last-child{background:var(--ink)!important;color:var(--paper)!important}
@@ -10869,6 +10869,7 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
  #app button[data-swipe]:active{background-color:var(--tint)!important;scale:1}
  #app button:active:not(:disabled):not([data-swipe]){scale:.975;transform:none!important}
  #app .ios-sheet.ios-tall{max-height:calc(99dvh - env(safe-area-inset-top))!important;height:calc(99dvh - env(safe-area-inset-top))!important}
+ #app .ios-sheet.ios-tall .momo-dialog-body{flex:1}
  #app .momo-settings-sheet:not(.ios-tall){max-height:72dvh!important}
  #app .momo-form-dialog:has([data-entry]):not(.ios-tall){max-height:min(94dvh,780px)!important}
  #app:not(.typing) .ios-sheet.ios-half:not(.ios-tall){max-height:62dvh!important}
