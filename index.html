@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.27-studio-2">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.27-flow-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.27-studio-2"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.27-flow-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.27-studio-2">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.27-flow-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -43,7 +43,7 @@
         </div>
         <input v-if="studioMode!=='快速新增' || desktopListLayout" ref="studioInput" v-model="studioQuery" aria-label="搜尋項目" autocomplete="off"
           :placeholder="studioMode==='搜尋'?'顧客、服務、Order ID、支出、庫存或頁面':'輸入名稱篩選'"
-          @input="changeSearchPage(-1)" @keydown.down.prevent="studioMove(1)" @keydown.up.prevent="studioMove(-1)" @keydown.enter.prevent="studioPick(studioResults[studioIndex])">
+          @input="changeSearchPage(-1)" @keydown.down.prevent="studioMove(1)" @keydown.up.prevent="studioMove(-1)" @keydown.enter="studioEnter">
         <div v-if="studioQuery.trim() || studioMode==='儲值'" class="result-tools">
           <small role="status">共 {{ searchMatches.length }} 筆</small>
           <button v-if="searchPage<0 && searchMatches.length>studioResults.length" @click="changeSearchPage(0)">查看全部</button>
@@ -129,7 +129,7 @@
           <button class="studio-find" aria-label="全域搜尋" @click="openStudio('搜尋')"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
         </div>
         <div class="mobile-header-controls">
-          <div class="momo-header-pill mobile-month-selector flex items-center px-0.5">
+          <div @click.capture="blockFlowClick" @pointerdown="startFlow($event,'month')" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" class="momo-header-pill mobile-month-selector flex items-center px-0.5">
             <button type="button" @click="shiftMonth(-1)" class="mobile-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '上一年' : '上一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
             <button type="button" @click="openPeriodPicker" class="mobile-month-label flex-1 text-xs font-black whitespace-nowrap" title="選擇年月">
               {{ annualNavigation || selectedMonth === 'All' ? selectedYear + ' 全年' : selectedYear + '/' + selectedMonth }}
@@ -1341,7 +1341,7 @@
                  @click="requestCloseOrderForm">
             <div class="momo-dialog momo-dialog--md momo-form-dialog daily-form-dialog ios-sheet bg-white w-full max-w-xl rounded-t-3xl lg:rounded-4xl border border-orange-50 macaron-shadow-lg safe-pb"
                  @click.stop>
-              <div class="ios-sheet-handle lg:hidden"></div>
+              <div @pointerdown="startFlow($event,'sheet')" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" class="ios-sheet-handle lg:hidden"></div>
               <div class="momo-dialog-header momo-form-header daily-form-header">
                 <div>
                   <div class="flex flex-wrap items-center gap-2"><h3 class="font-black text-slate-800 text-lg">{{ isTopupForm ? '新增儲值' : '新增業績' }}</h3><span v-if="newOrderDraftDirty" class="momo-dialog-state-badge is-dirty">未儲存</span></div>
@@ -1349,7 +1349,7 @@
                 </div>
                 <button type="button" @click="requestCloseOrderForm" class="momo-dialog-close" :aria-label="isTopupForm?'關閉新增儲值':'關閉新增業績'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
               </div>
-              <form @submit.prevent="addOrder" class="momo-dialog-body momo-dialog-form momo-form-body daily-form-body space-y-4">
+              <form @vue:mounted="v=>focusEntry(v.el,'order')" data-entry="Order" @submit.prevent="addOrder" class="momo-dialog-body momo-dialog-form momo-form-body daily-form-body space-y-4">
                 <div class="daily-form-field">
                   <label class="daily-form-label block text-[11px] font-black text-slate-400 mb-1">日期</label>
                   <input type="date" v-model="newOrder.date" :max="todayDate" required
@@ -1592,7 +1592,7 @@
                     </thead>
                     <tbody class="divide-y divide-orange-50/50 text-sm font-semibold text-slate-700">
                       <template v-for="order in group.orders" :key="order.id">
-                        <tr :data-review-target="locatedOrder?.id===order.id && ordersSearchQuery===locatedOrder.label" @click="toggleOrderEditor(order.id)" class="orders-table-row hover:bg-orange-50/30 cursor-pointer transition-colors">
+                        <tr :data-review-target="locatedOrder?.id===order.id && ordersSearchQuery===locatedOrder.label" @click="toggleOrderEditor(order.id)" :data-flow-id="order.id" :data-dirty="!!orderEditDrafts[order.id] && orderDraftHasChanges(order)" class="orders-table-row hover:bg-orange-50/30 cursor-pointer transition-colors">
                           <td class="py-3 px-3 font-extrabold">{{ order.customerName }}</td>
                           <td class="py-3 px-2 text-xs text-slate-400">{{ order.gender }}</td>
                           <td class="py-3 px-3">
@@ -1652,7 +1652,7 @@
                                 </div>
                               </div>
                               <button @click.stop="cancelOrderDraft(order)" class="col-span-2 min-h-[40px] rounded-xl bg-white border border-slate-200 text-slate-500 text-xs font-black jelly-btn">取消修正</button>
-                              <button @click.stop="saveOrderDraft(order)" :disabled="!orderDraftHasChanges(order)" class="col-span-2 min-h-[40px] rounded-xl bg-slate-900 text-white text-xs font-black jelly-btn disabled:opacity-30">{{ isDateLocked(order.date) ? '建立更正單' : '儲存修正' }}</button>
+                              <button @click.stop="commitEdit('Order',order)" :disabled="savingRow!==null || !orderDraftHasChanges(order)" class="col-span-2 min-h-[40px] rounded-xl bg-slate-900 text-white text-xs font-black jelly-btn disabled:opacity-30">{{ isDateLocked(order.date) ? '建立更正單' : '儲存修正' }}</button>
                               <button @click.stop="deleteOrder(order.id)" class="col-span-2 min-h-[40px] rounded-xl bg-rose-50 border border-rose-100 text-rose-500 text-xs font-black jelly-btn">刪除此筆</button>
                             </div>
                           </td>
@@ -1665,7 +1665,7 @@
                 <!-- Mobile Card List (Visible on mobile/tablet) -->
                 <div v-else-if="!collapsedOrderDates[group.date]" class="orders-mobile-list space-y-1.5">
                   <div v-for="order in group.orders" :key="order.id" class="orders-mobile-card bg-white rounded-xl border border-slate-100 overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
-                    <button :data-review-target="locatedOrder?.id===order.id && ordersSearchQuery===locatedOrder.label" type="button" @click="toggleOrderEditor(order.id)" :aria-expanded="expandedOrderId === order.id" class="orders-mobile-button w-full px-3 py-2.5 text-left">
+                    <button :data-review-target="locatedOrder?.id===order.id && ordersSearchQuery===locatedOrder.label" type="button" @click="toggleOrderEditor(order.id)" :aria-expanded="expandedOrderId === order.id" :data-flow-id="order.id" :data-dirty="!!orderEditDrafts[order.id] && orderDraftHasChanges(order)" class="orders-mobile-button w-full px-3 py-2.5 text-left">
                       <div class="orders-mobile-summary-row">
                         <div class="orders-mobile-main min-w-0">
                           <div class="orders-mobile-customer truncate">{{ order.customerName }}</div>
@@ -1699,7 +1699,7 @@
                         </span>
                       </div>
                     </button>
-                    <div v-if="expandedOrderId === order.id" class="orders-mobile-editor p-3.5 pt-0 border-t border-slate-100 bg-slate-50/60 space-y-3">
+                    <div v-if="expandedOrderId === order.id" @vue:mounted="v=>revealEditor(v.el)" class="orders-mobile-editor p-3.5 pt-0 border-t border-slate-100 bg-slate-50/60 space-y-3">
                       <div class="grid grid-cols-3 gap-2 pt-3">
                         <div class="col-span-3 rounded-xl px-3 py-2 text-[11px] font-black" :class="orderDraftHasChanges(order) ? 'bg-amber-50 text-amber-700 border border-amber-100' : 'bg-slate-50 text-slate-400 border border-slate-100'">
                           {{ orderDraftNotice(order) }}
@@ -1726,7 +1726,7 @@
                       </div>
                       <div class="grid grid-cols-2 gap-2">
                         <button @click.stop="cancelOrderDraft(order)" class="min-h-[42px] rounded-xl bg-white border border-slate-200 text-slate-500 text-xs font-black jelly-btn">取消修正</button>
-                        <button @click.stop="saveOrderDraft(order)" :disabled="!orderDraftHasChanges(order)" class="min-h-[42px] rounded-xl text-xs font-black jelly-btn disabled:opacity-40" :class="orderDraftHasChanges(order) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'">{{ isDateLocked(order.date) ? '建立更正單' : '儲存修正' }}</button>
+                        <button @click.stop="commitEdit('Order',order)" :disabled="savingRow!==null || !orderDraftHasChanges(order)" class="min-h-[42px] rounded-xl text-xs font-black jelly-btn disabled:opacity-40" :class="orderDraftHasChanges(order) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'">{{ isDateLocked(order.date) ? '建立更正單' : '儲存修正' }}</button>
                       </div>
                       <button @click="deleteOrder(order.id)" class="w-full min-h-[42px] rounded-xl bg-rose-50 border border-rose-100 text-rose-500 text-xs font-black jelly-btn">刪除此筆業績</button>
                     </div>
@@ -1807,7 +1807,7 @@
                  @click="requestCloseExpenseForm">
             <div class="momo-dialog momo-dialog--md momo-form-dialog daily-form-dialog expense-form-sheet ios-sheet bg-white w-full max-w-xl rounded-t-3xl lg:rounded-4xl border border-orange-50 macaron-shadow-lg safe-pb"
                  @click.stop>
-              <div class="ios-sheet-handle lg:hidden"></div>
+              <div @pointerdown="startFlow($event,'sheet')" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" class="ios-sheet-handle lg:hidden"></div>
               <div class="momo-dialog-header momo-form-header daily-form-header">
                 <div>
                   <div class="flex flex-wrap items-center gap-2"><h3 class="font-black text-slate-800 text-lg">新增支出</h3><span v-if="newExpenseDraftDirty" class="momo-dialog-state-badge is-dirty">未儲存</span></div>
@@ -1816,7 +1816,7 @@
                 <button type="button" @click="requestCloseExpenseForm" class="momo-dialog-close" aria-label="關閉新增支出"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
               </div>
 
-              <form @submit.prevent="addExpense" class="momo-dialog-body momo-dialog-scroll momo-form-body daily-form-body space-y-4">
+              <form @vue:mounted="v=>focusEntry(v.el,'expense')" data-entry="Expense" @submit.prevent="addExpense" class="momo-dialog-body momo-dialog-scroll momo-form-body daily-form-body space-y-4">
 
                 <div v-if="expensePresetDefaults" class="expense-form-templates rounded-2xl border border-slate-200 bg-slate-50/60 p-3">
                   <div class="flex items-center justify-between mb-2">
@@ -1825,7 +1825,7 @@
                   </div>
                   <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     <button v-for="template in expenseTemplateCards" :key="'form-template-' + template.label" type="button"
-                            @click="applyExpensePreset(template, { openForm: false })"
+                            @click="applyExpensePreset(template, { openForm: false }); $event.currentTarget.closest('form').querySelector('input[type=number]').focus()"
                             class="expense-form-template-card expense-category-tone min-h-[54px] rounded-xl bg-white border border-slate-200 px-2.5 py-2 text-left"
                             :class="'is-' + getExpenseCategoryInfo(template.category).key">
                       <span class="expense-form-template-icon">
@@ -2053,7 +2053,7 @@
                     <thead><tr class="bg-orange-50/40 text-[10px] font-black text-slate-400"><th class="px-4 py-2 w-[140px]">分類</th><th class="px-4 py-2">備註</th><th class="px-4 py-2 w-[150px] text-right">金額</th><th class="w-12"></th></tr></thead>
                     <tbody class="divide-y divide-orange-50">
                       <template v-for="expense in group.expenses" :key="expense.id">
-                        <tr :data-review-target="expenseMatch?.id===expense.id" :data-expense-match="expenseMatch?.id===expense.id" @click="!(expense.accruedSalary || expense.accruedFixed) && toggleExpenseEditor(expense.id)" class="expense-table-row cursor-pointer hover:bg-orange-50/30">
+                        <tr :data-review-target="expenseMatch?.id===expense.id" :data-expense-match="expenseMatch?.id===expense.id" @click="!(expense.accruedSalary || expense.accruedFixed) && toggleExpenseEditor(expense.id)" :data-flow-id="expense.id" :data-dirty="!!expenseEditDrafts[expense.id] && expenseDraftHasChanges(expense)" class="expense-table-row cursor-pointer hover:bg-orange-50/30">
                           <td class="px-4 py-3">
                             <span class="expense-category-badge expense-category-tone" :class="'is-' + getExpenseCategoryInfo(expense.category).key">
                               <svg class="expense-category-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use :href="'#expense-category-' + getExpenseCategoryInfo(expense.category).key"></use></svg>
@@ -2081,7 +2081,7 @@
                               <label class="col-span-3 text-[10px] font-black text-slate-400">付款來源<select v-model="expenseEditDraft(expense).paymentMethod" class="mt-1 w-full bg-white border border-orange-100 rounded-xl px-3 py-2 text-sm font-bold"><option value="現金">現金（抽屜）</option><option value="非現金">轉帳／其他</option></select></label>
                               <label class="col-span-3 text-[10px] font-black text-slate-400">備註<input type="text" v-model="expenseEditDraft(expense).notes" class="mt-1 w-full bg-white border border-orange-100 rounded-xl px-3 py-2 text-sm font-semibold"></label>
                               <button @click.stop="cancelExpenseDraft(expense)" class="min-h-[40px] rounded-xl bg-white border border-slate-200 text-slate-500 text-xs font-black">取消</button>
-                              <button @click.stop="saveExpenseDraft(expense)" :disabled="!expenseDraftHasChanges(expense)" class="min-h-[40px] rounded-xl text-xs font-black disabled:opacity-40" :class="expenseDraftHasChanges(expense) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'">儲存</button>
+                              <button @click.stop="commitEdit('Expense',expense)" :disabled="savingRow!==null || !expenseDraftHasChanges(expense)" class="min-h-[40px] rounded-xl text-xs font-black disabled:opacity-40" :class="expenseDraftHasChanges(expense) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'">儲存</button>
                               <button @click.stop="deleteExpense(expense.id)" class="min-h-[40px] rounded-xl bg-rose-50 border border-rose-100 text-rose-500 text-xs font-black">刪除</button>
                             </div>
                           </td>
@@ -2094,7 +2094,7 @@
                 <!-- Mobile cards -->
                 <div v-else-if="!collapsedExpenseDates[group.date]" class="expense-mobile-list space-y-1.5">
                   <div v-for="expense in group.expenses" :key="expense.id" :data-expense-match="expenseMatch?.id===expense.id" class="expense-mobile-card rounded-xl border border-slate-100 bg-white overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
-                    <button :data-review-target="expenseMatch?.id===expense.id" :disabled="!!(expense.accruedSalary || expense.accruedFixed)" type="button" @click="toggleExpenseEditor(expense.id)" class="expense-mobile-button w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
+                    <button :data-review-target="expenseMatch?.id===expense.id" :disabled="!!(expense.accruedSalary || expense.accruedFixed)" type="button" @click="toggleExpenseEditor(expense.id)" :data-flow-id="expense.id" :data-dirty="!!expenseEditDrafts[expense.id] && expenseDraftHasChanges(expense)" class="expense-mobile-button w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
                       <div class="min-w-0">
                         <div class="flex items-center gap-1.5 min-w-0">
                           <span class="expense-category-badge expense-category-tone" :class="'is-' + getExpenseCategoryInfo(expense.category).key">
@@ -2107,7 +2107,7 @@
                       </div>
                       <div class="shrink-0 text-sm font-black text-slate-800 tabular-nums">NT$ {{ formatNumber(expense.amount) }}</div>
                     </button>
-                    <div v-if="!(expense.accruedSalary || expense.accruedFixed) && expandedExpenseId === expense.id" class="expense-mobile-editor p-3.5 pt-0 border-t border-slate-100 bg-slate-50/60 space-y-3">
+                    <div v-if="!(expense.accruedSalary || expense.accruedFixed) && expandedExpenseId === expense.id" @vue:mounted="v=>revealEditor(v.el)" class="expense-mobile-editor p-3.5 pt-0 border-t border-slate-100 bg-slate-50/60 space-y-3">
                       <div class="grid grid-cols-2 gap-2 pt-3">
                         <div class="col-span-2 rounded-xl px-3 py-2 text-[11px] font-black" :class="expenseDraftHasChanges(expense) ? 'bg-amber-50 text-amber-700 border border-amber-100' : 'bg-slate-50 text-slate-400 border border-slate-100'">
                           {{ expenseDraftHasChanges(expense) ? '尚未儲存：確認後請按「儲存修正」' : '支出草稿：修改後不會立即同步' }}
@@ -2120,7 +2120,7 @@
                       <label class="block text-[10px] font-black text-slate-400">金額<input type="number" inputmode="numeric" v-model.number="expenseEditDraft(expense).amount" min="1" step="1" class="mt-1 w-full bg-white border border-orange-100 rounded-xl px-3 py-2.5 text-sm font-black text-right"></label>
                       <div class="grid grid-cols-2 gap-2">
                         <button @click.stop="cancelExpenseDraft(expense)" class="min-h-[42px] rounded-xl bg-white border border-slate-200 text-slate-500 text-xs font-black">取消修正</button>
-                        <button @click.stop="saveExpenseDraft(expense)" :disabled="!expenseDraftHasChanges(expense)" class="min-h-[42px] rounded-xl text-xs font-black disabled:opacity-40" :class="expenseDraftHasChanges(expense) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'">儲存修正</button>
+                        <button @click.stop="commitEdit('Expense',expense)" :disabled="savingRow!==null || !expenseDraftHasChanges(expense)" class="min-h-[42px] rounded-xl text-xs font-black disabled:opacity-40" :class="expenseDraftHasChanges(expense) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'">儲存修正</button>
                       </div>
                       <button @click="deleteExpense(expense.id)" class="w-full min-h-[42px] rounded-xl bg-rose-50 border border-rose-100 text-rose-500 text-xs font-black">刪除此筆支出</button>
                     </div>
@@ -2134,7 +2134,7 @@
 
         <!-- Tab 4: Inventory -->
         <div v-else-if="activeTab === 'inventory'" key="inventory" class="momo-list-page momo-inventory-page">
-          <aside v-if="stockUndo" class="stock-undo" role="status"><span>{{ stockUndo.name }} · {{ stockUndo.before }} → {{ stockUndo.after }} 件</span><button @click="undoStock">復原</button></aside>
+          <aside :class="{'undo-high':stockNoticeTop}" v-if="stockUndo" class="stock-undo" role="status"><span>{{ stockUndo.name }} · {{ stockUndo.before }} → {{ stockUndo.after }} 件</span><button @click="undoStock">復原</button></aside>
           <div v-if="cloudReceiveReview?.pendingConflict?.table === 'inventory'" class="momo-surface p-3 flex flex-wrap items-center justify-between gap-2">
             <span role="status" class="text-sm text-slate-600">有一筆庫存在兩邊都被修改</span>
             <button type="button" @click="openCloudReceiveConflict" class="min-h-[44px] px-3 rounded-xl border border-amber-200 text-xs font-black">比較這一筆</button>
@@ -2205,7 +2205,7 @@
             <transition name="fade">
             <div v-if="showInventoryForm" class="momo-dialog-overlay fixed inset-0 z-[55] flex items-end lg:items-center justify-center bg-slate-900/40 lg:p-6" @click="requestCloseInventoryForm">
             <div class="momo-dialog momo-dialog--md momo-form-dialog inventory-form-sheet ios-sheet bg-white w-full max-w-xl max-h-[90dvh] overflow-y-auto p-5 sm:p-6 rounded-t-3xl lg:rounded-4xl border border-orange-50 macaron-shadow-lg space-y-4 safe-pb" @click.stop>
-              <div class="ios-sheet-handle lg:hidden"></div>
+              <div @pointerdown="startFlow($event,'sheet')" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" class="ios-sheet-handle lg:hidden"></div>
               <div class="momo-dialog-header momo-form-header">
                 <div>
                   <div class="flex flex-wrap items-center gap-2"><h3 class="font-black text-slate-800 text-lg">新增庫存商品</h3><span v-if="newInventoryDraftDirty" class="momo-dialog-state-badge is-dirty">未儲存</span></div>
@@ -2213,7 +2213,7 @@
                 </div>
                 <button type="button" @click="requestCloseInventoryForm" class="momo-dialog-close" aria-label="關閉新增庫存"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
               </div>
-              <form @submit.prevent="addInventoryItem" class="momo-dialog-body momo-dialog-form momo-form-body space-y-4">
+              <form @vue:mounted="v=>focusEntry(v.el,'inventory')" data-entry="Inventory" @submit.prevent="addInventoryItem" class="momo-dialog-body momo-dialog-form momo-form-body space-y-4">
                 <div class="momo-form-field">
                   <label class="momo-form-label block text-xs font-black text-slate-400 uppercase mb-1">商品名稱</label>
                   <input type="text" v-model="newInventory.name" required placeholder="如: 日本染髮護髮素 B"
@@ -2303,7 +2303,7 @@
                       </td>
                     </tr>
                     <tr v-for="item in filteredInventory" :key="item.id"
-                        class="inventory-table-row hover:bg-orange-50/20 transition-colors"
+                        :data-flow-id="item.id" :data-dirty="!!inventoryEditDrafts[item.id] && inventoryDraftHasChanges(item)" class="inventory-table-row hover:bg-orange-50/20 transition-colors"
                         :class="{'inventory-table-row--out bg-red-50/40 hover:bg-red-50/60': item.stock === 0, 'inventory-table-row--low bg-amber-50/30 hover:bg-amber-50/50': isInventoryLow(item)}">
 
                       <!-- Name -->
@@ -2355,7 +2355,7 @@
                         <button type="button" class="studio-stock-more" :aria-expanded="expandedInventoryId === item.id"
                                 @click="toggleInventoryEditor(item.id)">{{ expandedInventoryId === item.id ? '收合' : '更多' }}</button>
                         <div v-if="expandedInventoryId === item.id" class="studio-stock-tools">
-                          <button @click="saveInventoryDraft(item)" :disabled="!inventoryDraftHasChanges(item)">儲存</button>
+                          <button @click.stop="commitEdit('Inventory',item)" :disabled="savingRow!==null || !inventoryDraftHasChanges(item)">儲存</button>
                           <button @click="cancelInventoryDraft(item)">取消</button>
                           <button @click="inventoryEditDraft(item).stock = 0">設缺貨</button>
                           <button @click="deleteInventoryItem(item.id)">刪除</button>
@@ -2382,7 +2382,7 @@
                   <div v-for="item in filteredInventory" :key="item.id"
                        class="inventory-mobile-item rounded-xl border overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]"
                        :class="item.stock === 0 ? 'inventory-mobile-item--out border-rose-100 bg-rose-50/15' : isInventoryLow(item) ? 'inventory-mobile-item--low border-amber-100 bg-amber-50/15' : 'inventory-mobile-item--ok border-slate-100 bg-white'">
-                    <button :aria-expanded="expandedInventoryId === item.id" type="button" @click="toggleInventoryEditor(item.id)" class="inventory-mobile-summary w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
+                    <button :aria-expanded="expandedInventoryId === item.id" type="button" @click="toggleInventoryEditor(item.id)" :data-flow-id="item.id" :data-dirty="!!inventoryEditDrafts[item.id] && inventoryDraftHasChanges(item)" class="inventory-mobile-summary w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
                       <div class="inventory-mobile-product flex items-center gap-2.5 min-w-0">
                         <span class="inventory-product-icon inventory-status-tone shrink-0" :class="'is-' + getInventoryStatus(item).key"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-item-package"></use></svg></span>
                         <div class="min-w-0">
@@ -2398,18 +2398,18 @@
 
                     <div class="inventory-mobile-quick px-3 pb-2.5 flex items-center justify-between">
                       <div class="inventory-mobile-meter min-w-0 flex-1 pr-3"><div class="flex items-center justify-between gap-2 text-[9px] font-black text-slate-400"><span>庫存進度</span><span class="shrink-0">安全 {{ inventorySafetyStock(item) }} 件</span></div><div class="inventory-stock-meter inventory-status-tone mt-1" :class="'is-' + getInventoryStatus(item).key" aria-hidden="true"><span :style="{ width: inventoryStockPercent(item) + '%' }"></span></div></div>
-                      <div class="studio-stepper flex items-center gap-1.5">
+                      <div @click.capture="placeUndo" class="studio-stepper flex items-center gap-1.5">
                         <button @click="adjustStock(item, -1)" :disabled="item.stock <= 0" class="w-8 h-8 min-h-8 rounded-xl bg-white border border-slate-100 text-slate-600 text-base font-black shadow-sm disabled:opacity-35 jelly-btn" :aria-label="`${item.name} 庫存減一`">−</button>
                         <strong class="studio-stock-value" aria-live="polite">{{ item.stock }} 件</strong>
                         <button @click="adjustStock(item, 1)" class="w-8 h-8 min-h-8 rounded-xl bg-slate-800 text-white text-base font-black shadow-sm jelly-btn" :aria-label="`${item.name} 庫存加一`">＋</button>
                       </div>
                     </div>
-                    <div v-if="item.stock < inventorySafetyStock(item)" class="studio-refill">
+                    <div v-if="item.stock < inventorySafetyStock(item)" class="studio-refill" @click.capture="placeUndo">
                       <button v-if="inventorySafetyStock(item)-item.stock!==3" type="button" :aria-label="item.name+' 庫存加三'" @click="adjustStock(item,3)">+3</button>
                       <button type="button" @click="refillInventoryToSafety(item)">補到安全量 · +{{ inventorySafetyStock(item)-item.stock }} 件</button>
                     </div>
 
-                    <div v-if="expandedInventoryId === item.id" class="inventory-mobile-editor p-3.5 border-t border-slate-100 bg-slate-50/60 space-y-3">
+                    <div v-if="expandedInventoryId === item.id" @vue:mounted="v=>revealEditor(v.el)" class="inventory-mobile-editor p-3.5 border-t border-slate-100 bg-slate-50/60 space-y-3">
                       <div class="rounded-xl px-3 py-2 text-[11px] font-black" :class="inventoryDraftHasChanges(item) ? 'bg-amber-50 text-amber-700 border border-amber-100' : 'bg-slate-50 text-slate-400 border border-slate-100'">
                         {{ inventoryDraftHasChanges(item) ? '尚未儲存：確認後請按「儲存修正」' : '編輯商品，按儲存修正才會套用' }}
                       </div>
@@ -2421,7 +2421,7 @@
                       </div>
                       <div class="grid grid-cols-2 gap-2">
                         <button @click.stop="cancelInventoryDraft(item)" class="min-h-[42px] rounded-xl bg-white border border-slate-200 text-slate-500 text-xs font-black">取消修正</button>
-                        <button @click.stop="saveInventoryDraft(item)" :disabled="!inventoryDraftHasChanges(item)" class="min-h-[42px] rounded-xl text-xs font-black disabled:opacity-40" :class="inventoryDraftHasChanges(item) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'">儲存修正</button>
+                        <button @click.stop="commitEdit('Inventory',item)" :disabled="savingRow!==null || !inventoryDraftHasChanges(item)" class="min-h-[42px] rounded-xl text-xs font-black disabled:opacity-40" :class="inventoryDraftHasChanges(item) ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-400'">儲存修正</button>
                       </div>
                       <button class="studio-mark-out" type="button" @click="inventoryEditDraft(item).stock = 0">設缺貨（數量改為 0）</button>
                       <button @click="deleteInventoryItem(item.id)" class="w-full min-h-[42px] rounded-xl bg-rose-50 border border-rose-100 text-rose-500 text-xs font-black">刪除此商品</button>
@@ -4090,9 +4090,15 @@
       </div>
     </transition>
 
+    <button v-if="flowBack && flowBack.tab===activeTab && !expandedCrmCustomerName && !showMobileAddOrderForm && !showExpenseForm && !showInventoryForm" class="flow-back" @click="returnFlow">‹ {{ flowBack.label }}</button>
+    <dialog v-if="flowActions.length" ref="flowMenu" @close="flowActions=[]" aria-label="快捷操作" class="studio-dialog flow-menu" @click.self="$refs.flowMenu.close()">
+      <div><button v-for="action in flowActions" :key="action" @click="runFlow(action)" :disabled="action==='抓行事曆' && (syncing || !!manualUpload || !online)">{{ action }}</button>
+      <button @click="$refs.flowMenu.close()">取消</button></div>
+    </dialog>
+    <div v-if="syncing || manualUpload || cloudStatus==='syncing'" role="status" aria-label="同步中" class="flow-progress"></div>
     <!-- Mobile primary navigation -->
-    <nav class="mobile-primary-nav glass-panel fixed floating-nav z-40 grid sm:hidden" aria-label="主要頁面">
-      <button v-for="tab in mobilePrimaryTabs" :key="'mobile-nav-' + tab.id" @click="visitTab(tab.id)"
+    <nav @click.capture="blockFlowClick" @contextmenu.prevent class="mobile-primary-nav glass-panel fixed floating-nav z-40 grid sm:hidden" aria-label="主要頁面">
+      <button @pointerdown="startFlow($event,tab.id)" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" v-for="tab in mobilePrimaryTabs" :key="'mobile-nav-' + tab.id" @click="visitTab(tab.id)"
               class="momo-mobile-nav-button" :class="{ 'is-active': activeTab === tab.id }">
         <svg v-if="tab.id === 'dashboard'" class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"></path></svg>
         <svg v-else-if="tab.id === 'orders'" class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 3v18l2-1.5L9 21l2-1.5 2 1.5 2-1.5 2 1.5 2-1.5V3zM9 8h6M9 12h6"></path></svg>
@@ -4100,7 +4106,7 @@
         <span class="momo-mobile-nav-label">{{ tab.label }}</span>
       </button>
       <button class="studio-plus" aria-label="快速新增" @click="openStudio('快速新增')">＋</button>
-      <button @click="showMobileMorePages = true; showMobileTools = false"
+      <button @pointerdown="startFlow($event,'more')" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" @click="showMobileMorePages = true; showMobileTools = false"
               class="momo-mobile-nav-button" :class="{ 'is-active': mobileMoreActive }"
               aria-haspopup="dialog" :aria-expanded="showMobileMorePages ? 'true' : 'false'">
         <svg class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"></rect><rect x="15" y="3" width="6" height="6" rx="1"></rect><rect x="3" y="15" width="6" height="6" rx="1"></rect><rect x="15" y="15" width="6" height="6" rx="1"></rect></svg>
@@ -4554,9 +4560,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.27-studio-2"></script>
+  <script src="/assets/momo-core.js?v=2026.12.27-flow-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.27-studio-2"></script>
+  <script src="/assets/momo-app.js?v=2026.12.27-flow-1"></script>
 </body>
 </html>

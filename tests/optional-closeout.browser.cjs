@@ -97,6 +97,8 @@ const legacyLedger = [
       });
       if(width<640) {
         const box = await page.locator('.studio-plus').boundingBox();
+        const arrow = await page.locator('.mobile-month-nav-button').first().boundingBox();
+        assert.ok(arrow.width>=44 && arrow.height>=44);
         assert.ok(box.width>=44 && box.height>=44);
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       }
@@ -113,8 +115,14 @@ const legacyLedger = [
       await page.keyboard.press('Control+k');
       const paletteInput = page.locator('dialog input');
       await paletteInput.fill('fixture');
+      await paletteInput.dispatchEvent('keydown',{key:'Enter',isComposing:true});
+      assert.equal(await page.locator('dialog[open]').count(),1);
       await paletteInput.press('Enter');
       await page.locator('.orders-ledger-toolbar').waitFor();
+      await page.locator('.flow-back').click();
+      assert.equal(await paletteInput.inputValue(),'fixture');
+      await paletteInput.press('Escape');
+      await page.locator('dialog').waitFor({state:'hidden'});
       assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.filteredOrders.length),1);
       await page.emulateMedia({colorScheme:'dark'});
       await page.locator('#app.studio-dark').waitFor();
