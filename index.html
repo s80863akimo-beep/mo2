@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.27-flow-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.27-touch-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.27-flow-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.27-touch-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.27-flow-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.27-touch-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1341,7 +1341,7 @@
                  @click="requestCloseOrderForm">
             <div class="momo-dialog momo-dialog--md momo-form-dialog daily-form-dialog ios-sheet bg-white w-full max-w-xl rounded-t-3xl lg:rounded-4xl border border-orange-50 macaron-shadow-lg safe-pb"
                  @click.stop>
-              <div @pointerdown="startFlow($event,'sheet')" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" class="ios-sheet-handle lg:hidden"></div>
+              <div class="ios-sheet-handle lg:hidden"></div>
               <div class="momo-dialog-header momo-form-header daily-form-header">
                 <div>
                   <div class="flex flex-wrap items-center gap-2"><h3 class="font-black text-slate-800 text-lg">{{ isTopupForm ? '新增儲值' : '新增業績' }}</h3><span v-if="newOrderDraftDirty" class="momo-dialog-state-badge is-dirty">未儲存</span></div>
@@ -1426,14 +1426,14 @@
                     <option v-for="s in Object.keys(serviceDictionary)" :key="s" :value="s"></option>
                   </datalist>
                   <div v-if="quickServiceOptions.length" class="mt-2 flex gap-1.5 overflow-x-auto pb-1">
-                    <button v-for="service in quickServiceOptions" :key="service.name" type="button" @click="applyQuickService(service)"
+                    <button v-for="service in quickServiceOptions" :key="service.name" type="button" @click="applyQuickService(service);revealPayment($event.currentTarget)"
                             class="shrink-0 min-h-[34px] px-3 rounded-full border text-[11px] font-black"
                             :class="newOrder.serviceName === service.name ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-500 border-orange-100'">
                       {{ service.name }}
                     </button>
                   </div>
                 </div>
-                <div class="daily-form-field grid grid-cols-1 gap-3">
+                <div class="entry-payment daily-form-field grid grid-cols-1 gap-3">
                   <div>
                     <label class="daily-form-label block text-[11px] font-black text-slate-400 mb-1">金額</label>
                     <input type="number" @input="manualPrice=!!$event.target.value" v-model.number="newOrder.amount" required min="0" placeholder="金額"
@@ -1665,7 +1665,8 @@
                 <!-- Mobile Card List (Visible on mobile/tablet) -->
                 <div v-else-if="!collapsedOrderDates[group.date]" class="orders-mobile-list space-y-1.5">
                   <div v-for="order in group.orders" :key="order.id" class="orders-mobile-card bg-white rounded-xl border border-slate-100 overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
-                    <button :data-review-target="locatedOrder?.id===order.id && ordersSearchQuery===locatedOrder.label" type="button" @click="toggleOrderEditor(order.id)" :aria-expanded="expandedOrderId === order.id" :data-flow-id="order.id" :data-dirty="!!orderEditDrafts[order.id] && orderDraftHasChanges(order)" class="orders-mobile-button w-full px-3 py-2.5 text-left">
+                    <div v-if="swipeKey==='order:'+order.id" class="swipe-actions"><button type="button" @click.stop="swipeKey='';expandedOrderId!==order.id && toggleOrderEditor(order.id)">編輯</button><button type="button" class="danger" @click.stop="swipeKey='';deleteOrder(order.id)">刪除</button></div>
+                    <button :data-swipe-label="order.customerName+' · NT$ '+formatNumber(order.amount)" :data-swipe="'order:'+order.id" :data-review-target="locatedOrder?.id===order.id && ordersSearchQuery===locatedOrder.label" type="button" @click="toggleOrderEditor(order.id)" :aria-expanded="expandedOrderId === order.id" :data-flow-id="order.id" :data-dirty="!!orderEditDrafts[order.id] && orderDraftHasChanges(order)" class="orders-mobile-button w-full px-3 py-2.5 text-left">
                       <div class="orders-mobile-summary-row">
                         <div class="orders-mobile-main min-w-0">
                           <div class="orders-mobile-customer truncate">{{ order.customerName }}</div>
@@ -1807,7 +1808,7 @@
                  @click="requestCloseExpenseForm">
             <div class="momo-dialog momo-dialog--md momo-form-dialog daily-form-dialog expense-form-sheet ios-sheet bg-white w-full max-w-xl rounded-t-3xl lg:rounded-4xl border border-orange-50 macaron-shadow-lg safe-pb"
                  @click.stop>
-              <div @pointerdown="startFlow($event,'sheet')" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" class="ios-sheet-handle lg:hidden"></div>
+              <div class="ios-sheet-handle lg:hidden"></div>
               <div class="momo-dialog-header momo-form-header daily-form-header">
                 <div>
                   <div class="flex flex-wrap items-center gap-2"><h3 class="font-black text-slate-800 text-lg">新增支出</h3><span v-if="newExpenseDraftDirty" class="momo-dialog-state-badge is-dirty">未儲存</span></div>
@@ -2094,7 +2095,8 @@
                 <!-- Mobile cards -->
                 <div v-else-if="!collapsedExpenseDates[group.date]" class="expense-mobile-list space-y-1.5">
                   <div v-for="expense in group.expenses" :key="expense.id" :data-expense-match="expenseMatch?.id===expense.id" class="expense-mobile-card rounded-xl border border-slate-100 bg-white overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]">
-                    <button :data-review-target="expenseMatch?.id===expense.id" :disabled="!!(expense.accruedSalary || expense.accruedFixed)" type="button" @click="toggleExpenseEditor(expense.id)" :data-flow-id="expense.id" :data-dirty="!!expenseEditDrafts[expense.id] && expenseDraftHasChanges(expense)" class="expense-mobile-button w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
+                    <div v-if="swipeKey==='expense:'+expense.id" class="swipe-actions"><button type="button" @click.stop="swipeKey='';expandedExpenseId!==expense.id && toggleExpenseEditor(expense.id)">編輯</button><button type="button" class="danger" @click.stop="swipeKey='';deleteExpense(expense.id)">刪除</button></div>
+                    <button :data-swipe-label="(expense.notes||expense.category)+' · NT$ '+formatNumber(expense.amount)" :data-swipe="'expense:'+expense.id" :data-review-target="expenseMatch?.id===expense.id" :disabled="!!(expense.accruedSalary || expense.accruedFixed)" type="button" @click="toggleExpenseEditor(expense.id)" :data-flow-id="expense.id" :data-dirty="!!expenseEditDrafts[expense.id] && expenseDraftHasChanges(expense)" class="expense-mobile-button w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
                       <div class="min-w-0">
                         <div class="flex items-center gap-1.5 min-w-0">
                           <span class="expense-category-badge expense-category-tone" :class="'is-' + getExpenseCategoryInfo(expense.category).key">
@@ -2205,7 +2207,7 @@
             <transition name="fade">
             <div v-if="showInventoryForm" class="momo-dialog-overlay fixed inset-0 z-[55] flex items-end lg:items-center justify-center bg-slate-900/40 lg:p-6" @click="requestCloseInventoryForm">
             <div class="momo-dialog momo-dialog--md momo-form-dialog inventory-form-sheet ios-sheet bg-white w-full max-w-xl max-h-[90dvh] overflow-y-auto p-5 sm:p-6 rounded-t-3xl lg:rounded-4xl border border-orange-50 macaron-shadow-lg space-y-4 safe-pb" @click.stop>
-              <div @pointerdown="startFlow($event,'sheet')" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" class="ios-sheet-handle lg:hidden"></div>
+              <div class="ios-sheet-handle lg:hidden"></div>
               <div class="momo-dialog-header momo-form-header">
                 <div>
                   <div class="flex flex-wrap items-center gap-2"><h3 class="font-black text-slate-800 text-lg">新增庫存商品</h3><span v-if="newInventoryDraftDirty" class="momo-dialog-state-badge is-dirty">未儲存</span></div>
@@ -2382,7 +2384,8 @@
                   <div v-for="item in filteredInventory" :key="item.id"
                        class="inventory-mobile-item rounded-xl border overflow-hidden shadow-[0_1px_0_rgba(15,23,42,0.03)]"
                        :class="item.stock === 0 ? 'inventory-mobile-item--out border-rose-100 bg-rose-50/15' : isInventoryLow(item) ? 'inventory-mobile-item--low border-amber-100 bg-amber-50/15' : 'inventory-mobile-item--ok border-slate-100 bg-white'">
-                    <button :aria-expanded="expandedInventoryId === item.id" type="button" @click="toggleInventoryEditor(item.id)" :data-flow-id="item.id" :data-dirty="!!inventoryEditDrafts[item.id] && inventoryDraftHasChanges(item)" class="inventory-mobile-summary w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
+                    <div v-if="swipeKey==='stock:'+item.id" class="swipe-actions"><button type="button" @click.stop="swipeKey='';expandedInventoryId!==item.id && toggleInventoryEditor(item.id)">編輯</button><button type="button" :disabled="item.stock>=inventorySafetyStock(item)" @click.capture="placeUndo" @click.stop="swipeKey='';refillInventoryToSafety(item)">補貨</button></div>
+                    <button :data-swipe-label="item.name" :data-swipe="'stock:'+item.id" :aria-expanded="expandedInventoryId === item.id" type="button" @click="toggleInventoryEditor(item.id)" :data-flow-id="item.id" :data-dirty="!!inventoryEditDrafts[item.id] && inventoryDraftHasChanges(item)" class="inventory-mobile-summary w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left">
                       <div class="inventory-mobile-product flex items-center gap-2.5 min-w-0">
                         <span class="inventory-product-icon inventory-status-tone shrink-0" :class="'is-' + getInventoryStatus(item).key"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-item-package"></use></svg></span>
                         <div class="min-w-0">
@@ -2707,7 +2710,8 @@
                        :aria-modal="expandedCrmCustomerName === cust.id ? 'true' : null"
                        class="crm-customer-card bg-white border overflow-hidden transition-all"
                        :class="expandedCrmCustomerName === cust.id ? 'crm-customer-card--expanded border-macaron-peach-200' : 'border-orange-50'">
-                <button type="button" @click="toggleCrmCustomer(cust.id)" :aria-expanded="expandedCrmCustomerName === cust.id"
+                <div v-if="swipeKey==='crm:'+cust.id" class="swipe-actions"><button type="button" @click.stop="swipeKey='';startOrderForCustomer(cust)">記業績</button><button type="button" @click.stop="swipeKey='';startPrepaidForCustomer(cust)">儲值</button></div>
+                    <button :data-swipe-label="cust.name" :data-swipe="'crm:'+cust.id" type="button" @click="toggleCrmCustomer(cust.id)" :aria-expanded="expandedCrmCustomerName === cust.id"
                         :aria-label="`開啟 ${cust.name} 的完整顧客檔案`" class="crm-customer-summary w-full text-left">
                   <div class="crm-customer-identity flex items-center gap-3 min-w-0">
                     <div class="crm-customer-avatar shrink-0" :data-tone="Array.from(cust.name || '').reduce((n,c)=>(n*31+c.codePointAt(0))%5,0)">
@@ -2756,6 +2760,7 @@
                       <div class="crm-profile-actions flex items-center gap-2 shrink-0">
                         <button v-if="crmDraftHasChanges(cust)" @click.stop="cancelCrmDraft(cust)" class="crm-profile-restore min-h-[36px] px-3 rounded-xl bg-white border border-slate-200 text-slate-500 text-[11px] font-black">還原</button>
                         <button @click.stop="saveCrmDraft(cust)" :disabled="!crmDraftHasChanges(cust)" class="crm-profile-save min-h-[36px] px-3 sm:px-4 rounded-xl text-[11px] font-black disabled:opacity-45" :class="crmDraftHasChanges(cust) ? 'bg-slate-900 text-white shadow-md shadow-slate-200' : 'bg-slate-100 text-slate-400'">儲存</button>
+                        <button v-if="flowBack?.query" @click.stop="returnFlow" class="ios-search-back">回搜尋</button>
                         <button @click.stop="toggleCrmCustomer(cust.id)" :aria-label="`關閉 ${cust.name} 的完整顧客檔案`" class="crm-profile-close min-h-[38px] w-10 rounded-full bg-slate-50 border border-slate-200 text-slate-600 text-lg font-semibold"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
                       </div>
                     </div>
@@ -4090,6 +4095,8 @@
       </div>
     </transition>
 
+    <div v-if="isStandalone && (expandedCrmCustomerName || flowBack?.tab===activeTab) && !showMobileAddOrderForm && !showExpenseForm && !showInventoryForm && !showMobileMorePages && !showMobileTools && !showCloseoutSheet && !showServiceConfigModal" class="ios-edge" :class="{'profile-edge':expandedCrmCustomerName}" aria-hidden="true"></div>
+    <button v-if="numericEntry" type="button" class="keyboard-done" @pointerdown.prevent @click="finishNumeric">完成</button>
     <button v-if="flowBack && flowBack.tab===activeTab && !expandedCrmCustomerName && !showMobileAddOrderForm && !showExpenseForm && !showInventoryForm" class="flow-back" @click="returnFlow">‹ {{ flowBack.label }}</button>
     <dialog v-if="flowActions.length" ref="flowMenu" @close="flowActions=[]" aria-label="快捷操作" class="studio-dialog flow-menu" @click.self="$refs.flowMenu.close()">
       <div><button v-for="action in flowActions" :key="action" @click="runFlow(action)" :disabled="action==='抓行事曆' && (syncing || !!manualUpload || !online)">{{ action }}</button>
@@ -4560,9 +4567,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.27-flow-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.27-touch-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.27-flow-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.27-touch-1"></script>
 </body>
 </html>

@@ -124,6 +124,19 @@ const legacyLedger = [
       await paletteInput.press('Escape');
       await page.locator('dialog').waitFor({state:'hidden'});
       assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.filteredOrders.length),1);
+      if(width<640){
+        const row=page.locator('.orders-mobile-button').first();
+        await row.scrollIntoViewIfNeeded();
+        const r=await row.boundingBox();
+        await page.mouse.move(r.x+r.width-28,r.y+24);
+        await page.mouse.down();
+        await page.mouse.move(r.x+18,r.y+24,{steps:6});
+        await page.mouse.up();
+        await page.locator('.swipe-actions .danger').waitFor({timeout:3500});
+        assert.equal(await page.locator('.orders-mobile-editor').count(),0);
+        assert.equal(await page.locator('.momo-confirm-overlay').count(),0);
+        assert.deepEqual(await page.evaluate(()=>[localStorage.momo_orders,localStorage.momo_expenses]),beforeStudio);
+      }
       await page.emulateMedia({colorScheme:'dark'});
       await page.locator('#app.studio-dark').waitFor();
       if(width>=1024) assert.ok(await page.locator('.orders-service-name').first().evaluate(el=>parseInt(getComputedStyle(el).color.match(/\d+/)[0])>180));
@@ -139,7 +152,14 @@ const legacyLedger = [
         assert.ok(await page.locator('.report-month-strip').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
         await page.locator('.mobile-primary-nav button').last().click();
         assert.ok(await page.locator('.momo-more-title').first().evaluate(el=>parseInt(getComputedStyle(el).color.match(/\d+/)[0])>180));
-        await page.evaluate(()=>{ window.__MOMO_QA_APP__.showMobileMorePages=false; });
+        const header=page.locator('.momo-more-header');
+        await header.scrollIntoViewIfNeeded();
+        const b=await header.boundingBox();
+        await page.mouse.move(b.x+40,b.y+24);
+        await page.mouse.down();
+        await page.mouse.move(b.x+40,b.y+140,{steps:5});
+        await page.mouse.up();
+        await header.waitFor({state:'hidden',timeout:3500});
       }
       await page.emulateMedia({colorScheme:'light'});
       await page.evaluate(period=>{const app=window.__MOMO_QA_APP__;app.clearOrdersFilters();Object.assign(app,period,{activeTab:'dashboard'});},initialPeriod);

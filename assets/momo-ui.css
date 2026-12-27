@@ -10843,3 +10843,45 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
  #app .mobile-header-brand .mobile-header-logo{display:none!important}
  #app .mobile-header-controls{gap:4px!important}
 }
+
+@media(max-width:767px){
+ #app dialog.flow-menu{position:fixed;inset:auto;margin:0;width:min(244px,90vw);max-height:72dvh;overflow:auto}
+ #app .ios-search-back{min-height:44px;font-size:13px;color:var(--accent)!important}
+ #app :is(.ios-sheet-handle,.momo-dialog-header,.momo-settings-header,.momo-more-header,.quick-sheet .studio-line){touch-action:none;user-select:none}
+ #app main>.momo-crm-page:has(.crm-customer-card--expanded){opacity:1!important;transition:none!important;transform:none!important}
+ #app :is(.momo-app-header,.mobile-primary-nav):has(~ main .crm-customer-card--expanded){visibility:hidden}
+}
+
+#app .ios-edge,#app .keyboard-done,#app .swipe-actions{display:none}
+@media(max-width:767px){
+ #app .ios-edge{display:block;position:fixed;left:0;top:calc(72px + env(safe-area-inset-top));bottom:calc(86px + env(safe-area-inset-bottom));width:18px;z-index:39;touch-action:pan-y}
+ #app .profile-edge{z-index:101}
+ #app:has(.momo-dialog-overlay) .ios-edge{display:none}
+ #app :is(.orders-mobile-card,.expense-mobile-card,.inventory-mobile-item,.crm-customer-card:not(.crm-customer-card--expanded)){position:relative}
+ #app button[data-swipe]{touch-action:pan-y;scroll-margin:84px 0 96px;user-select:none}
+ #app main .swipe-actions{position:absolute;right:0;top:0;display:flex;width:140px;height:64px;z-index:1;background:var(--paper)!important}
+ #app main .swipe-actions button{flex:1;border-radius:10px;background:var(--tint)!important;color:var(--accent)!important;font-size:14px;font-weight:600}
+ #app main .swipe-actions button:last-child{background:var(--ink)!important;color:var(--paper)!important}
+ #app main .swipe-actions button.danger{background:#b44242!important;color:white!important}
+ #app .swipe-actions+button{translate:-140px 0;position:relative}
+ #app .swipe-actions+button::before{content:attr(data-swipe-label);background:var(--paper);color:var(--ink);position:absolute;inset:0 0 0 140px;display:flex;align-items:center;padding:8px 12px;overflow:hidden;overflow-wrap:anywhere;font-size:14px;font-weight:600;z-index:2}
+ #app .swipe-actions button:disabled{opacity:.45}
+ #app button[data-swipe]:active{background-color:var(--tint)!important;scale:1}
+ #app button:active:not(:disabled):not([data-swipe]){scale:.975;transform:none!important}
+ #app .ios-sheet.ios-tall{max-height:calc(99dvh - env(safe-area-inset-top))!important;height:calc(99dvh - env(safe-area-inset-top))!important}
+ #app .momo-settings-sheet:not(.ios-tall){max-height:72dvh!important}
+ #app .momo-form-dialog:has([data-entry]):not(.ios-tall){max-height:min(94dvh,780px)!important}
+ #app:not(.typing) .ios-sheet.ios-half:not(.ios-tall){max-height:62dvh!important}
+ #app [style*="--shade:"]{background-color:rgb(22 19 17 / var(--shade))!important}
+ #app .momo-toast{touch-action:pan-x;top:calc(env(safe-area-inset-top) + 7px);width:fit-content;max-width:94vw;border-radius:18px;min-height:42px;padding:5px 10px;gap:6px}
+ #app .momo-toast.is-success{pointer-events:auto}
+ #app.typing .mobile-primary-nav,#app.typing .flow-back{visibility:hidden}
+ #app.typing .momo-dialog-overlay:has(form[data-entry]){bottom:var(--kb)}
+ #app.typing .momo-dialog-overlay .ios-sheet:has(form[data-entry]){max-height:calc(100dvh - var(--kb) - env(safe-area-inset-top))!important}
+ #app.typing:not(:has(.momo-confirm-overlay)) .keyboard-done{display:block;position:fixed;z-index:105;top:calc(8px + env(safe-area-inset-top));right:58px;border-radius:15px;padding:0 14px;min-height:44px;background:var(--ink)!important;color:var(--paper)!important}
+ #app.typing :is(input,textarea){scroll-margin-block:84px 104px}
+}
+@media(prefers-reduced-motion:no-preference){
+ #app button[data-swipe]{transition:background-color .12s ease,scale .12s ease}
+ #app .swipe-actions{animation:studio-reveal .15s ease-out}
+}
