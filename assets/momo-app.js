@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.27-studio-1';
+    const APP_VERSION = '2026.12.27-studio-2';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -3748,7 +3748,7 @@
           });
           const line = key => points.map(point => `${point.x},${point[key]}`).join(' ');
           return {
-            points,
+            points, min, max,
             revenuePoints: line('revenueY'),
             expensePoints: line('expenseY'),
             netPoints: line('netY'),

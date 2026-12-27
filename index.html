@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.27-studio-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.27-studio-2">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.27-studio-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.27-studio-2"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.27-studio-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.27-studio-2">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -393,7 +393,7 @@
     <transition name="momo-toast">
       <div v-if="toast.show"
            class="momo-toast"
-           :class="'is-' + toast.type"
+           :class="'is-' + toast.type" :data-feedback="toast.type"
            :role="toast.type === 'error' ? 'alert' : 'status'"
            :aria-live="toast.type === 'error' ? 'assertive' : 'polite'"
            aria-atomic="true">
@@ -1061,10 +1061,10 @@
 
             <div class="px-4 py-5 sm:px-6">
               <div class="text-xs font-bold text-slate-500">{{ selectedMonth === 'All' ? '全年' : '本月' }}服務營業額</div>
-              <div class="momo-revenue-text text-3xl sm:text-4xl font-black tabular-nums mt-1">NT$ {{ formatNumber(homeMonthSummary.revenue) }}</div>
+              <div class="momo-revenue-text text-3xl sm:text-4xl font-black tabular-nums mt-1"><span class="currency-unit">NT$</span> {{ formatNumber(homeMonthSummary.revenue) }}</div>
               <small v-if="studioComparison?.changes.revenue">較上月同期 {{ studioComparison.changes.revenue }} · {{ studioComparison.delta }}</small>
-              <div v-if="homeMonthSummary.trend.some(bar=>bar.amount)" class="revenue-spark" aria-hidden="true">
-                <i v-for="bar in homeMonthSummary.trend" :key="bar.label" :class="{'is-loss':bar.amount<0,'is-empty':!bar.amount}" :style="{height:bar.height+'%'}"></i>
+              <div v-if="homeMonthSummary.trend.some(bar=>bar.amount)" :key="selectedYear+'-'+selectedMonth" class="revenue-spark" aria-hidden="true">
+                <i v-for="bar in homeMonthSummary.trend" :key="bar.label" :class="{'today-bar': selectedYear == operatingToday.slice(0,4) && (selectedMonth==='All' ? bar.index+1 == operatingToday.slice(5,7) : selectedMonth == operatingToday.slice(5,7) && bar.index+1 == operatingToday.slice(8,10)), 'is-loss':bar.amount<0,'is-empty':!bar.amount}" :style="{height:bar.height+'%'}"></i>
               </div>
               <div class="mt-2 text-sm font-bold text-slate-700">{{ homeMonthSummary.count }} 筆服務 · {{ homeMonthSummary.attendance.label }}</div>
               <p v-if="homeMonthSummary.attendance.note" class="mt-1 text-[11px] font-bold text-slate-500">{{ homeMonthSummary.attendance.note }}</p>
@@ -1115,7 +1115,7 @@
                 <button aria-label="下一格" :disabled="trendPoint.index===homeMonthSummary.trend.length-1" @click="trendIndex=trendPoint.index+1">›</button>
               </div>
               <div class="studio-bars" @pointerdown="pickTrend" @pointermove="pickTrend">
-                <i v-for="bar in homeMonthSummary.trend" :key="bar.label" :class="{'is-loss':bar.amount<0,'trend-picked':bar.index===trendPoint.index}" :style="{height:bar.height+'%'}"></i>
+                <i v-for="bar in homeMonthSummary.trend" :key="bar.label" :class="{'today-bar': selectedYear == operatingToday.slice(0,4) && (selectedMonth==='All' ? bar.index+1 == operatingToday.slice(5,7) : selectedMonth == operatingToday.slice(5,7) && bar.index+1 == operatingToday.slice(8,10)), 'is-loss':bar.amount<0,'trend-picked':bar.index===trendPoint.index}" :style="{height:bar.height+'%'}"></i>
                 <input type="range" min="0" :max="homeMonthSummary.trend.length-1" :value="trendPoint.index" @input="trendIndex=Number($event.target.value)" :aria-label="selectedMonth==='All'?'每月營收':'每日營收'" :aria-valuetext="trendPoint.label+'，'+trendPoint.amount+' 元，'+trendPoint.count+' 筆'">
               </div>
               <div class="trend-axis"><span>{{ homeMonthSummary.trend[0].label }}</span><span>點選或滑動查看</span><span>{{ homeMonthSummary.trend.at(-1).label }}</span></div>
@@ -2710,7 +2710,7 @@
                 <button type="button" @click="toggleCrmCustomer(cust.id)" :aria-expanded="expandedCrmCustomerName === cust.id"
                         :aria-label="`開啟 ${cust.name} 的完整顧客檔案`" class="crm-customer-summary w-full text-left">
                   <div class="crm-customer-identity flex items-center gap-3 min-w-0">
-                    <div class="crm-customer-avatar shrink-0">
+                    <div class="crm-customer-avatar shrink-0" :data-tone="Array.from(cust.name || '').reduce((n,c)=>(n*31+c.codePointAt(0))%5,0)">
                       {{ (cust.name || '?').slice(0, 1).toUpperCase() }}
                     </div>
                     <div class="min-w-0">
@@ -3131,6 +3131,7 @@
               <template v-if="heatOpen">
                 <p>依每日服務營收分四階，顏色越深代表營收越高。空框為休假，淡色日期尚未計入。</p>
                 <small>點選日期查看營收</small>
+                <span class="heat-key">低 <i v-for="n in 4" :key="n" :data-level="n"></i> 高</span>
                 <div class="heat-year">
                   <section v-for="m in revenueCalendar" :key="m.number">
                     <h4>{{ m.number }} 月 <output aria-live="polite">{{ m.cells.find(day=>day.date===heatDate)?.text || '' }}</output></h4>
@@ -3163,7 +3164,7 @@
           <section v-if="reportViewMode === 'monthly'" class="report-panel report-health-panel report-operations-panel momo-surface bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
             <div class="report-panel-header report-health-header momo-section-header px-4 py-4 sm:px-6 border-b border-slate-100 flex items-center justify-between gap-3">
               <div class="min-w-0">
-                <h2 class="text-base sm:text-lg font-black text-slate-800">本月營運 · {{ monthlySettlementSummary.label }}</h2>
+                <h2 class="period-heading text-base sm:text-lg font-black text-slate-800">本月營運 <span>· {{ monthlySettlementSummary.label }}</span></h2>
                   <p class="momo-page-subtitle">{{ studioComparison?.caption || monthlySettlementSummary.label }} · 儲值進帳不計入營業額</p>
                 </div>
                   <span class="report-settlement-status momo-status-badge momo-status-tone min-h-[26px] inline-flex items-center px-2.5 rounded-lg text-[10px] font-black" :class="monthlyReportCompleteness.ready && !salaryNote ? 'is-ok' : 'is-warn'">{{ salaryNote?'淨利暫估':monthlyReportCompleteness.label }}</span>
@@ -3377,7 +3378,7 @@
               <div v-else class="yield-list" :key="yieldPeriod">
                 <details v-for="(item, idx) in reportServiceYieldRows" :key="item.serviceName" class="report-yield-row">
                   <summary>
-                    <span class="yield-index">{{ String(idx+1).padStart(2,'0') }}</span>
+                    <span class="yield-index" :class="{'leading-rank':idx<3}">{{ String(idx+1).padStart(2,'0') }}</span>
                     <span class="yield-name">{{ item.serviceName }}</span>
                     <strong>{{ item.rankText }}</strong>
                     <span class="yield-chevron" aria-hidden="true"></span>
@@ -3408,6 +3409,7 @@
               <div class="chart-key"><span>營業額</span><span>支出</span><span>淨利</span></div>
             </div>
             <div class="report-trend-scroll p-4 sm:p-6 overflow-x-auto">
+              <div class="chart-scale"><span>高 NT$ {{ formatNumber(reportTrendChart.max) }}</span><span>低 NT$ {{ formatNumber(reportTrendChart.min) }}</span></div>
               <svg viewBox="0 0 600 150" class="annual-curves" preserveAspectRatio="none" role="img" aria-label="全年每月營業額、支出與淨利趨勢">
                 <line v-for="y in [20,55,90,125]" :key="y" x1="30" :y1="y" x2="585" :y2="y" stroke="var(--line)" stroke-dasharray="3,3" stroke-width="0.8"></line>
                 <line x1="30" :y1="reportTrendChart.zeroY" x2="585" :y2="reportTrendChart.zeroY" stroke="var(--sub)" stroke-width="1"></line>
@@ -3415,7 +3417,7 @@
                 <polyline :points="reportTrendChart.expensePoints" fill="none" stroke="var(--cost)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
                 <polyline :points="reportTrendChart.netPoints" fill="none" stroke="var(--profit)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
                 <g v-for="point in reportTrendChart.points" :key="point.month">
-                  <circle :cx="point.x" :cy="point.revenueY" r="3" fill="var(--sales)"></circle>
+                  <circle :cx="point.x" :cy="point.revenueY" :r="point.revenue===reportTrendChart.max?6:3" fill="var(--sales)"></circle>
                   <circle :cx="point.x" :cy="point.expenseY" r="2.5" fill="var(--cost)"></circle>
                   <circle :cx="point.x" :cy="point.netY" r="2.5" fill="var(--profit)"></circle>
                 </g>
@@ -4552,9 +4554,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.27-studio-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.27-studio-2"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.27-studio-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.27-studio-2"></script>
 </body>
 </html>

@@ -56,6 +56,7 @@ const legacyLedger = [
         return {selectedMonth,selectedYear,operatingToday};
       });
       const homeDays=page.locator('.day-stats');
+      assert.equal(await page.locator('.revenue-spark i:nth-child(10).today-bar').count(),1);
       await homeDays.getByText('8 天',{exact:true}).waitFor();
       assert.deepEqual(await homeDays.locator('b').allTextContents(),['1 天','8 天','NT$ 600']);
       const trend=page.locator('.home-trend');
@@ -117,13 +118,20 @@ const legacyLedger = [
       assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.filteredOrders.length),1);
       await page.emulateMedia({colorScheme:'dark'});
       await page.locator('#app.studio-dark').waitFor();
+      if(width>=1024) assert.ok(await page.locator('.orders-service-name').first().evaluate(el=>parseInt(getComputedStyle(el).color.match(/\d+/)[0])>180));
       await page.evaluate(()=>{window.__MOMO_QA_APP__.activeTab='report';});
       await page.locator('[data-metric="revenue"]').getByText('NT$ 600',{exact:true}).waitFor();
       assert.equal(await page.locator('.studio-compare').count(),0);
       assert.match(await page.evaluate(()=>window.__MOMO_QA_APP__.ordersSearchQuery),/測試.*剪髮.*2026-07-02/);
       for (const selector of ['.report-operations-metric','.report-operations-panel']) {
         const color = await page.locator(selector).first().evaluate(el=>getComputedStyle(el).backgroundColor);
-        assert.match(color,/^rgb\((33, 33, 33|23, 23, 23)\)$/);
+        assert.match(color,/^rgb\((35, 35, 34|23, 23, 22)\)$/);
+      }
+      if(width<640){
+        assert.ok(await page.locator('.report-month-strip').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await page.locator('.mobile-primary-nav button').last().click();
+        assert.ok(await page.locator('.momo-more-title').first().evaluate(el=>parseInt(getComputedStyle(el).color.match(/\d+/)[0])>180));
+        await page.evaluate(()=>{ window.__MOMO_QA_APP__.showMobileMorePages=false; });
       }
       await page.emulateMedia({colorScheme:'light'});
       await page.evaluate(period=>{const app=window.__MOMO_QA_APP__;app.clearOrdersFilters();Object.assign(app,period,{activeTab:'dashboard'});},initialPeriod);
