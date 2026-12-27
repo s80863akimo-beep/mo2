@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.27-studio-2';
+    const APP_VERSION = '2026.12.27-flow-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -304,8 +304,197 @@
       }
     };
 
+    const studioFlow = {
+      data(){ return { flowBack:null, stockNoticeTop:false, flowActions:[], savingRow:null }; },
+      mounted(){
+        window.addEventListener('keydown',this.flowKeys,true);
+        window.visualViewport?.addEventListener('resize',this.keyboardSpace);
+      },
+      beforeUnmount(){
+        window.removeEventListener('keydown',this.flowKeys,true);
+        window.visualViewport?.removeEventListener('resize',this.keyboardSpace);
+        this.cancelFlow();
+      },
+      methods:{
+        keyboardSpace(){
+          const v=window.visualViewport;
+          const gap=Math.max(0,innerHeight-v.height-v.offsetTop);
+          document.getElementById('app')?.style.setProperty('--kb',gap+'px');
+        },
+        flowKeys(e){
+          if(e.isComposing || e.keyCode===229 || document.querySelector('dialog[open]'))return;
+          const layers=Array.from(document.querySelectorAll('.momo-dialog-overlay,.momo-more-overlay')).filter(n=>n.getClientRects().length);
+          if(!layers.length){
+            if(e.altKey && e.code==='KeyN' && !e.repeat && !e.target.closest('input,textarea,select,[contenteditable]')){
+              e.preventDefault();this.openStudio('快速新增');
+            }
+            return;
+          }
+          if(layers.length!==1)return;
+          const layer=layers[0], form=layer.querySelector('form[data-entry]');
+          if(!form && !layer.matches('.momo-more-overlay'))return;
+          if(e.key==='Escape' && !e.repeat){e.preventDefault();layer.click();}
+          if(form && (e.ctrlKey||e.metaKey) && e.key==='Enter' && form.contains(e.target)){
+            e.preventDefault();
+            if(!e.repeat && !form.querySelector('button[type=submit]:disabled'))form.requestSubmit();
+          }
+          if(e.key==='Tab'){
+            const nodes=[...layer.querySelectorAll('input,select,textarea,button,[tabindex]')].filter(n=>!n.disabled&&n.tabIndex>=0&&n.getClientRects().length);
+            if(!nodes.length)return;
+            if(!nodes.includes(e.target)||e.target===(e.shiftKey?nodes[0]:nodes.at(-1))){
+              e.preventDefault();(e.shiftKey?nodes.at(-1):nodes[0]).focus();
+            }
+          }
+        },
+        cancelFlow(){clearTimeout(this._pressTimer);this._press=null;},
+        startFlow(e,kind){
+          this.cancelFlow();
+          if(!e.isPrimary||e.button!==0)return;
+          this._press={x:e.clientX,y:e.clientY,id:e.pointerId,kind};
+          if(kind==='month'||kind==='sheet'){
+            e.target.setPointerCapture?.(e.pointerId);
+            return;
+          }
+          this._pressTimer=setTimeout(()=>{
+            this.flowActions={
+              dashboard:['回到本月','抓行事曆'],orders:['記業績','搜尋業績'],
+              expenses:['記支出','搜尋支出'],more:['顧客','庫存','報表','安全']
+            }[kind];
+            this.cancelFlow();
+            this._ignoreTap=performance.now()+750;
+            this.$nextTick(()=>this.$refs.flowMenu.showModal());
+          },520);
+        },
+        moveFlow(e){
+          const p=this._press;
+          if(!p||p.id!==e.pointerId)return;
+          const dx=e.clientX-p.x,dy=e.clientY-p.y;
+          if(p.kind==='sheet'){
+            e.currentTarget.parentElement.style.translate='0 '+Math.min(110,Math.max(0,dy))+'px';
+          }else if(p.kind!=='month' && Math.hypot(dx,dy)>10)this.cancelFlow();
+        },
+        endFlow(e){
+          const p=this._press;
+          this.cancelFlow();
+          if(e.currentTarget.classList.contains('ios-sheet-handle'))e.currentTarget.parentElement.style.translate='';
+          if(!p||p.id!==e.pointerId||e.type==='pointercancel')return;
+          const dx=e.clientX-p.x,dy=e.clientY-p.y;
+          if(p.kind==='sheet'&&dy>72&&dy>Math.abs(dx))e.currentTarget.closest('.momo-dialog-overlay,.momo-more-overlay')?.click();
+          if(p.kind==='month'&&Math.abs(dx)>46&&Math.abs(dx)>Math.abs(dy)*1.6){
+            this._ignoreTap=performance.now()+450;
+            this.shiftMonth(dx<0?1:-1);
+          }
+        },
+        blockFlowClick(e){
+          if(e.detail && performance.now()<this._ignoreTap){e.preventDefault();e.stopPropagation();}
+          this._ignoreTap=0;
+        },
+        runFlow(label){
+          this.$refs.flowMenu.close();
+          this._ignoreTap=0;
+          if(label==='抓行事曆')return document.querySelector('.mobile-sync-button')?.click();
+          if(label==='回到本月'){
+            this.visitTab('dashboard');
+            [this.selectedYear,this.selectedMonth]=this.operatingToday.split('-');
+            return;
+          }
+          if(label.startsWith('記'))return this.studioPick({kind:'add',item:label.slice(1)});
+          if(label.startsWith('搜尋')){
+            const tab=label==='搜尋業績'?'orders':'expenses';
+            const reveal=()=>{const input=document.querySelector('.momo-'+tab+'-page input[type=search]');input?.focus();input?.scrollIntoView({block:'center'});};
+            if(this.activeTab!==tab){this._focusList=reveal;this.activeTab=tab;}
+            else this.$nextTick(reveal);
+            if(tab==='expenses')this.expenseToolsPanel='filter';
+            return;
+          }
+          this.visitTab({顧客:'crm',庫存:'inventory',報表:'report',安全:'safety'}[label]);
+        },
+        async commitEdit(kind,row){
+          if(this.savingRow!==null)return;
+          this.savingRow=row.id;
+          try{
+            if(await this['save'+kind+'Draft'](row))this.flashRow(row.id);
+          }finally{this.savingRow=null;}
+        },
+        flashRow(id){
+          this.$nextTick(()=>requestAnimationFrame(()=>{
+            const el=document.querySelector('[data-flow-id="'+CSS.escape(String(id))+'"]');
+            if(!el)return;
+            el.scrollIntoView({block:'center',behavior:'instant'});
+            el.classList.add('just-saved');
+            setTimeout(()=>el.classList.remove('just-saved'),1500);
+          }));
+        },
+        revealEditor(node){
+          requestAnimationFrame(()=>{
+            if(!node.isConnected)return;
+            const rect=node.getBoundingClientRect();
+            const bottom=(document.querySelector('.mobile-primary-nav')?.getBoundingClientRect().top || innerHeight)-12;
+            if(rect.top<70 || rect.bottom>bottom)
+              window.scrollBy({top:rect.top-84,behavior:'instant'});
+          });
+        },
+        focusEntry(form,kind){
+          const field=kind==='order' && !this.isTopupForm ? this.$refs.customerNameInput :
+            form.querySelector(kind==='expense'||this.isTopupForm && kind==='order'?'input[type=number]':'input[type=text],input:not([type])');
+          (field || form.querySelector('input'))?.focus({preventScroll:true});
+        },
+        placeUndo(e){
+          this.stockNoticeTop=e.currentTarget.getBoundingClientRect().bottom>innerHeight-190;
+        },
+        rememberSearch(kind){
+          const tab={customer:'crm',order:'orders',expense:'expenses',stock:'inventory'}[kind];
+          if(tab && this.studioMode==='搜尋' && this.studioQuery.trim()){
+            this.flowBack={tab,label:'返回搜尋結果',query:this.studioQuery,index:this.studioIndex,page:this.searchPage,
+              y:this.$refs.studioDialog.querySelector('.studio-list')?.scrollTop||0};
+          }
+        },
+        returnFlow(){
+          const b=this.flowBack;
+          if(!b)return;
+          this.flowBack=null;
+          if(b.query){
+            this.openStudio('搜尋');
+            this.studioQuery=b.query;
+            this.searchPage=b.page;
+            this.studioIndex=b.index;
+            this.$nextTick(()=>{const list=this.$refs.studioDialog.querySelector('.studio-list');if(list)list.scrollTop=b.y;});
+            return;
+          }
+          if(b.customer){
+            this.closeCustomerHistory();
+            this.activeTab='crm';
+            this.expandedCrmCustomerName=b.customer;
+          }else{
+            this.activeTab='report';
+            this.selectedYear=b.year;
+            this.selectedMonth=b.month;
+            this.reportViewMode='annual';
+            this.reportAnalysisTab='monthly';
+          }
+          this._flowRestore=b;
+        },
+        resumeFlow(){
+          this._focusList?.();
+          this._focusList=null;
+          const b=this._flowRestore;
+          this._flowRestore=null;
+          if(!b)return;
+          window.scrollTo({top:b.y,behavior:'instant'});
+          if(b.customer){
+            const card=document.getElementById('crm-card-'+b.customer);
+            if(card)card.scrollTop=b.inside;
+          }
+        },
+        studioEnter(e){
+          if(e.isComposing || e.keyCode===229)return;
+          e.preventDefault();
+          this.studioPick(this.studioResults[this.studioIndex]);
+        }
+      }
+    };
     const momoApp = createApp({
-      mixins: [fixedExpensesUI,{
+      mixins: [studioFlow,fixedExpensesUI,{
         data() {
           return { operatingToday:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}), locatedExpense:null, heatOpen:false, heatDate:null, trendIndex:null, searchPage:-1, tabOffsets:{}, locatedOrder:null, railSmall:false, studioMode:'', studioQuery:'', studioIndex:0, themeChoice:'system', systemDark:false };
         },
@@ -593,10 +782,12 @@
             const reveal=this._reviewAfterEnter;
             this._reviewAfterEnter=null;
             reveal?.();
+            this.resumeFlow();
           },
           studioPick(row) {
             if (!row) return;
             const {kind,item} = row;
+            this.rememberSearch(kind);
             if (item==='儲值') return this.openStudio('儲值');
             this.$refs.studioDialog.close();
             if (kind==='customer') return this.goToCustomerCRM(item.id);
@@ -4049,6 +4240,7 @@
           if (section === 'maintenance') this.initializeLocalDiagnostics();
         },
         activeTab(newVal) {
+          if(this.flowBack?.tab!==newVal)this.flowBack=null;
           if(newVal==='report' && this.selectedMonth==='All' && this.reportViewMode==='monthly') this.setReportViewMode('annual');
           this.showMobileMorePages = false;
           if (newVal !== 'crm') {
@@ -13029,6 +13221,7 @@
           if (needsAccount) this.showToast('請先選擇要入帳的原始儲值帳戶', 'info');
         },
         openCustomerOrders(customerRef) {
+          if(this.activeTab==='crm')this.flowBack={tab:'orders',label:'返回顧客檔案',customer:customerRef,y:scrollY,inside:document.getElementById('crm-card-'+customerRef)?.scrollTop||0};
           const group = this.customerDisplayGroup(customerRef, customerRef);
           this.ordersCustomerHistoryId = group?.id || null;
           this.ordersSearchQuery = group ? '' : String(customerRef || '');
@@ -13235,6 +13428,7 @@
           this.selectedYear = String(y);
         },
         openReportMonth(month) {
+          this.flowBack={tab:'orders',label:'返回年度明細',year:this.selectedYear,month:this.selectedMonth,y:scrollY};
           this.ordersCustomerHistoryId = null;
           this.locatedOrder = null;
           this.clearOrdersFilters();
@@ -13663,6 +13857,7 @@
             const topup = order.paymentMethod === '儲值進帳';
             const keepAdding = !topup && this.continueAddingOrders;
             if (!keepAdding) this.newOrder.date=this.operatingToday;
+            if (!keepAdding) this.flashRow(order.id);
             this.showMobileAddOrderForm = keepAdding;
             if (keepAdding) this.$nextTick(() => this.$refs.customerNameInput?.focus());
             this.activeTab = 'orders';
@@ -13836,6 +14031,7 @@
 
           this.saveExpenses();
           this.recordOperation('expense_create', '新增支出', `${expense.date} ${expense.category} · ${expense.paymentMethod} NT$ ${this.formatNumber(expense.amount)}`, { expenseId: id });
+          this.flashRow(id);
           this.showToast(this.manualCloudMode && this.manualChangesPending ? '已存本機，待上傳' : '支出新增成功！');
 
           this.resetNewExpenseDraft();
@@ -14116,6 +14312,7 @@
 
           this.saveInventory();
           this.recordOperation('inventory_create', '新增庫存', this.inventory.at(-1)?.name || '', { itemId: id });
+          this.flashRow(id);
           this.showToast('商品已建檔');
 
           this.newInventory.name = '';
