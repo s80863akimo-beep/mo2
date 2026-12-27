@@ -123,7 +123,7 @@ const legacyLedger = [
       assert.match(await page.evaluate(()=>window.__MOMO_QA_APP__.ordersSearchQuery),/測試.*剪髮.*2026-07-02/);
       for (const selector of ['.report-operations-metric','.report-operations-panel']) {
         const color = await page.locator(selector).first().evaluate(el=>getComputedStyle(el).backgroundColor);
-        assert.match(color,/^rgb\((32|23),/);
+        assert.match(color,/^rgb\((33, 33, 33|23, 23, 23)\)$/);
       }
       await page.emulateMedia({colorScheme:'light'});
       await page.evaluate(period=>{const app=window.__MOMO_QA_APP__;app.clearOrdersFilters();Object.assign(app,period,{activeTab:'dashboard'});},initialPeriod);
@@ -156,6 +156,19 @@ const legacyLedger = [
       });
       await page.getByRole('button',{name:'年度分析',exact:true}).click();
       await page.locator('.report-annual-panel').waitFor();
+      await page.emulateMedia({colorScheme:'dark'});
+      await page.locator('#app.studio-dark').waitFor();
+      assert.equal(await page.locator('.curve-months span').count(),12);
+      assert.ok(await page.locator('.report-trend-scroll').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+      assert.deepEqual(await page.locator('.chart-key span').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n,'::before').backgroundColor)),
+        await page.locator('.annual-curves polyline').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).stroke)));
+      await page.locator('.report-analysis-tab').filter({hasText:'結構'}).click();
+      await page.locator('.report-breakdown-panel button').filter({hasText:'支出分類'}).click();
+      await page.locator('.share-track .expense').first().waitFor();
+      assert.ok(await page.locator('.share-track .expense').first().evaluate(n=>getComputedStyle(n).backgroundColor!==getComputedStyle(n.parentElement).backgroundColor));
+      assert.equal(await page.locator('.report-breakdown-panel button').evaluateAll(nodes=>new Set(nodes.map(n=>getComputedStyle(n).backgroundColor)).size),2);
+      await page.locator('.report-analysis-tab').filter({hasText:'趨勢'}).click();
+      await page.emulateMedia({colorScheme:'light'});
       await page.locator('.heat-panel summary').click();
       await page.locator('.heat-grid button').first().waitFor();
       assert.equal(await page.locator('.heat-grid button').count(),365);

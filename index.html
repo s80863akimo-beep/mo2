@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.26-studio-4">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.27-studio-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.26-studio-4"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.27-studio-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.26-studio-4">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.27-studio-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1063,6 +1063,9 @@
               <div class="text-xs font-bold text-slate-500">{{ selectedMonth === 'All' ? '全年' : '本月' }}服務營業額</div>
               <div class="momo-revenue-text text-3xl sm:text-4xl font-black tabular-nums mt-1">NT$ {{ formatNumber(homeMonthSummary.revenue) }}</div>
               <small v-if="studioComparison?.changes.revenue">較上月同期 {{ studioComparison.changes.revenue }} · {{ studioComparison.delta }}</small>
+              <div v-if="homeMonthSummary.trend.some(bar=>bar.amount)" class="revenue-spark" aria-hidden="true">
+                <i v-for="bar in homeMonthSummary.trend" :key="bar.label" :class="{'is-loss':bar.amount<0,'is-empty':!bar.amount}" :style="{height:bar.height+'%'}"></i>
+              </div>
               <div class="mt-2 text-sm font-bold text-slate-700">{{ homeMonthSummary.count }} 筆服務 · {{ homeMonthSummary.attendance.label }}</div>
               <p v-if="homeMonthSummary.attendance.note" class="mt-1 text-[11px] font-bold text-slate-500">{{ homeMonthSummary.attendance.note }}</p>
               <div class="studio-totals">
@@ -3402,22 +3405,22 @@
           <section v-if="reportViewMode === 'annual' && reportAnalysisTab === 'trend'" class="report-panel report-analysis-panel report-trend-panel momo-surface bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
             <div class="report-panel-header momo-section-header px-4 py-4 sm:px-6 flex items-center justify-between border-b border-slate-100">
               <div><h2 class="text-base sm:text-lg font-black text-slate-800">月度趨勢</h2><p class="text-[10px] font-bold text-slate-400 mt-0.5">營業額、支出與淨利</p></div>
-              <div class="flex items-center gap-3 text-[9px] font-black"><span class="momo-revenue-text text-macaron-peach-500">● 營業額</span><span style="color:#FF9F0A">● 支出</span><span style="color:#34C759">● 淨利</span></div>
+              <div class="chart-key"><span>營業額</span><span>支出</span><span>淨利</span></div>
             </div>
             <div class="report-trend-scroll p-4 sm:p-6 overflow-x-auto">
-              <svg viewBox="0 0 600 150" class="w-full min-w-[560px] h-auto">
-                <line v-for="y in [20,55,90,125]" :key="y" x1="30" :y1="y" x2="585" :y2="y" stroke="#E2E8F0" stroke-dasharray="3,3" stroke-width="0.8"></line>
-                <line x1="30" :y1="reportTrendChart.zeroY" x2="585" :y2="reportTrendChart.zeroY" stroke="#94A3B8" stroke-width="1"></line>
-                <polyline :points="reportTrendChart.revenuePoints" fill="none" stroke="#5E5CE6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></polyline>
-                <polyline :points="reportTrendChart.expensePoints" fill="none" stroke="#FF9F0A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
-                <polyline :points="reportTrendChart.netPoints" fill="none" stroke="#34C759" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
+              <svg viewBox="0 0 600 150" class="annual-curves" preserveAspectRatio="none" role="img" aria-label="全年每月營業額、支出與淨利趨勢">
+                <line v-for="y in [20,55,90,125]" :key="y" x1="30" :y1="y" x2="585" :y2="y" stroke="var(--line)" stroke-dasharray="3,3" stroke-width="0.8"></line>
+                <line x1="30" :y1="reportTrendChart.zeroY" x2="585" :y2="reportTrendChart.zeroY" stroke="var(--sub)" stroke-width="1"></line>
+                <polyline :points="reportTrendChart.revenuePoints" fill="none" stroke="var(--sales)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></polyline>
+                <polyline :points="reportTrendChart.expensePoints" fill="none" stroke="var(--cost)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
+                <polyline :points="reportTrendChart.netPoints" fill="none" stroke="var(--profit)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
                 <g v-for="point in reportTrendChart.points" :key="point.month">
-                  <circle :cx="point.x" :cy="point.revenueY" r="3" fill="#5E5CE6"></circle>
-                  <circle :cx="point.x" :cy="point.expenseY" r="2.5" fill="#FF9F0A"></circle>
-                  <circle :cx="point.x" :cy="point.netY" r="2.5" fill="#34C759"></circle>
-                  <text :x="point.x" y="146" text-anchor="middle" fill="#64748B" font-size="9" font-weight="700">{{ point.month }}月</text>
+                  <circle :cx="point.x" :cy="point.revenueY" r="3" fill="var(--sales)"></circle>
+                  <circle :cx="point.x" :cy="point.expenseY" r="2.5" fill="var(--cost)"></circle>
+                  <circle :cx="point.x" :cy="point.netY" r="2.5" fill="var(--profit)"></circle>
                 </g>
               </svg>
+              <div class="curve-months"><span v-for="point in reportTrendChart.points" :key="point.month">{{ Number(point.month) }}</span></div>
             </div>
           </section>
 
@@ -3425,14 +3428,14 @@
           <section v-if="reportViewMode === 'annual' && reportAnalysisTab === 'structure'" class="report-panel report-analysis-panel report-breakdown-panel momo-surface bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
             <div class="report-panel-header report-breakdown-header momo-section-header px-4 pt-4 sm:px-6 sm:pt-5"><h2 class="text-base sm:text-lg font-black text-slate-800">收支結構</h2>
               <div class="report-breakdown-toggle grid grid-cols-2 mt-3 border border-slate-200 rounded-xl overflow-hidden">
-                <button @click="reportBreakdownTab = 'income'" class="min-h-[44px] text-xs font-black border-r border-slate-200" :class="reportBreakdownTab === 'income' ? 'bg-macaron-peach-500 text-white' : 'bg-white text-slate-500'">服務收入</button>
-                <button @click="reportBreakdownTab = 'expense'" class="min-h-[44px] text-xs font-black" :class="reportBreakdownTab === 'expense' ? 'bg-sky-500 text-white' : 'bg-white text-slate-500'">支出分類</button>
+                <button @click="reportBreakdownTab = 'income'" class="min-h-[44px] text-xs font-black border-r border-slate-200" :aria-pressed="reportBreakdownTab === 'income'">服務收入</button>
+                <button @click="reportBreakdownTab = 'expense'" class="min-h-[44px] text-xs font-black" :aria-pressed="reportBreakdownTab === 'expense'">支出分類</button>
               </div>
             </div>
             <div class="p-4 sm:p-6 divide-y divide-slate-100">
               <div v-for="row in reportBreakdownRows" :key="row.label" class="py-3 first:pt-0 last:pb-0">
                 <div class="flex items-center justify-between gap-3"><span class="text-sm font-black text-slate-700">{{ row.label }}</span><div class="text-right"><span class="text-sm font-black text-slate-800">NT$ {{ formatNumber(row.amount) }}</span><span class="ml-2 text-[10px] font-bold text-slate-400">{{ row.percentage }}%</span></div></div>
-                <div class="h-1.5 rounded-full bg-slate-100 overflow-hidden mt-2"><div class="h-full rounded-full" :class="reportBreakdownTab === 'income' ? 'momo-revenue-bar' : 'bg-sky-400'" :style="{ width: row.percentage + '%' }"></div></div>
+                <div class="share-track"><span :class="reportBreakdownTab" :style="{width:row.percentage+'%'}"></span></div>
               </div>
               <div v-if="!reportBreakdownRows.length" class="momo-inline-empty">此年度尚無資料</div>
             </div>
@@ -4149,7 +4152,7 @@
     <!-- Desktop full navigation -->
     <nav class="desktop-full-nav glass-panel fixed floating-nav z-40 hidden sm:grid gap-1 py-2 px-2" :style="{ gridTemplateColumns: `repeat(${navTabs.length + 1}, minmax(0, 1fr))` }" aria-label="全部頁面">
       <div class="studio-rail">
-        <button @click="railSmall=!railSmall" :aria-label="railSmall?'展開側欄':'收合側欄'"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/></svg><span>momohair</span></button>
+        <button @click="railSmall=!railSmall" :aria-label="railSmall?'展開側欄':'收合側欄'"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/></svg><span class="rail-brand"><img src="/icons/momo-logo-mark.png" alt="" width="29" height="29">momohair</span></button>
         <button class="studio-solid" @click="openStudio('快速新增')" aria-label="快速新增">＋<span>快速新增</span></button>
         <button @click="openStudio('搜尋')" aria-label="全域搜尋"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>搜尋　⌘ / Ctrl K</span></button>
       </div>
@@ -4549,9 +4552,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.26-studio-4"></script>
+  <script src="/assets/momo-core.js?v=2026.12.27-studio-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.26-studio-4"></script>
+  <script src="/assets/momo-app.js?v=2026.12.27-studio-1"></script>
 </body>
 </html>
