@@ -506,7 +506,7 @@
       body.momo-ios-perf .crm-customer-card,
       body.momo-ios-perf .momo-list-page .rounded-xl.border.border-slate-100.bg-white {
         content-visibility: auto;
-        contain-intrinsic-size: 1px 220px;
+        contain-intrinsic-size: auto 220px;
       }
     }
 
@@ -10878,11 +10878,30 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
  #app .momo-toast.is-success{pointer-events:auto}
  #app.typing .mobile-primary-nav,#app.typing .flow-back{visibility:hidden}
  #app.typing .momo-dialog-overlay:has(form[data-entry]){bottom:var(--kb)}
- #app.typing .momo-dialog-overlay .ios-sheet:has(form[data-entry]){max-height:calc(100dvh - var(--kb) - env(safe-area-inset-top))!important}
- #app.typing:not(:has(.momo-confirm-overlay)) .keyboard-done{display:block;position:fixed;z-index:105;top:calc(8px + env(safe-area-inset-top));right:58px;border-radius:15px;padding:0 14px;min-height:44px;background:var(--ink)!important;color:var(--paper)!important}
- #app.typing :is(input,textarea){scroll-margin-block:84px 104px}
+ #app.typing .momo-dialog-overlay .ios-sheet:has(form[data-entry]){max-height:calc(var(--view-height,100dvh) - env(safe-area-inset-top))!important}
+ #app.typing:not(:has(.momo-confirm-overlay)) .keyboard-done{display:block;position:fixed;z-index:105;bottom:calc(var(--kb,0px) + 4px);right:12px;border-radius:15px;padding:0 14px;min-height:44px;background:var(--ink)!important;color:var(--paper)!important}
+ #app.typing :is(input,textarea){scroll-margin-block:84px 126px}
+ #app.typing :is(.orders-mobile-editor,.expense-mobile-editor,.inventory-mobile-editor)>div:has(>button+button){position:static!important}
+ #app.typing main{padding-bottom:calc(var(--kb,0px) + 110px)!important}
+ #app.typing:has(.keyboard-done) .momo-dialog-overlay:has(form[data-entry]){bottom:calc(var(--kb) + 50px)}
+ #app.typing:has(.keyboard-done) .ios-sheet:has(form[data-entry]){max-height:calc(var(--view-height) - 54px - env(safe-area-inset-top))!important}
+ body.momo-ios-perf #app .momo-list-page :is(.orders-mobile-card,.expense-mobile-card){contain-intrinsic-size:auto 72px}
+}
+#app .list-more{display:block;margin:12px auto;min-height:44px;color:var(--accent)}
+#app .studio-list[inert]{opacity:.55}
+@media(max-width:767px){
+ #app .mobile-month-label[data-preview]{position:relative}
+ #app .mobile-month-label[data-preview]::after{content:attr(data-preview);position:absolute;inset:0;display:grid;place-items:center;background:var(--paper);color:var(--accent);border-radius:12px}
+ #app .row-dragging .swipe-actions{clip-path:inset(0 0 0 var(--reveal,140px));pointer-events:none;animation:none!important}
+ #app .row-dragging .swipe-actions+button::before{display:none}
+ #app .edge-moving{box-shadow:-8px 0 18px rgb(0 0 0/.08)}
+ #app .mobile-primary-nav::after{content:"";position:absolute;top:2px;left:0;width:20%;height:3px;pointer-events:none;transform:translateX(calc(var(--slot)*100%));background:linear-gradient(to right,transparent 34%,var(--accent) 34% 66%,transparent 66%)}
+ body.flow-lite #app :is(.mobile-primary-nav,.momo-app-header,.ios-sheet,.edge-moving){box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+ body.flow-lite #app :is(button,.ios-sheet,.swipe-actions,.just-saved){animation:none!important;transition:none!important}
+ body.flow-lite #app .mobile-primary-nav::after{transition:none}
 }
 @media(prefers-reduced-motion:no-preference){
+ #app .mobile-primary-nav::after{transition:transform .21s cubic-bezier(.2,.85,.32,1)}
  #app button[data-swipe]{transition:background-color .12s ease,scale .12s ease}
  #app .swipe-actions{animation:studio-reveal .15s ease-out}
 }
