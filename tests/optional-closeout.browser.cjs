@@ -133,6 +133,8 @@ const legacyLedger = [
         await page.mouse.move(r.x+18,r.y+24,{steps:6});
         await page.mouse.up();
         await page.locator('.swipe-actions .danger').waitFor({timeout:3500});
+        await row.click({position:{x:r.width-165,y:20}});
+        assert.equal(await page.locator('.swipe-actions').count(),0,'first tap folds the actions');
         assert.equal(await page.locator('.orders-mobile-editor').count(),0);
         assert.equal(await page.locator('.momo-confirm-overlay').count(),0);
         assert.deepEqual(await page.evaluate(()=>[localStorage.momo_orders,localStorage.momo_expenses]),beforeStudio);

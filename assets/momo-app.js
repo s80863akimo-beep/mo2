@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.27-touch-1';
+    const APP_VERSION = '2026.12.27-fast-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -305,9 +305,52 @@
     };
 
     const studioFlow = {
-      data(){ return { flowBack:null, stockNoticeTop:false, flowActions:[], savingRow:null, swipeKey:'', numericEntry:false }; },
+      data(){ return { flowBack:null, stockNoticeTop:false, flowActions:[], savingRow:null, swipeKey:'', numericEntry:false, stockLimit:30,expenseLimit:30,pinnedStock:null,searchWaiting:false,searchTerm:'' }; },
+      directives:{
+        growList:{
+          mounted(el,{value}){
+            if(!window.IntersectionObserver)return;
+            el._more=new IntersectionObserver(entries=>{
+              if(el.isConnected&&entries.some(entry=>entry.isIntersecting))value();
+            },{rootMargin:'380px'});
+            el._more.observe(el);
+          },
+          unmounted(el){el._more?.disconnect();}
+        }
+      },
+      computed:{
+        steadyStock(){
+          if(!this.pinnedStock)return this.filteredInventory;
+          const current=new Map(this.inventory.map(item=>[item.id,item]));
+          return this.pinnedStock.map(id=>current.get(id)).filter(Boolean);
+        },
+        stockWindow(){return this.steadyStock.slice(0,this.stockLimit);},
+        expenseWindow(){
+          let left=this.expenseLimit;
+          const groups=[];
+          for(const group of this.groupedExpenses){
+            const fullCount=group.expenses.length;
+            const count=this.collapsedExpenseDates[group.date]?0:fullCount;
+            if(left<=0)return {groups,more:true};
+            groups.push({...group,fullCount,expenses:group.expenses.slice(0,Math.min(count,left))});
+            left-=count;
+            if(left<0)return {groups,more:true};
+          }
+          return {groups,more:false};
+        }
+      },
       watch:{
-        activeTab(){this.swipeKey='';},
+        activeTab(){this.swipeKey='';this.pinnedStock=null;},
+        inventorySearchQuery:'resetStockWindow',inventoryFilterMode:'resetStockWindow',
+        expenseSearchQuery(){this.expenseLimit=30;},
+        expenseFilterCategory(){this.expenseLimit=30;},
+        studioMode(mode){
+          clearTimeout(this._searchDelay);
+          this.searchWaiting=false;
+          this.searchTerm=mode?this.studioQuery:'';
+          // Drop cached references to the full search results when the palette closes.
+          if(!mode)void this.searchMatches;
+        },
         selectedMonth(){this.swipeKey='';},
         selectedYear(){this.swipeKey='';}
       },
@@ -315,19 +358,128 @@
         window.addEventListener('keydown',this.flowKeys,true);
         this.bindTouch(true);
         window.visualViewport?.addEventListener('resize',this.keyboardSpace);
+        this._foldSwipe=()=>{if(this.swipeKey&&!this._touchFlow?.drag)this.swipeKey='';};
+        window.addEventListener('scroll',this._foldSwipe,{passive:true});
       },
       beforeUnmount(){
         this.bindTouch(false);
+        this._endPull?.();
+        cancelAnimationFrame(this._frameCheck);
+        clearTimeout(this._liteTimer);
+        document.body.classList.remove('flow-lite');
+        clearTimeout(this._stockIdle);
+        clearTimeout(this._searchDelay);
         window.removeEventListener('keydown',this.flowKeys,true);
         window.visualViewport?.removeEventListener('resize',this.keyboardSpace);
+        window.removeEventListener('scroll',this._foldSwipe);
         this.cancelFlow();
       },
       methods:{
+        sampleFrames(){
+          if(innerWidth>=768||this._frameCheck||this._liteTimer||document.hidden)return;
+          let last=performance.now(),slow=0,left=18;
+          const check=()=>{
+            this._frameCheck=0;
+            if(document.hidden)return;
+            const now=performance.now();
+            if(now-last>42)slow++;
+            last=now;
+            if(slow>=3){
+              document.body.classList.add('flow-lite');
+              this._liteTimer=setTimeout(()=>{
+                document.body.classList.remove('flow-lite');
+                this._liteTimer=0;
+              },12000);
+            }else if(--left)this._frameCheck=requestAnimationFrame(check);
+          };
+          this._frameCheck=requestAnimationFrame(check);
+        },
+        // Only listen for a cancellable pull on a sheet already at its upper edge.
+        sheetPullStart(e){
+          this._endPull?.();
+          const t=e.target,body=t.closest('.momo-dialog-body');
+          if(innerWidth>=768||!body||body.scrollTop>0||e.touches.length!==1||
+            t.closest('button,a,input,select,textarea,label,[contenteditable]')||
+            document.activeElement?.matches('input,textarea'))return;
+          const panel=body.closest('.ios-sheet');
+          if(!panel||panel.matches('.momo-dialog--auth')||panel.closest('.momo-confirm-overlay')||
+             panel.querySelector('.cloud-conflict-header,.cloud-restore-header'))return;
+          const close=panel.querySelector('.momo-dialog-close,.momo-settings-close');
+          if(!close)return;
+          const {clientX:x,clientY:y}=e.touches[0];
+          let distance=0;
+          const end=ev=>{
+            body.removeEventListener('touchmove',move);
+            body.removeEventListener('touchend',end);
+            body.removeEventListener('touchcancel',end);
+            this._endPull=null;
+            if(!distance)return;
+            const last=panel.style.translate;
+            panel.style.translate='';
+            if(ev?.type==='touchend'&&distance>88&&body.scrollTop<=0&&panel.isConnected)close.click();
+            else this.iosMotion(panel,last,'0 0');
+          };
+          const move=ev=>{
+            const point=ev.touches[0],dy=point.clientY-y;
+            if(!ev.cancelable||ev.touches.length!==1||body.scrollTop>0||dy<=0||dy<Math.abs(point.clientX-x)*1.4)return end();
+            ev.preventDefault();
+            distance=dy;
+            panel.style.translate='0 '+Math.min(180,dy*.7)+'px';
+          };
+          this._endPull=end;
+          body.addEventListener('touchmove',move,{passive:false});
+          body.addEventListener('touchend',end);
+          body.addEventListener('touchcancel',end);
+        },
+        rowAnchor(id){
+          return document.querySelector('[data-flow-id="'+CSS.escape(String(id))+'"]');
+        },
+        rememberRemoval(id){
+          this._removal={id:String(id),tab:this.activeTab,time:performance.now()};
+        },
+        settleRemoval(el){
+          const pending=this._removal;
+          if(!pending||pending.id!==el.dataset.flowId||pending.tab!==this.activeTab||performance.now()-pending.time>60000)return;
+          this._removal=null;
+          const rows=[...document.querySelectorAll('[data-flow-id]')];
+          const index=rows.indexOf(el),next=rows[index+1]||rows[index-1];
+          if(!next||index<0)return;
+          const y=el.getBoundingClientRect().top;
+          this.$nextTick(()=>{
+            if(!next.isConnected||this.activeTab!==pending.tab||this.rowAnchor(pending.id))return;
+            const top=next.getBoundingClientRect().top;
+            if(y<80)window.scrollBy({top:top-80,behavior:'instant'});
+            if(top<innerHeight)this.iosMotion(next,'0 8px','0 0',145);
+          });
+        },
+        resetStockWindow(){this.pinnedStock=null;this.stockLimit=30;},
+        stepStock(item,delta){
+          if(!this.pinnedStock)this.pinnedStock=this.filteredInventory.map(row=>row.id);
+          clearTimeout(this._stockIdle);
+          this._stockIdle=setTimeout(()=>{this.pinnedStock=null;},950);
+          return delta===null?this.refillInventoryToSafety(item):this.adjustStock(item,delta);
+        },
+        pauseSearch(){
+          clearTimeout(this._searchDelay);
+          this.searchWaiting=true;
+        },
+        queueSearch(e){
+          this.pauseSearch();
+          if(e.isComposing||e.target.composing)return;
+          this._searchDelay=setTimeout(()=>this.applySearch(),100);
+        },
+        applySearch(){
+          clearTimeout(this._searchDelay);
+          this.searchWaiting=false;
+          this.searchTerm=this.studioQuery;
+          this.changeSearchPage(-1);
+        },
         bindTouch(on){
           const bind=on?'addEventListener':'removeEventListener';
           for(const type of ['pointerdown','pointermove','pointerup','pointercancel','click']){
             document[bind](type,this.touchFlow,true);
           }
+          document[bind]('touchstart',this.sheetPullStart,{passive:true,capture:true});
           for(const event of ['focusin','focusout'])document[bind](event,this.trackInput);
           window.visualViewport?.[bind]('scroll',this.viewportOffset);
           if(!on){
@@ -350,13 +502,14 @@
           const root=document.getElementById('app');
           const gap=Math.max(0,innerHeight-v.height-v.offsetTop);
           root?.style.setProperty('--kb',gap+'px');
+          root?.style.setProperty('--view-height',v.height+'px');
           root?.classList.toggle('typing',innerHeight-v.height>90);
         },
         finishNumeric(){
           if(document.activeElement?.matches('input'))document.activeElement.blur();
         },
         iosMotion(el,from,to,ms=215){
-          if(!el||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+          if(!el||el.childElementCount>28||document.body.classList.contains('flow-lite')||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
           el.getAnimations().filter(a=>a.id==='ios-flow').forEach(a=>a.cancel());
           el.animate([{translate:from},{translate:to}],{id:'ios-flow',duration:ms,easing:'cubic-bezier(.2,.86,.32,1.12)'});
         },
@@ -380,14 +533,26 @@
               if(Math.max(Math.abs(dx),Math.abs(dy))<9)return;
               if(Math.abs(d)<1.25*Math.abs(vertical?dx:dy)){this._touchFlow=null;return;}
               p.drag=true;
+              if(p.mode==='row'){
+                p.bar.parentElement.classList.add('row-dragging');
+                this.swipeKey=p.bar.dataset.swipe;
+              }
+              if(p.mode==='back')p.panel.classList.add('edge-moving');
               p.bar.setPointerCapture?.(e.pointerId);
             }
             const x=p.mode==='back'?Math.max(0,dx):Math.max(-150,Math.min(0,dx-(p.open?140:0)));
+            if(p.mode==='row')p.bar.parentElement.style.setProperty('--reveal',Math.max(0,140+x)+'px');
             p.panel.style.translate=vertical?'0 '+Math.min(0,d)+'px':x+'px 0';
             return;
           }
           this._touchFlow=null;
-          if(!p.drag)return;
+          if(!p.drag){
+            if(p.mode==='row'&&e.type==='pointercancel')this.swipeKey='';
+            return;
+          }
+          p.panel.classList.remove('edge-moving');
+          p.bar.parentElement?.classList.remove('row-dragging');
+          p.bar.parentElement?.style.removeProperty('--reveal');
           const last=p.panel.style.translate;
           p.panel.style.translate='';
           this.suppressSlideClick(p.bar);
@@ -397,7 +562,7 @@
             this.swipeKey=open?p.bar.dataset.swipe:'';
             this.iosMotion(p.panel,last,open?'-140px 0':'0 0');
           }else if(up&&vertical&&dy< -34)this.closeToast();
-          else if(up&&p.mode==='back'&&dx>Math.min(innerWidth*.32,112)){
+          else if(up&&p.mode==='back'&&(dx>Math.min(innerWidth*.32,112)||(dx>35&&dx/Math.max(1,e.timeStamp-p.time)>.65))){
             if(this.expandedCrmCustomerName&&!this.flowBack?.query)this.toggleCrmCustomer(this.expandedCrmCustomerName);
             else this.returnFlow();
           }else this.iosMotion(p.panel,last,'0 0');
@@ -410,6 +575,9 @@
         },
         touchFlow(e){
           if(e.type==='click'){
+            if(!this._swipeTarget && this.swipeKey && e.target.closest('[data-swipe]')?.dataset.swipe===this.swipeKey){
+              this.swipeKey='';e.stopImmediatePropagation();e.preventDefault();
+            }
             if(e.detail && this._swipeTarget?.contains(e.target) && performance.now()<this._swipeUntil){
               e.stopImmediatePropagation();e.preventDefault();
             }
@@ -418,6 +586,7 @@
           }
           if(e.type==='pointerdown'){
             this._swipeTarget=null;
+            this.sampleFrames();
             if(innerWidth>=768||!e.isPrimary||e.button!==0)return;
             const target=e.target;
             if(target.closest('.momo-dialog-body, .crm-profile-panel')&&!target.closest('button,input,textarea,select,label')){
@@ -473,12 +642,11 @@
         },
         keyboardSpace(){
           const v=window.visualViewport;
-          const gap=Math.max(0,innerHeight-v.height-v.offsetTop);
           this.viewportOffset();
           const field=document.activeElement;
-          if(gap>90 && v.scale===1 && field?.matches('input,textarea')){
+          if(innerHeight-v.height>90 && v.scale===1 && field?.matches('input,textarea')){
             const b=field.getBoundingClientRect();
-            if(b.bottom>v.offsetTop+v.height-86||b.top<v.offsetTop+72)field.scrollIntoView({block:'center',behavior:'instant'});
+            if(b.bottom>v.offsetTop+v.height-132||b.top<v.offsetTop+72)field.scrollIntoView({block:'center',behavior:'instant'});
           }
         },
         flowKeys(e){
@@ -506,12 +674,13 @@
             }
           }
         },
-        cancelFlow(){clearTimeout(this._pressTimer);this._press=null;},
+        cancelFlow(){clearTimeout(this._pressTimer);this._press?.label?.removeAttribute('data-preview');this._press=null;},
         startFlow(e,kind){
           this.cancelFlow();
           if(!e.isPrimary||e.button!==0)return;
           this._press={x:e.clientX,y:e.clientY,id:e.pointerId,kind};
           if(kind==='month'){
+            this._press.label=e.currentTarget.querySelector('.mobile-month-label');
             e.target.setPointerCapture?.(e.pointerId);
             return;
           }
@@ -536,6 +705,13 @@
           const p=this._press;
           if(!p||p.id!==e.pointerId)return;
           const dx=e.clientX-p.x,dy=e.clientY-p.y;
+          if(p.label){
+            if(Math.abs(dx)<14||Math.abs(dx)<Math.abs(dy)*1.6)return p.label.removeAttribute('data-preview');
+            const step=dx<0?1:-1,year=Number(this.selectedYear);
+            const date=new Date(year,Number(this.selectedMonth)-1+step,1);
+            const preview=this.annualNavigation||this.selectedMonth==='All'?(year+step)+'年':date.getFullYear()+' / '+(date.getMonth()+1);
+            if(p.label.dataset.preview!==preview)p.label.dataset.preview=preview;
+          }
           if(p.kind!=='month' && Math.hypot(dx,dy)>10)this.cancelFlow();
         },
         endFlow(e){
@@ -575,8 +751,14 @@
         async commitEdit(kind,row){
           if(this.savingRow!==null)return;
           this.savingRow=row.id;
+          const top=this.rowAnchor(row.id)?.getBoundingClientRect().top;
           try{
-            if(await this['save'+kind+'Draft'](row))this.flashRow(row.id);
+            if(await this['save'+kind+'Draft'](row)){
+              await this.$nextTick();
+              const el=this.rowAnchor(row.id);
+              if(el&&top>=75&&top<innerHeight-100)window.scrollBy({top:el.getBoundingClientRect().top-top,behavior:'instant'});
+              this.flashRow(row.id);
+            }
           }finally{this.savingRow=null;}
         },
         flashRow(id){
@@ -632,7 +814,7 @@
           if(b.query){
             if(this.expandedCrmCustomerName)this.toggleCrmCustomer(this.expandedCrmCustomerName);
             this.openStudio('搜尋');
-            this.studioQuery=b.query;
+            this.searchTerm=this.studioQuery=b.query;
             this.searchPage=b.page;
             this.studioIndex=b.index;
             this.$nextTick(()=>{const list=this.$refs.studioDialog.querySelector('.studio-list');if(list)list.scrollTop=b.y;});
@@ -666,6 +848,7 @@
         studioEnter(e){
           if(e.isComposing || e.keyCode===229)return;
           e.preventDefault();
+          if(this.searchWaiting)this.applySearch();
           this.studioPick(this.studioResults[this.studioIndex]);
         }
       }
@@ -715,9 +898,14 @@
               return counts.get(r.kind)<=10;
             });
           },
-          searchMatches() {
+          searchMatches(){
+            const q=this.searchTerm.trim().toLowerCase();
+            return this.searchIndex.filter(row=>q?row.key.includes(q):this.studioMode!=='搜尋'||row.kind==='page');
+          },
+          hasSearchTerm(){return !!this.searchTerm.trim();},
+          searchIndex() {
             if (!this.studioMode) return [];
-            const q = this.studioQuery.trim().toLowerCase();
+
             const rows = [];
             const collect = (kind, group, items, title, extra = () => '') => {
               for (const item of items) {
@@ -725,8 +913,8 @@
                 const ids = kind==='order' ? [item.orderId,item.id].join(' ') : '';
                 const financial = kind==='order' || kind==='expense';
                 const raw = financial ? [item.date,item.amount].join(' ') : extra(item);
-                if (![label,raw,ids].join(' ').toLowerCase().includes(q)) continue;
-                rows.push({kind,group,item,label,detail:financial ? item.date : raw,financial});
+                const key=[label,raw,ids].join(' ').toLowerCase();
+                rows.push({key,kind,group,item,label,detail:financial ? item.date : raw,financial});
               }
             };
             if (this.studioMode === '儲值') {
@@ -736,7 +924,7 @@
               collect('add','新增',actions,s=>s);
             } else {
               collect('page','頁面',this.navTabs,t=>t.label);
-              if (q) {
+              if(this.hasSearchTerm){
                 collect('customer','顧客',this.crmList,c=>c.name);
                 collect('order','業績',this.accountingOrders,o=>[o.customerName,o.serviceName].join(' '));
                 collect('expense','支出',this.salaryProjection.rows,e=>[e.category,e.notes].join(' '),e=>e.date);
@@ -910,7 +1098,7 @@
             if (!this.localQaRoute && (this.authLoading || this.showAuthSheet || (this.authConfig.required && !this.authUser))) return;
             if (this.cloudConflict || document.querySelector('.momo-dialog-overlay:not([style*="display: none"])')) return;
             this.studioMode = mode;
-            this.studioQuery = '';
+            this.searchTerm=this.studioQuery = '';
             this.studioIndex = 0;
             this.searchPage=-1;
             this.$refs.studioDialog.showModal();
@@ -4269,14 +4457,14 @@
             });
         },
         inventorySummary() {
-          return {
-            items: this.inventory.length,
-            units: this.inventory.reduce((sum, item) => sum + Math.max(0, Number(item.stock) || 0), 0),
-            low: this.inventory.filter(item => {
-              return this.isInventoryLow(item);
-            }).length,
-            out: this.inventory.filter(item => (Number(item.stock) || 0) === 0).length
-          };
+          const totals={items:this.inventory.length,units:0,low:0,out:0};
+          for(const item of this.inventory){
+            const stock=Number(item.stock)||0;
+            totals.units+=Math.max(0,stock);
+            if(this.isInventoryLow(item))totals.low++;
+            if(stock===0)totals.out++;
+          }
+          return totals;
         },
         lowStockItems() {
           return this.inventory.filter(item => (Number(item.stock) || 0) === 0 || this.isInventoryLow(item));

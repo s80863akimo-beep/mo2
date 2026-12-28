@@ -158,6 +158,26 @@ const businessKeys = ['momo_expenses','momo_inventory','momo_orders','momo_custo
     assert.deepEqual(JSON.parse(afterRefill[1]).map(row=>row.stock),[10,3,7]);
     assert.deepEqual(afterRefill.slice(2),inventorySaved.slice(2));
     assert.equal(afterRefill[0],inventorySaved[0]);
+    await page.evaluate(()=>{
+      const app=window.__MOMO_QA_APP__;
+      app.inventoryFilterMode='all';
+      app.inventory=Array.from({length:95},(_,i)=>({
+        id:'rapid'+i,name:'QA'+String(i).padStart(2,'0'),stock:0,minStock:3,notes:''
+      }));
+      window.scrollTo(0,0);
+    });
+    const cards=inventory.locator('.inventory-mobile-item');
+    assert.equal(await cards.count(),30);
+    const plus=inventory.getByRole('button',{name:'QA00 庫存加一'});
+    await plus.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    const b=await plus.boundingBox();
+    for(let i=0;i<2;i++)await page.mouse.click(b.x+b.width/2,b.y+b.height/2);
+    assert.deepEqual(await page.evaluate(()=>window.__MOMO_QA_APP__.inventory.slice(0,2).map(r=>r.stock)),[2,0]);
+    await page.waitForFunction(()=>window.__MOMO_QA_APP__.pinnedStock===null);
+    assert.equal(await plus.count(),0,'resorted after idle');
+    await inventorySearch.fill('QA94');
+    assert.equal(await cards.count(),1,'search includes unmounted rows');
+    assert.match(await cards.innerText(),/QA94/);
     assert.deepEqual(unexpectedWrites,[]);
     console.log('Responsive lists: single layout, search, drafts, expense totals and stock verified in '+browserName);
   } finally {
