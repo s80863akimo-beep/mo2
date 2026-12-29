@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.27-fast-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.28-flow-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.27-fast-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.28-flow-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.27-fast-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.28-flow-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -43,9 +43,9 @@
         </div>
         <input v-if="studioMode!=='快速新增' || desktopListLayout" ref="studioInput" v-model="studioQuery" aria-label="搜尋項目" autocomplete="off"
           :placeholder="studioMode==='搜尋'?'顧客、服務、Order ID、支出、庫存或頁面':'輸入名稱篩選'"
-          @input="queueSearch" @compositionstart="pauseSearch" @compositionend="queueSearch" @keydown.down.prevent="studioMove(1)" @keydown.up.prevent="studioMove(-1)" @keydown.enter="studioEnter">
-        <div v-if="studioQuery.trim() || studioMode==='儲值'" class="result-tools">
-          <small role="status">共 {{ searchMatches.length }} 筆</small>
+          @input="queueSearch" @compositionstart="pauseSearch" @compositionend="queueSearch" @keydown.down="studioMove(1,$event)" @keydown.up="studioMove(-1,$event)" @keydown.enter="studioEnter">
+        <div v-if="studioQuery.trim() || studioMode==='儲值'" class="result-tools" :inert="searchWaiting">
+          <small role="status">{{ searchWaiting ? '搜尋中…' : '共 '+searchMatches.length+' 筆' }}</small>
           <button v-if="searchPage<0 && searchMatches.length>studioResults.length" @click="changeSearchPage(0)">查看全部</button>
           <template v-if="searchPage>=0 && searchMatches.length>30">
             <button :disabled="!searchPage" @click="changeSearchPage(searchPage-1)">上一頁</button>
@@ -53,7 +53,7 @@
             <button :disabled="(searchPage+1)*30>=searchMatches.length" @click="changeSearchPage(searchPage+1)">下一頁</button>
           </template>
         </div>
-        <div class="studio-list" :inert="searchWaiting">
+        <div class="studio-list" :aria-busy="searchWaiting" :inert="searchWaiting">
           <button v-for="(r,i) in studioResults" :key="i" :data-selected="i===studioIndex" @click="studioPick(r)">
             <template v-if="r.kind==='add'">
               <i aria-hidden="true">{{ {業績:'＋',支出:'−',儲值:'◇',庫存:'□'}[r.label] }}</i>
@@ -4108,7 +4108,7 @@
     <!-- Mobile primary navigation -->
     <nav :style="{'--slot':({dashboard:0,orders:1,expenses:3})[activeTab]??4}" @click.capture="blockFlowClick" @contextmenu.prevent class="mobile-primary-nav glass-panel fixed floating-nav z-40 grid sm:hidden" aria-label="主要頁面">
       <button @pointerdown="startFlow($event,tab.id)" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" v-for="tab in mobilePrimaryTabs" :key="'mobile-nav-' + tab.id" @click="visitTab(tab.id)"
-              class="momo-mobile-nav-button" :class="{ 'is-active': activeTab === tab.id }">
+              class="momo-mobile-nav-button" :aria-current="activeTab===tab.id?'page':null" :class="{ 'is-active': activeTab === tab.id }">
         <svg v-if="tab.id === 'dashboard'" class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"></path></svg>
         <svg v-else-if="tab.id === 'orders'" class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 3v18l2-1.5L9 21l2-1.5 2 1.5 2-1.5 2 1.5 2-1.5V3zM9 8h6M9 12h6"></path></svg>
         <svg v-else class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 9h16M8 14h3"></path></svg>
@@ -4116,7 +4116,7 @@
       </button>
       <button class="studio-plus" aria-label="快速新增" @click="openStudio('快速新增')">＋</button>
       <button @pointerdown="startFlow($event,'more')" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" @click="showMobileMorePages = true; showMobileTools = false"
-              class="momo-mobile-nav-button" :class="{ 'is-active': mobileMoreActive }"
+              class="momo-mobile-nav-button" :aria-current="!mobilePrimaryTabs.some(t=>t.id===activeTab)?'page':null" :class="{ 'is-active': mobileMoreActive }"
               aria-haspopup="dialog" :aria-expanded="showMobileMorePages ? 'true' : 'false'">
         <svg class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"></rect><rect x="15" y="3" width="6" height="6" rx="1"></rect><rect x="3" y="15" width="6" height="6" rx="1"></rect><rect x="15" y="15" width="6" height="6" rx="1"></rect></svg>
         <span class="momo-mobile-nav-label">更多</span>
@@ -4569,9 +4569,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.27-fast-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.28-flow-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.27-fast-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.28-flow-1"></script>
 </body>
 </html>

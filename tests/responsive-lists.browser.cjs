@@ -178,6 +178,29 @@ const businessKeys = ['momo_expenses','momo_inventory','momo_orders','momo_custo
     await inventorySearch.fill('QA94');
     assert.equal(await cards.count(),1,'search includes unmounted rows');
     assert.match(await cards.innerText(),/QA94/);
+    const persisted=await readBusiness();
+    await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      app.expenses=Array.from({length:180},(_,i)=>({
+        id:'long'+i,date:'2026-11-10',amount:250,category:'進貨',paymentMethod:'現金',notes:'測試'+i
+      }));
+      app.activeTab='expenses';
+      app.expenseSearchQuery='';
+      app.expenseFilterCategory='All';
+      await app.$nextTick();
+      app.expenseLimit=180;
+      window.scrollTo(0,0);
+    });
+    assert.equal(await expenses.locator('.expense-mobile-card').count(),180);
+    await page.evaluate(async()=>{
+      const app=window.__MOMO_QA_APP__;
+      app.shiftMonth(-1);
+      await app.$nextTick();
+      app.shiftMonth(1);
+    });
+    assert.equal(await expenses.locator('.expense-mobile-card').count(),30,'new month starts with one batch');
+    assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.groupedExpenses[0].dayTotal),45000);
+    assert.deepEqual(await readBusiness(),persisted,'browsing does not edit the ledger');
     assert.deepEqual(unexpectedWrites,[]);
     console.log('Responsive lists: single layout, search, drafts, expense totals and stock verified in '+browserName);
   } finally {
