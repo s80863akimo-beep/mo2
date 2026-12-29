@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.27-fast-1';
+    const APP_VERSION = '2026.12.28-flow-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -340,7 +340,10 @@
         }
       },
       watch:{
-        activeTab(){this.swipeKey='';this.pinnedStock=null;},
+        activeTab(){
+          this.interruptTouch();
+          this.pinnedStock=null;
+        },
         inventorySearchQuery:'resetStockWindow',inventoryFilterMode:'resetStockWindow',
         expenseSearchQuery(){this.expenseLimit=30;},
         expenseFilterCategory(){this.expenseLimit=30;},
@@ -351,13 +354,12 @@
           // Drop cached references to the full search results when the palette closes.
           if(!mode)void this.searchMatches;
         },
-        selectedMonth(){this.swipeKey='';},
-        selectedYear(){this.swipeKey='';}
+        selectedMonth:'resetPeriodWindow',
+        selectedYear:'resetPeriodWindow'
       },
       mounted(){
         window.addEventListener('keydown',this.flowKeys,true);
         this.bindTouch(true);
-        window.visualViewport?.addEventListener('resize',this.keyboardSpace);
         this._foldSwipe=()=>{if(this.swipeKey&&!this._touchFlow?.drag)this.swipeKey='';};
         window.addEventListener('scroll',this._foldSwipe,{passive:true});
       },
@@ -370,11 +372,32 @@
         clearTimeout(this._stockIdle);
         clearTimeout(this._searchDelay);
         window.removeEventListener('keydown',this.flowKeys,true);
-        window.visualViewport?.removeEventListener('resize',this.keyboardSpace);
         window.removeEventListener('scroll',this._foldSwipe);
         this.cancelFlow();
       },
       methods:{
+        resetPeriodWindow(){
+          this.swipeKey='';
+          this.expenseLimit=30;
+          for(const tab of ['orders','expenses','report','dashboard'])delete this.tabOffsets[tab];
+        },
+        interruptTouch(){
+          if(this._press)this._ignoreTap=performance.now()+450;
+          this.cancelFlow();
+          this._endPull?.();
+          this._blurScroll=null;
+          const drag=this._touchFlow;
+          this._touchFlow=null;
+          if(drag){
+            if(drag.mode==='row')this.suppressSlideClick(drag.bar);
+            drag.panel.style.translate='';
+            drag.shade?.style.removeProperty('--shade');
+            drag.panel.classList.remove('edge-moving');
+            drag.bar.parentElement?.classList.remove('row-dragging');
+            drag.bar.parentElement?.style.removeProperty('--reveal');
+          }
+          this.swipeKey='';
+        },
         sampleFrames(){
           if(innerWidth>=768||this._frameCheck||this._liteTimer||document.hidden)return;
           let last=performance.now(),slow=0,left=18;
@@ -397,7 +420,7 @@
         // Only listen for a cancellable pull on a sheet already at its upper edge.
         sheetPullStart(e){
           this._endPull?.();
-          const t=e.target,body=t.closest('.momo-dialog-body');
+          const t=e.target,body=t.closest('.momo-dialog-body,.momo-more-body');
           if(innerWidth>=768||!body||body.scrollTop>0||e.touches.length!==1||
             t.closest('button,a,input,select,textarea,label,[contenteditable]')||
             document.activeElement?.matches('input,textarea'))return;
@@ -481,9 +504,13 @@
           }
           document[bind]('touchstart',this.sheetPullStart,{passive:true,capture:true});
           for(const event of ['focusin','focusout'])document[bind](event,this.trackInput);
-          window.visualViewport?.[bind]('scroll',this.viewportOffset);
+          window[bind]('blur',this.interruptTouch);
+          window[bind]('pagehide',this.interruptTouch);
+          document[bind]('visibilitychange',this.interruptTouch);
+          for(const event of ['scroll','resize'])window.visualViewport?.[bind](event,this.queueViewport);
           if(!on){
-            this._touchFlow=null;
+            this.interruptTouch();
+            cancelAnimationFrame(this._viewportFrame);
             clearTimeout(this._swipeTimer);
             cancelAnimationFrame(this._inputFrame);
             this._swipeTarget=null;
@@ -496,21 +523,42 @@
             this.numericEntry=innerWidth<768 && el?.matches('input[type=number],input[inputmode=numeric],input[inputmode=decimal]');
           });
         },
-        viewportOffset(){
+        queueViewport(e){
+          if(e.type==='resize')this._checkField=true;
+          if(this._viewportFrame)return;
+          this._viewportFrame=requestAnimationFrame(()=>{
+            this._viewportFrame=0;
+            this.keyboardSpace(this._checkField);
+            this._checkField=false;
+          });
+        },
+        keyboardSpace(checkField){
           const v=window.visualViewport;
           if(!v||v.scale!==1)return;
           const root=document.getElementById('app');
           const gap=Math.max(0,innerHeight-v.height-v.offsetTop);
-          root?.style.setProperty('--kb',gap+'px');
-          root?.style.setProperty('--view-height',v.height+'px');
-          root?.classList.toggle('typing',innerHeight-v.height>90);
+          const typing=innerHeight-v.height>90;
+          const field=document.activeElement;
+          const b=typing&&checkField&&field?.matches('input,textarea')?field.getBoundingClientRect():null;
+          if(typing||root.classList.contains('typing')){
+            root.style.setProperty('--kb',(typing?gap:0)+'px');
+            root.style.setProperty('--view-height',v.height+'px');
+            root.classList.toggle('typing',typing);
+          }
+          if(b&&(b.bottom>v.offsetTop+v.height-132||b.top<v.offsetTop+72)){
+            field.scrollIntoView({block:'center',behavior:'instant'});
+          }
         },
         finishNumeric(){
           if(document.activeElement?.matches('input'))document.activeElement.blur();
         },
-        iosMotion(el,from,to,ms=215){
-          if(!el||el.childElementCount>28||document.body.classList.contains('flow-lite')||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+        stopMotion(el){
           el.getAnimations().filter(a=>a.id==='ios-flow').forEach(a=>a.cancel());
+        },
+        iosMotion(el,from,to,ms=215){
+          if(!el)return;
+          this.stopMotion(el);
+          if(el.childElementCount>28||document.body.classList.contains('flow-lite')||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
           el.animate([{translate:from},{translate:to}],{id:'ios-flow',duration:ms,easing:'cubic-bezier(.2,.86,.32,1.12)'});
         },
         beginSlide(e){
@@ -523,6 +571,7 @@
           if(!node)return;
           const panel=edge?(document.querySelector('.crm-customer-card--expanded')||document.querySelector('main>div,main>section')):node;
           if(!panel)return;
+          this.stopMotion(panel);
           this._touchFlow={panel,bar:node,id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp,
             mode:toast?'toast':edge?'back':'row',open:row&&this.swipeKey===row.dataset.swipe};
         },
@@ -531,7 +580,15 @@
           if(e.type==='pointermove'){
             if(!p.drag){
               if(Math.max(Math.abs(dx),Math.abs(dy))<9)return;
-              if(Math.abs(d)<1.25*Math.abs(vertical?dx:dy)){this._touchFlow=null;return;}
+              if(Math.abs(d)<1.25*Math.abs(vertical?dx:dy)||
+                 (p.mode==='row'&&!p.open&&dx>0)){
+                this._touchFlow=null;
+                if(p.mode==='row'){
+                  this.swipeKey='';
+                  this.suppressSlideClick(p.bar);
+                }
+                return;
+              }
               p.drag=true;
               if(p.mode==='row'){
                 p.bar.parentElement.classList.add('row-dragging');
@@ -558,7 +615,7 @@
           this.suppressSlideClick(p.bar);
           const up=e.type==='pointerup' && p.panel.isConnected;
           if(p.mode==='row'){
-            const open=up?dx<(p.open?35:-42):p.open;
+            const open=up&&dx<(p.open?35:-42);
             this.swipeKey=open?p.bar.dataset.swipe:'';
             this.iosMotion(p.panel,last,open?'-140px 0':'0 0');
           }else if(up&&vertical&&dy< -34)this.closeToast();
@@ -576,6 +633,7 @@
         touchFlow(e){
           if(e.type==='click'){
             if(!this._swipeTarget && this.swipeKey && e.target.closest('[data-swipe]')?.dataset.swipe===this.swipeKey){
+              this.stopMotion(e.target.closest('[data-swipe]'));
               this.swipeKey='';e.stopImmediatePropagation();e.preventDefault();
             }
             if(e.detail && this._swipeTarget?.contains(e.target) && performance.now()<this._swipeUntil){
@@ -585,9 +643,13 @@
             return;
           }
           if(e.type==='pointerdown'){
+            // Suppress only the compatibility click from a drag, never the next tap.
+            this._ignoreTap=0;
             this._swipeTarget=null;
+            if(!e.isPrimary)return this.interruptTouch();
+            if(this._touchFlow)this.interruptTouch();
             this.sampleFrames();
-            if(innerWidth>=768||!e.isPrimary||e.button!==0)return;
+            if(innerWidth>=768||e.button!==0)return;
             const target=e.target;
             if(target.closest('.momo-dialog-body, .crm-profile-panel')&&!target.closest('button,input,textarea,select,label')){
               this._blurScroll={y:e.clientY,id:e.pointerId};
@@ -618,6 +680,11 @@
           const dx=e.clientX-p.x,dy=e.clientY-p.y;
           if(p.mode)return this.slideStep(p,e,dx,dy);
           if(e.type==='pointermove'){
+            if(!p.drag){
+              if(Math.max(Math.abs(dx),Math.abs(dy))<8)return;
+              if(Math.abs(dy)<Math.abs(dx)*1.2){this._touchFlow=null;return;}
+              p.drag=true;
+            }
             p.panel.style.translate='0 '+(dy<0?Math.max(-30,dy*.2):dy*.82)+'px';
             if(p.shade)p.shade.style.setProperty('--shade',Math.max(.08,.42-.4*Math.max(0,dy)/p.height));
             return;
@@ -627,7 +694,7 @@
           p.panel.style.translate='';
           p.shade?.style.removeProperty('--shade');
           if(!p.panel.isConnected)return;
-          const pull=e.type==='pointerup'&&Math.abs(dy)>Math.abs(dx);
+          const pull=p.drag&&e.type==='pointerup'&&Math.abs(dy)>Math.abs(dx);
           const fast=dy>30&&dy/Math.max(1,e.timeStamp-p.time)>.68;
           if(pull&&(dy>78||fast)){
             if(p.panel.classList.contains('ios-tall')&&dy<160&&!fast){
@@ -639,15 +706,6 @@
             p.panel.classList.add('ios-tall');
           }
           if(last)this.iosMotion(p.panel,last,'0 0');
-        },
-        keyboardSpace(){
-          const v=window.visualViewport;
-          this.viewportOffset();
-          const field=document.activeElement;
-          if(innerHeight-v.height>90 && v.scale===1 && field?.matches('input,textarea')){
-            const b=field.getBoundingClientRect();
-            if(b.bottom>v.offsetTop+v.height-132||b.top<v.offsetTop+72)field.scrollIntoView({block:'center',behavior:'instant'});
-          }
         },
         flowKeys(e){
           if(e.isComposing || e.keyCode===229 || document.querySelector('dialog[open]'))return;
@@ -678,10 +736,10 @@
         startFlow(e,kind){
           this.cancelFlow();
           if(!e.isPrimary||e.button!==0)return;
-          this._press={x:e.clientX,y:e.clientY,id:e.pointerId,kind};
+          this._press={x:e.clientX,y:e.clientY,id:e.pointerId,kind,moved:false};
+          (e.target.closest('button')||e.currentTarget).setPointerCapture?.(e.pointerId);
           if(kind==='month'){
             this._press.label=e.currentTarget.querySelector('.mobile-month-label');
-            e.target.setPointerCapture?.(e.pointerId);
             return;
           }
           const anchor=e.currentTarget.getBoundingClientRect();
@@ -705,6 +763,10 @@
           const p=this._press;
           if(!p||p.id!==e.pointerId)return;
           const dx=e.clientX-p.x,dy=e.clientY-p.y;
+          if(!p.moved&&Math.hypot(dx,dy)>10){
+            p.moved=true;
+            clearTimeout(this._pressTimer);
+          }
           if(p.label){
             if(Math.abs(dx)<14||Math.abs(dx)<Math.abs(dy)*1.6)return p.label.removeAttribute('data-preview');
             const step=dx<0?1:-1,year=Number(this.selectedYear);
@@ -712,15 +774,15 @@
             const preview=this.annualNavigation||this.selectedMonth==='All'?(year+step)+'年':date.getFullYear()+' / '+(date.getMonth()+1);
             if(p.label.dataset.preview!==preview)p.label.dataset.preview=preview;
           }
-          if(p.kind!=='month' && Math.hypot(dx,dy)>10)this.cancelFlow();
         },
         endFlow(e){
           const p=this._press;
+          if(!p||p.id!==e.pointerId)return;
           this.cancelFlow();
-          if(!p||p.id!==e.pointerId||e.type==='pointercancel')return;
           const dx=e.clientX-p.x,dy=e.clientY-p.y;
+          if(e.type==='pointercancel'||p.moved||Math.hypot(dx,dy)>10)this._ignoreTap=performance.now()+450;
+          if(e.type==='pointercancel')return;
           if(p.kind==='month'&&Math.abs(dx)>46&&Math.abs(dx)>Math.abs(dy)*1.6){
-            this._ignoreTap=performance.now()+450;
             this.shiftMonth(dx<0?1:-1);
           }
         },
@@ -846,7 +908,7 @@
           }
         },
         studioEnter(e){
-          if(e.isComposing || e.keyCode===229)return;
+          if(e.isComposing || e.keyCode===229 || e.target?.composing)return;
           e.preventDefault();
           if(this.searchWaiting)this.applySearch();
           this.studioPick(this.studioResults[this.studioIndex]);
@@ -1070,9 +1132,11 @@
             this.searchPage=page;
             this.studioIndex=0;
             this.$nextTick(()=>{
-              const list=this.$refs.studioDialog.querySelector('.studio-list');
+              const list=this.$refs.studioDialog?.querySelector('.studio-list');
               if(list) list.scrollTop=0;
-              this.$refs.studioInput?.focus();
+              if(page>=0&&this.desktopListLayout&&this.$refs.studioDialog?.open){
+                this.$refs.studioInput?.focus({preventScroll:true});
+              }
             });
           },
           releaseExpenseMatch() {
@@ -1083,16 +1147,19 @@
           pickTrend(event) {
             const el = event.currentTarget;
             if (event.type==='pointerdown') {
-              if (event.button!==0) return;
+              if (!event.isPrimary || event.button!==0) return;
               el.setPointerCapture(event.pointerId);
+              // Equal-width bars: measure the two endpoints once per drag.
+              const bars=el.querySelectorAll('i');
+              if(!bars.length)return;
+              const first=bars[0].getBoundingClientRect();
+              const last=bars[bars.length-1].getBoundingClientRect();
+              this._trendAxis={start:first.left+first.width/2,end:last.left+last.width/2,max:bars.length-1};
             } else if (!el.hasPointerCapture(event.pointerId)) return;
-            const bars = el.querySelectorAll('i');
-            let distance=Infinity;
-            for (let index=0;index<bars.length;index++) {
-              const rect=bars[index].getBoundingClientRect();
-              const gap=Math.abs(rect.left+rect.width/2-event.clientX);
-              if (gap<distance) { distance=gap; this.trendIndex=index; }
-            }
+            if(!this._trendAxis)return;
+            const {start,end,max}=this._trendAxis;
+            const index=Math.round((event.clientX-start)*max/(end-start||1));
+            this.trendIndex=Math.max(0,Math.min(max,index));
           },
           openStudio(mode) {
             if (!this.localQaRoute && (this.authLoading || this.showAuthSheet || (this.authConfig.required && !this.authUser))) return;
@@ -1107,7 +1174,10 @@
               else this.$refs.studioDialog.querySelector('.studio-line button')?.focus({preventScroll:true});
             });
           },
-          studioMove(n) {
+          studioMove(n,e) {
+            if(e?.isComposing||e?.keyCode===229||e?.target?.composing)return;
+            e?.preventDefault();
+            if(this.searchWaiting)this.applySearch();
             this.studioIndex = Math.max(0,Math.min(this.studioResults.length-1,this.studioIndex+n));
             this.$refs.studioDialog.querySelector('[data-selected="true"]')?.blur();
             this.$nextTick(()=>this.$refs.studioDialog.querySelector('[data-selected="true"]')?.scrollIntoView({block:'nearest'}));
@@ -1127,6 +1197,7 @@
               month=this.operatingToday.slice(5,7);
             }
             if(month==='All' && this.selectedMonth!=='All') this.lastMonthlySelection=this.selectedMonth;
+            if(this.selectedYear!==String(this.pickerYear)||this.selectedMonth!==month)this.startPeriodList();
             this.selectedYear=String(this.pickerYear);
             this.selectedMonth=month;
             if(this.activeTab==='report' && this.reportViewMode!=='yield')
@@ -1395,8 +1466,6 @@
           desktopListLayout: desktopListMedia.matches,
           isIOSDevice,
           iosPerfMode: isIOSDevice,
-          iosViewportResizeHandler: null,
-          iosViewportRaf: null,
           isStandalone: window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true,
           showIosGuide: false,
           hoveredPoint: null,
@@ -4741,29 +4810,6 @@
           }
         });
 
-        // iOS 鍵盤彈起時隱藏浮動導航，避免跑位遮住輸入框
-        if (window.visualViewport) {
-          const nav = () => [...document.querySelectorAll('.floating-nav')]
-            .find(element => window.getComputedStyle(element).display !== 'none');
-          this.iosViewportResizeHandler = () => {
-            if (this.iosViewportRaf) cancelAnimationFrame(this.iosViewportRaf);
-            this.iosViewportRaf = requestAnimationFrame(() => {
-              const keyboardOpen = window.visualViewport.height < window.innerHeight * 0.75;
-              const el = nav();
-              if (!el) return;
-              if (keyboardOpen) {
-                el.style.opacity = '0';
-                el.style.pointerEvents = 'none';
-                el.style.transform = 'translateX(-50%) translateY(20px)';
-              } else {
-                el.style.opacity = '1';
-                el.style.pointerEvents = '';
-                el.style.transform = 'translateX(-50%)';
-              }
-            });
-          };
-          window.visualViewport.addEventListener('resize', this.iosViewportResizeHandler, { passive: true });
-        }
       },
       beforeUnmount() {
         if (desktopListMedia.removeEventListener) desktopListMedia.removeEventListener('change', this.updateDesktopListLayout);
@@ -4783,8 +4829,6 @@
         if (this.startupSystemCheckIdleHandle && 'cancelIdleCallback' in window) {
           window.cancelIdleCallback(this.startupSystemCheckIdleHandle);
         }
-        if (this.iosViewportResizeHandler && window.visualViewport) window.visualViewport.removeEventListener('resize', this.iosViewportResizeHandler);
-        if (this.iosViewportRaf) cancelAnimationFrame(this.iosViewportRaf);
         document.body.classList.remove('momo-ios-perf');
       },
       methods: {
@@ -4849,14 +4893,14 @@
           }, Math.max(0, Number(delay) || 0));
         },
         scrollToTopForNavigation() {
-          window.scrollTo({ top: 0, behavior: this.iosPerfMode ? 'auto' : 'smooth' });
+          window.scrollTo({ top: 0, behavior: this.iosPerfMode || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
         },
         scrollElementIntoViewForNavigation(element, options = {}) {
           if (!element) return;
           element.scrollIntoView({
             block: options.block || 'start',
             inline: options.inline || 'nearest',
-            behavior: this.iosPerfMode ? 'auto' : 'smooth'
+            behavior: this.iosPerfMode || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
           });
         },
         inventorySafetyStock(item = {}) {
@@ -12422,7 +12466,12 @@
         },
 
         // API Sync & Data washing
+        startPeriodList(){
+          if(innerWidth>=768||!['orders','expenses'].includes(this.activeTab))return;
+          this.$nextTick(()=>window.scrollTo({top:0,behavior:'instant'}));
+        },
         shiftMonth(direction) {
+          this.startPeriodList();
           if(innerWidth<768){
             this.$nextTick(()=>{
               const offset=direction<0?'-14px 0':'14px 0';

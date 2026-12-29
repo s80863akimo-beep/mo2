@@ -10876,7 +10876,7 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
  #app [style*="--shade:"]{background-color:rgb(22 19 17 / var(--shade))!important}
  #app .momo-toast{touch-action:pan-x;top:calc(env(safe-area-inset-top) + 7px);width:fit-content;max-width:94vw;border-radius:18px;min-height:42px;padding:5px 10px;gap:6px}
  #app .momo-toast.is-success{pointer-events:auto}
- #app.typing .mobile-primary-nav,#app.typing .flow-back{visibility:hidden}
+ #app.typing .flow-back{visibility:hidden}
  #app.typing .momo-dialog-overlay:has(form[data-entry]){bottom:var(--kb)}
  #app.typing .momo-dialog-overlay .ios-sheet:has(form[data-entry]){max-height:calc(var(--view-height,100dvh) - env(safe-area-inset-top))!important}
  #app.typing:not(:has(.momo-confirm-overlay)) .keyboard-done{display:block;position:fixed;z-index:105;bottom:calc(var(--kb,0px) + 4px);right:12px;border-radius:15px;padding:0 14px;min-height:44px;background:var(--ink)!important;color:var(--paper)!important}
@@ -10904,4 +10904,24 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
  #app .mobile-primary-nav::after{transition:transform .21s cubic-bezier(.2,.85,.32,1)}
  #app button[data-swipe]{transition:background-color .12s ease,scale .12s ease}
  #app .swipe-actions{animation:studio-reveal .15s ease-out}
+}
+
+/* Keep the page at its reading position while a sheet scrolls above it. */
+#app.typing .floating-nav{visibility:hidden;pointer-events:none}
+@media(max-width:1023px){
+ html:has(#app :is(dialog[open],.momo-more-overlay,.momo-dialog-overlay,.momo-settings-sheet,.crm-customer-card--expanded)){
+  overflow:hidden!important;
+ }
+ #app :is(.momo-more-body,.momo-settings-sheet,.momo-dialog-body,.ios-sheet,.studio-dialog){
+  overscroll-behavior-y:contain;
+ }
+ #app main :is(input.orders-search-input,input.momo-command-search-input,button.report-view-button,button.report-month-button,button.report-primary-button,button.report-secondary-button),
+ #app .mobile-header-controls button.mobile-month-label{
+  min-height:44px!important;
+ }
+ #app :is(.mobile-month-selector,.mobile-primary-nav) button{-webkit-touch-callout:none;user-select:none}
+ #app .studio-dialog .result-tools button{min-height:44px}
+}
+@media(max-width:345px){
+ #app main .report-month-strip{grid-template-columns:repeat(4,minmax(0,1fr))!important}
 }

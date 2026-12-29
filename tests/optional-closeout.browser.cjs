@@ -66,6 +66,11 @@ const legacyLedger = [
       const chartOutput=page.locator('.trend-controls output');
       const points=await page.locator('.studio-bars i').evaluateAll(bars=>bars.map(bar=>bar.getBoundingClientRect().left+bar.offsetWidth/2));
       const plot=await page.locator('.studio-bars').boundingBox();
+      await page.mouse.move(points[0],plot.y+plot.height/2);
+      await page.mouse.down();
+      await page.mouse.move(points[30],plot.y+plot.height/2,{steps:8});
+      await page.mouse.up();
+      assert.equal(await page.locator('.studio-bars input').inputValue(),'30');
       for(const day of [29,30,3,2]) {
         await page.mouse.click(points[day-1],plot.y+plot.height/2);
         assert.equal(await page.locator('.studio-bars input').inputValue(),String(day-1));
@@ -114,6 +119,10 @@ const legacyLedger = [
       await page.locator('dialog').waitFor({state:'hidden'});
       await page.keyboard.press('Control+k');
       const paletteInput = page.locator('dialog input');
+      await paletteInput.fill('測');
+      await paletteInput.blur();
+      await page.waitForFunction(()=>!window.__MOMO_QA_APP__.searchWaiting);
+      assert.ok(await paletteInput.evaluate(el=>el!==document.activeElement),'search must not reopen keyboard');
       await paletteInput.fill('fixture');
       await paletteInput.dispatchEvent('keydown',{key:'Enter',isComposing:true});
       assert.equal(await page.locator('dialog[open]').count(),1);
@@ -136,6 +145,13 @@ const legacyLedger = [
         // The row is translated left; tap inside its visible, unclipped area.
         await page.mouse.click(r.x+32,r.y+24);
         assert.equal(await page.locator('.swipe-actions').count(),0,'first tap folds the actions');
+        await page.mouse.move(r.x+r.width-28,r.y+24);
+        await page.mouse.down();
+        await page.mouse.move(r.x+60,r.y+24,{steps:4});
+        await page.locator('.row-dragging').waitFor({timeout:3500});
+        await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+        await page.mouse.up();
+        assert.equal(await page.locator('.row-dragging,.swipe-actions').count(),0,'interrupted swipe must reset');
         assert.equal(await page.locator('.orders-mobile-editor').count(),0);
         assert.equal(await page.locator('.momo-confirm-overlay').count(),0);
         assert.deepEqual(await page.evaluate(()=>[localStorage.momo_orders,localStorage.momo_expenses]),beforeStudio);
@@ -154,6 +170,7 @@ const legacyLedger = [
       if(width<640){
         assert.ok(await page.locator('.report-month-strip').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
         await page.locator('.mobile-primary-nav button').last().click();
+        assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),'hidden');
         assert.ok(await page.locator('.momo-more-title').first().evaluate(el=>parseInt(getComputedStyle(el).color.match(/\d+/)[0])>180));
         const header=page.locator('.momo-more-header');
         await header.scrollIntoViewIfNeeded();
@@ -613,6 +630,16 @@ async function verifyPeriodTools(page) {
     return [localStorage.momo_orders,localStorage.momo_expenses];
   });
   const picker=page.locator('.mobile-month-label:visible,.desktop-month-label:visible');
+  if(page.viewportSize().width<640){
+    const p=await picker.boundingBox();
+    assert.ok(p.height>=44);
+    await page.mouse.move(p.x+p.width/2,p.y+20);
+    await page.mouse.down();
+    await page.mouse.move(p.x+p.width/2+22,p.y+20,{steps:4});
+    await page.mouse.up();
+    assert.equal(await page.locator('dialog[open]').count(),0,'short swipe is not a tap');
+    assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.selectedMonth),'12');
+  }
   await picker.click();
   await page.locator('.period-picker').getByRole('button',{name:'7 月',exact:true}).click();
   await page.getByText(/淨利暫估.*7 月未見薪資/).first().waitFor();
