@@ -128,6 +128,19 @@ const raw=keys.map((_,i)=>JSON.stringify({schemaVersion:4,createdAt:`2026-10-0${
     assert.deepEqual(summary,[60,1,801,300,null,[]]);
     await card.locator('button[aria-expanded]').first().click();
     await card.getByText('顧客完整檔案',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>[window.detailBuilds.length,Object.keys(window.__MOMO_QA_APP__.crmEditDrafts).length]),[0,0]);
+    const panel=page.locator('.crm-profile-panel');
+    const openPane=label=>panel.getByRole('button',{name:label,exact:true}).click();
+    await openPane('配方筆記');
+    await panel.locator('textarea').fill('暫存偏好');
+    await openPane('觀察');
+    await openPane('配方筆記');
+    assert.equal(await panel.locator('textarea').inputValue(),'暫存偏好');
+    await openPane('還原');
+    assert.equal(await panel.locator('textarea').inputValue(),'');
+    assert.equal(await page.evaluate(()=>window.detailBuilds.length),0);
+    await openPane('消費紀錄');
+    await panel.getByText('消費時間線',{exact:true}).waitFor();
     const crm=await page.evaluate(()=>{
       const app=window.__MOMO_QA_APP__,d=app.expandedCrmDetails;
       return {builders:window.detailBuilds.slice(),orders:d.orderTimeline.map(o=>[o.id,o.amount,o.yieldPerHour]),
@@ -141,6 +154,30 @@ const raw=keys.map((_,i)=>JSON.stringify({schemaVersion:4,createdAt:`2026-10-0${
       const app=window.__MOMO_QA_APP__;
       return [app.expandedCrmDetails,window.detailBuilds,app.buildBusinessStorageEntries().map(([key])=>localStorage.getItem(key))];
     }),[null,['cust-1'],await page.evaluate(()=>window.beforeCrm)]);
+    const find=page.getByRole('searchbox',{name:'搜尋顧客、服務或配方'});
+    await find.fill('6a');
+    assert.equal(await page.locator('.client-row').count(),1);
+    await page.getByRole('button',{name:'重設條件'}).click();
+    await page.evaluate(()=>{
+      const a=window.__MOMO_QA_APP__;
+      const example=a.orders.find(o=>o.customerId==='cust-1');
+      a.orders.push(...[2,3].map(i=>({...example,id:'same-day-'+i})));
+      a.orders.push({...a.orders.find(o=>o.customerId==='cust-2'),id:'other-day',date:'2026-10-04'});
+      a.crmSortMode='visits';
+    });
+    assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.filteredCrmList[0].id),'cust-2');
+    await page.evaluate(()=>{
+      const a=window.__MOMO_QA_APP__;
+      a.prepaidLedger.push(...Array.from({length:70},(_,i)=>({
+        id:'more-'+i,customerId:'cust-3',date:'2026-10-10',signedAmount:10,bucket:'topup'
+      })));
+    });
+    await page.getByRole('button',{name:'儲值帳本',exact:true}).click();
+    assert.equal(await page.locator('.crm-ledger-row').count(),30);
+    assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.prepaidLedgerSummary.balance),1900);
+    await page.getByLabel('搜尋儲值顧客或服務').fill('顧客測試2');
+    assert.equal(await page.locator('.crm-ledger-row').count(),1);
+    assert.deepEqual(await page.evaluate(()=>window.__MOMO_QA_APP__.buildBusinessStorageEntries().map(([key])=>localStorage.getItem(key))),await page.evaluate(()=>window.beforeCrm));
     assert.deepEqual(writes,[]);
     console.log('Verified legacy pre-cloud archive migration and per-customer lazy CRM details in '+browserName);
   } finally {await browser.close();}

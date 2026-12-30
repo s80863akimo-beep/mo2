@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.28-flow-1';
+    const APP_VERSION = '2026.12.30-crm-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -711,6 +711,22 @@
           if(e.isComposing || e.keyCode===229 || document.querySelector('dialog[open]'))return;
           const layers=Array.from(document.querySelectorAll('.momo-dialog-overlay,.momo-more-overlay')).filter(n=>n.getClientRects().length);
           if(!layers.length){
+            if(this.crmCurrentCustomer){
+              if(e.key==='Escape'&&!e.repeat){
+                e.preventDefault();
+                if(e.target.matches('input,textarea,select'))e.target.blur();
+                else this.toggleCrmCustomer(this.expandedCrmCustomerName);
+              }else if(e.key==='Tab'){
+                const panel=document.querySelector('.crm-profile-panel');
+                const nodes=Array.from(panel?.querySelectorAll('button,input,select,textarea,summary')||[])
+                  .filter(node=>!node.disabled&&node.tabIndex>=0&&node.getClientRects().length);
+                if(nodes.length&&(!nodes.includes(e.target)||e.target===(e.shiftKey?nodes[0]:nodes.at(-1)))){
+                  e.preventDefault();
+                  (e.shiftKey?nodes.at(-1):nodes[0]).focus();
+                }
+              }
+              return;
+            }
             if(e.altKey && e.code==='KeyN' && !e.repeat && !e.target.closest('input,textarea,select,[contenteditable]')){
               e.preventDefault();this.openStudio('快速新增');
             }
@@ -1576,6 +1592,9 @@
           },
 
           crmSearchQuery: '',
+          crmPane: 'overview',
+          crmMergeOpen: false,
+          crmBasicOpen: false,
           crmFilterMode: 'all',
           crmSortMode: 'lastDate',
           crmViewMode: 'customers',
@@ -1586,6 +1605,7 @@
           crmProfileByTitleGroup: {},
           mergeTargetByCustomer: {},
           prepaidLedgerSearchQuery: '',
+          crmLedgerLimit: 30,
           prepaidLedgerFilter: 'all',
           ordersSearchQuery: '',
           ordersCustomerHistoryId: null,
@@ -3582,9 +3602,16 @@
             .slice(0, 3);
         },
 
-        expandedCrmDetails() {
+        crmCurrentCustomer() {
           if (this.activeTab !== 'crm' || this.crmViewMode !== 'customers' || !this.expandedCrmCustomerName) return null;
-          const cust = this.visibleCrmList.find(row => row.id === this.expandedCrmCustomerName);
+          return this.visibleCrmList.find(row => row.id === this.expandedCrmCustomerName) || null;
+        },
+        crmCurrentDirty() {
+          const cust=this.crmCurrentCustomer;
+          return !!(cust && this.crmEditDrafts[cust.profileId] && this.crmDraftHasChanges(cust));
+        },
+        expandedCrmDetails() {
+          const cust = this.crmCurrentCustomer;
           return cust ? this.buildCrmCustomerDetails(cust) : null;
         },
 
@@ -3836,17 +3863,32 @@
         },
 
         // Filtered CRM List based on search, filters, and sort
-        filteredCrmList() {
-          const query = this.crmSearchQuery.trim().toLowerCase();
-          let list = this.crmList.filter(c => {
+        crmDirectoryIndex() {
+          // Build text only on a search, not on every filter, sort or keystroke.
+          const index = new Map();
+          for(const c of this.crmList){
             const profileSearch = c.profileIds.map(id => [
               this.rawCustomerMap[id]?.name, this.shortCustomerId(id),
               this.crmNotes[id], ...Object.values(this.crmFormulas[id] || {})
             ].join(' ')).join(' ');
             const tagText = (c.tags || []).join(' ');
             const haystack = `${c.name} ${c.gender || ''} ${c.primaryService} ${c.lastService} ${tagText} ${profileSearch}`.toLowerCase();
-            const queryMatch = !query || haystack.includes(query) || (MomoCore.customerTitleKey(query) && MomoCore.customerTitleKey(query) === MomoCore.customerTitleKey(c.name));
-
+            index.set(c.id, {haystack,title:MomoCore.customerTitleKey(c.name)});
+          }
+          return index;
+        },
+        filteredCrmList() {
+          const query=this.crmSearchQuery.trim().toLowerCase();
+          if(!query)return this.crmSortedDirectory;
+          const title=MomoCore.customerTitleKey(query);
+          const index=this.crmDirectoryIndex;
+          return this.crmSortedDirectory.filter(c=>{
+            const row=index.get(c.id);
+            return row.haystack.includes(query)||(title&&title===row.title);
+          });
+        },
+        crmSortedDirectory() {
+          const list=this.crmList.filter(c=>{
             let filterMatch = true;
             if (this.crmFilterMode === 'vip') filterMatch = c.totalSpent >= 8000 || c.count >= 5;
             if (['first','returned','stable'].includes(this.crmFilterMode)) filterMatch = c.returnGroup === this.crmFilterMode;
@@ -3867,7 +3909,7 @@
             if (this.crmFilterMode === 'inactive') filterMatch = c.returnGroup === 'inactive';
             if (this.crmFilterMode === 'noFormula') filterMatch = !c.hasFormula && !c.hasStructuredFormula;
 
-            return queryMatch && filterMatch;
+            return filterMatch;
           });
 
           const sorters = {
@@ -3877,7 +3919,7 @@
             lastDate: (a, b) => b.lastDate.localeCompare(a.lastDate),
             totalSpent: (a, b) => b.totalSpent - a.totalSpent,
             prepaidLow: (a, b) => a.prepaidBalance - b.prepaidBalance,
-            visits: (a, b) => b.count - a.count,
+            visits: (a, b) => b.visitCount - a.visitCount || b.lastDate.localeCompare(a.lastDate),
             name: (a, b) => a.name.localeCompare(b.name, 'zh-Hant')
           };
           return list.sort(sorters[this.crmSortMode] || sorters.lastDate);
@@ -3930,6 +3972,16 @@
             groups[entry.date].push(entry);
           });
           return Object.entries(groups).map(([date, entries]) => ({ date, entries }));
+        },
+        crmLedgerWindow(){
+          const groups=[];
+          let left=this.crmLedgerLimit;
+          for(const {date,entries} of this.prepaidLedgerGroups){
+            if(left<=0)break;
+            groups.push({date,fullCount:entries.length,entries:entries.slice(0,left)});
+            left-=entries.length;
+          }
+          return groups;
         },
 
         prepaidLedgerSummary() {
@@ -4696,6 +4748,18 @@
             this.showYieldOptions = false;
           }
         },
+        expandedCrmCustomerName(id,previous) {
+          this.crmBasicOpen=false;
+          this.crmMergeOpen=false;
+          this.crmPane=this._flowRestore?.customer===id ? this._flowRestore.pane || 'overview' : 'overview';
+          this.swipeKey='';
+          if(this.activeTab!=='crm')return;
+          this.$nextTick(()=>{
+            const card=document.getElementById('crm-card-'+(id||previous));
+            const control=card?.querySelector(id?'.crm-profile-close':'.crm-customer-summary');
+            if(!document.querySelector('dialog[open],.momo-dialog-overlay'))control?.focus({preventScroll:true});
+          });
+        },
         crmSearchQuery() {
           this.resetCrmVisibleLimit();
         },
@@ -4705,7 +4769,10 @@
         crmSortMode() {
           this.resetCrmVisibleLimit();
         },
+        prepaidLedgerSearchQuery(){this.crmLedgerLimit=30;},
+        prepaidLedgerFilter(){this.crmLedgerLimit=30;},
         crmViewMode(newVal) {
+          this.crmLedgerLimit=30;
           if (newVal !== 'customers') {
             this.expandedCrmCustomerName = null;
             this.crmShowInsights = false;
@@ -13569,6 +13636,16 @@
           this.expandedCrmCustomerName = group?.id || null;
           this.scrollToTopForNavigation();
         },
+        switchCrmPane(pane) {
+          if(!this.crmCurrentCustomer)return;
+          this.crmPane=pane;
+          this.crmBasicOpen=false;
+          this.crmMergeOpen=false;
+          this.$nextTick(()=>{
+            const card=document.getElementById('crm-card-'+this.expandedCrmCustomerName);
+            if(card)card.scrollTop=0;
+          });
+        },
         toggleCrmCustomer(customerId) {
           const shouldOpen = this.expandedCrmCustomerName !== customerId;
           this.expandedCrmCustomerName = shouldOpen ? customerId : null;
@@ -13646,7 +13723,7 @@
           if (needsAccount) this.showToast('請先選擇要入帳的原始儲值帳戶', 'info');
         },
         openCustomerOrders(customerRef) {
-          if(this.activeTab==='crm')this.flowBack={tab:'orders',label:'返回顧客檔案',parent:this.flowBack?.query?this.flowBack:null,customer:customerRef,y:scrollY,inside:document.getElementById('crm-card-'+customerRef)?.scrollTop||0};
+          if(this.activeTab==='crm')this.flowBack={tab:'orders',label:'返回顧客檔案',parent:this.flowBack?.query?this.flowBack:null,customer:customerRef,pane:this.crmPane,y:scrollY,inside:document.getElementById('crm-card-'+customerRef)?.scrollTop||0};
           const group = this.customerDisplayGroup(customerRef, customerRef);
           this.ordersCustomerHistoryId = group?.id || null;
           this.ordersSearchQuery = group ? '' : String(customerRef || '');
