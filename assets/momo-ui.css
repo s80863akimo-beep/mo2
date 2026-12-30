@@ -11037,3 +11037,33 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
 #app .momo-crm-page .crm-ledger-metric>div:last-child{overflow-wrap:anywhere;white-space:normal!important}
 #app.typing .momo-crm-page .crm-profile-panel-header{position:relative;top:auto!important}
 #app .momo-crm-page :is(.crm-ledger-filter,.crm-load-more button,.crm-ledger-row button){min-height:44px!important}
+
+/* Reports use the shared period picker, and keep comparisons beside their amounts. */
+#app main .report-ratios {display:grid;grid-template-columns:1fr 1.6fr 1fr;align-items:start;gap:10px;padding:14px 16px;color:var(--sub)}
+.report-ratios strong,.report-ratios small,.curve-readout strong {display:block}
+.report-ratios strong,.curve-readout strong {font-size:15px;color:var(--ink);font-variant-numeric:tabular-nums}
+.report-ratios .ratio-note {grid-column:1/-1}
+#app main .report-caution summary {cursor:pointer;padding:6px 0}
+#app main .report-annual-panel .momo-page-subtitle {white-space:normal!important;overflow:visible!important;line-height:1.5!important}
+#app main .report-trend-scroll .annual-curves {touch-action:pan-y pinch-zoom;cursor:crosshair}
+#app main .curve-readout {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;width:100%;padding:12px;margin:10px 0;background:color-mix(in srgb,var(--ink) 5%,transparent);border-radius:14px;text-align:left;color:var(--sub);font-size:12px}
+#app main .curve-months .current,.curve-readout b {color:var(--ink);font-weight:800}
+.curve-help {display:block;text-align:center;margin-top:12px;color:var(--sub)}
+#app main .report-monthly-table tr[data-month]:active,.curve-readout:active {opacity:.68}
+@media(max-width:767px){
+ #app main .report-monthly-table tr[data-month] td:first-child::after {content:'查看業績 ›';float:right;color:var(--sub);font-size:12px}
+ #app main .momo-report-page :is(.report-operations-metric,.report-overview-metric){padding:12px!important;min-width:0}
+ #app main .momo-report-page :is(.report-operations-metric,.report-overview-metric)>div:nth-child(2){font-size:clamp(14px,4.4vw,20px)!important;text-wrap:nowrap;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+ #app main .report-ratios{grid-template-columns:1fr 1fr;padding:10px 12px}
+ #app main .report-view-toolbar .report-view-copy{display:none!important}
+ #app main .report-view-toolbar{padding:5px!important}
+ #app main .report-ratios .report-days{display:block;grid-column:1/-1}
+ .report-ratios span:has(small){order:1;grid-column:1/-1}
+ .report-ratios span:has(small) strong,.report-days strong{display:inline}
+ .curve-readout b{width:100%}
+ #app main .curve-readout strong{font-size:13px}
+}
+.report-ratios .report-days{display:none}
+.curve-months button{min-height:40px;min-width:clamp(18px,6vw,42px);font:inherit}
+#app main .curve-months span{align-items:center}
+#app main .curve-months span::after{content:none}
