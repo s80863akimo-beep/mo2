@@ -168,7 +168,8 @@ const legacyLedger = [
         assert.match(color,/^rgb\((35, 35, 34|23, 23, 22)\)$/);
       }
       if(width<640){
-        assert.ok(await page.locator('.report-month-strip').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        assert.equal(await page.locator('.report-month-strip').count(),0);
+        assert.ok(await page.locator('.mobile-month-label').isVisible());
         await page.locator('.mobile-primary-nav button').last().click();
         assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),'hidden');
         assert.ok(await page.locator('.momo-more-title').first().evaluate(el=>parseInt(getComputedStyle(el).color.match(/\d+/)[0])>180));
@@ -204,18 +205,27 @@ const legacyLedger = [
       await page.evaluate(()=>{window.__MOMO_QA_APP__.selectedMonth='12';});
       await home.getByRole('button', { name: /查看月報/ }).click();
       await page.locator('.momo-report-page').getByRole('heading', { name: /^本月營運.*2026\/12/ }).waitFor();
-      await page.waitForFunction(()=>{
-        const node=document.querySelector('.report-month-button[aria-pressed=true]');
-        if (!node) return false;
-        const box=node.getBoundingClientRect(), strip=node.parentElement.getBoundingClientRect();
-        return box.left>=strip.left-1 && box.right<=strip.right+1;
+      await page.locator(width<768?'.mobile-month-label':'.desktop-month-label').click();
+      await page.locator('.period-picker[open]').waitFor();
+      await page.evaluate(()=>document.querySelector('.period-picker').close());
+      await page.evaluate(()=>{
+        const a=window.__MOMO_QA_APP__;
+        a.selectedMonth='03';
+        a.setReportViewMode('yield');
+        a.toggleAnnualView();
+        a.setReportViewMode('monthly');
       });
+      assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.selectedMonth),'03');
       await page.getByRole('button',{name:'年度分析',exact:true}).click();
       await page.locator('.report-annual-panel').waitFor();
       await page.emulateMedia({colorScheme:'dark'});
       await page.locator('#app.studio-dark').waitFor();
       assert.equal(await page.locator('.curve-months span').count(),12);
       assert.ok(await page.locator('.report-trend-scroll').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+      const chart=page.locator('.annual-curves');
+      await chart.press('ArrowRight');
+      assert.equal(await chart.getAttribute('aria-valuenow'),'4');
+      assert.match(await page.locator('.curve-readout').innerText(),/4 月/);
       assert.deepEqual(await page.locator('.chart-key span').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n,'::before').backgroundColor)),
         await page.locator('.annual-curves polyline').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).stroke)));
       await page.locator('.report-analysis-tab').filter({hasText:'結構'}).click();
@@ -228,7 +238,10 @@ const legacyLedger = [
       await page.locator('.heat-panel summary').click();
       await page.locator('.heat-grid button').first().waitFor();
       assert.equal(await page.locator('.heat-grid button').count(),365);
-      await page.locator('.heat-panel summary').click();
+      await page.locator('.report-view-button').nth(1).click();
+      await page.locator('.report-view-button').nth(2).click();
+      assert.equal(await page.locator('.heat-grid button').count(),0);
+      await page.evaluate(()=>{window.__MOMO_QA_APP__.selectedMonth='12'});
       await page.locator('.report-annual-panel .day-panel summary').click();
       await page.locator('.report-annual-panel .day-row').first().waitFor();
       assert.equal(await page.locator('.report-yield-panel').count(),0);

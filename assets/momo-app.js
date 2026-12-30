@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.30-crm-1';
+    const APP_VERSION = '2026.12.30-report-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -917,6 +917,15 @@
           const b=this._flowRestore;
           this._flowRestore=null;
           if(!b)return;
+          if(b.reportRow){
+            this.$nextTick(()=>requestAnimationFrame(()=>{
+              if(!this.annualNavigation || this.reportAnalysisTab!=='monthly')return;
+              const row=document.querySelector('.report-monthly-table tr[data-month="'+b.reportRow+'"]');
+              if(row)row.scrollIntoView({block:'center',behavior:'instant'});
+              else window.scrollTo({top:b.y,behavior:'instant'});
+            }));
+            return;
+          }
           window.scrollTo({top:b.y,behavior:'instant'});
           if(b.customer){
             const card=document.getElementById('crm-card-'+b.customer);
@@ -1489,6 +1498,7 @@
           hideEmptyMonths: false,
           reportBreakdownTab: 'income',
           reportViewMode: 'monthly',
+          curveIndex:0, yieldReturn:null,
           reportAnalysisTab: 'trend',
           reportShowPrepaidDetails: false,
           showYieldOptions: false,
@@ -4058,6 +4068,18 @@
           const profitMargin  = totalRevenue > 0 ? Math.round(netProfit / totalRevenue * 100) : 0;
           return { totalRevenue, totalExpenses, netProfit, bestMonth, worstMonth, profitMargin };
         },
+        reportDayIndex(){
+          // Keep references only. Preserve original row order and the closeout rules.
+          const group=rows=>{
+            const dates=new Map();
+            for(const row of rows){
+              if(!dates.has(row.date))dates.set(row.date,[]);
+              dates.get(row.date).push(row);
+            }
+            return dates;
+          };
+          return {orders:group(this.accountingOrders),expenses:group(this.expenses)};
+        },
         reportSettlementMonth() {
           if (this.selectedMonth && this.selectedMonth !== 'All') return String(this.selectedMonth).padStart(2, '0');
           const now = new Date();
@@ -4744,6 +4766,7 @@
             this.runtimeDiagnosticsExpanded = false;
           }
           if (newVal !== 'report') {
+            this.heatOpen=false;
             this.reportShowPrepaidDetails = false;
             this.showYieldOptions = false;
           }
@@ -5031,7 +5054,7 @@
           return [...dates]
             .sort()
             .map(date => {
-              const row = this.getSettlementCloseoutForDate(date);
+              const row = this.getSettlementCloseoutForDate(date,this.reportDayIndex);
               const delta = this.salaryProjection.deltas.get(date);
               if (!delta || row.source==='snapshot') return row;
               return {...row,expenses:row.expenses+delta,netProfit:row.netProfit-delta};
@@ -5052,10 +5075,10 @@
           this.activeTab = 'report';
           this.scrollToTopForNavigation();
         },
-        calculateCloseoutForDate(date, openingCash = null) {
-          const closeoutOrders = this.accountingOrders
+        calculateCloseoutForDate(date, openingCash = null, index = null) {
+          const closeoutOrders = (index ? index.orders.get(date) || [] : this.accountingOrders)
             .filter(o => this.isOrderActive(o) && o.date === date && o.customerName && !this.isBlockedSlot(o.customerName));
-          const closeoutExpenses = this.expenses.filter(e => e.date === date);
+          const closeoutExpenses = index ? index.expenses.get(date) || [] : this.expenses.filter(e => e.date === date);
           const savedOpeningCash = this.closeoutRecords?.[date]?.openingCash;
           const resolvedOpeningCash = openingCash === null || openingCash === undefined
             ? savedOpeningCash
@@ -5064,8 +5087,8 @@
             openingCash: resolvedOpeningCash
           });
         },
-        getSettlementCloseoutForDate(date) {
-          const live = this.calculateCloseoutForDate(date);
+        getSettlementCloseoutForDate(date,index=null) {
+          const live = this.calculateCloseoutForDate(date,null,index);
           const record = this.closeoutRecords?.[date];
           if (!record) {
             return {
@@ -13904,33 +13927,44 @@
         // --- 損益報表 ---
         setReportViewMode(mode) {
           const nextMode = ['annual', 'yield'].includes(mode) ? mode : 'monthly';
-          if (nextMode === 'monthly' && this.selectedMonth === 'All') this.selectedMonth = this.reportSettlementMonth;
+          if (nextMode === 'monthly' && this.selectedMonth === 'All') this.selectedMonth = this.lastMonthlySelection || this.reportSettlementMonth;
           if (nextMode === this.reportViewMode) return;
+          if(this.activeTab==='report' && this.reportViewMode==='yield'){
+            this.yieldReturn={period:this.yieldPeriod,y:scrollY,
+              names:new Set(Array.from(document.querySelectorAll('.yield-list details[open]'),el=>el.dataset.service))};
+          }
+          if(nextMode==='yield' && this.yieldReturn?.period===this.yieldPeriod){
+            this.$nextTick(()=>{
+              if(this.activeTab==='report' && this.reportViewMode==='yield')
+                window.scrollTo({top:this.yieldReturn.y,behavior:'instant'});
+            });
+          }
+          if(nextMode==='annual')this.curveIndex=Number(this.reportSettlementMonth)-1;
+          this.heatOpen=false;
           this.reportViewMode = nextMode;
           this.reportShowPrepaidDetails = false;
           this.showYieldOptions = false;
         },
-        alignReportMonth(strip) {
-          if (!strip || strip.dataset.aligned === this.reportSettlementMonth) return;
-          strip.dataset.aligned = this.reportSettlementMonth;
-          requestAnimationFrame(() => {
-            const target = strip.querySelector('[aria-pressed="true"]');
-            if (!strip.isConnected || !target || strip.scrollWidth <= strip.clientWidth) return;
-            // Scroll the strip only, never move the page or dismiss an open editor.
-            strip.scrollLeft += target.getBoundingClientRect().left - strip.getBoundingClientRect().left
-              - (strip.clientWidth - target.offsetWidth) / 2;
-          });
+        inspectCurve(e){
+          const svg=e.currentTarget;
+          if(e.type==='pointerdown'){
+            this._curveStart=e.clientX;
+            svg.setPointerCapture(e.pointerId);
+          }
+          const box=svg.getBoundingClientRect();
+          const x=(e.clientX-box.left)*600/box.width;
+          this.curveIndex=Math.max(0,Math.min(11,Math.round((x-40)*11/535)));
+          if(e.type==='pointerup' && Math.abs(this._curveStart-e.clientX)<6){
+            this.viewCurveMonth();
+          }
         },
-        prevReportYear() {
-          const y = parseInt(this.selectedYear) - 1;
-          this.selectedYear = String(y);
-        },
-        nextReportYear() {
-          const y = parseInt(this.selectedYear) + 1;
-          this.selectedYear = String(y);
+        viewCurveMonth(){
+          this.selectedMonth=String(this.curveIndex+1).padStart(2,'0');
+          this.setReportViewMode('monthly');
+          this.scrollToTopForNavigation();
         },
         openReportMonth(month) {
-          this.flowBack={tab:'orders',label:'返回年度明細',year:this.selectedYear,month:this.selectedMonth,y:scrollY};
+          this.flowBack={tab:'orders',label:'返回年度明細',year:this.selectedYear,month:this.selectedMonth,y:scrollY,reportRow:+month};
           this.ordersCustomerHistoryId = null;
           this.locatedOrder = null;
           this.clearOrdersFilters();
