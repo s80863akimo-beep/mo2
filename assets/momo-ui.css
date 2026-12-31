@@ -11067,3 +11067,48 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
 .curve-months button{min-height:40px;min-width:clamp(18px,6vw,42px);font:inherit}
 #app main .curve-months span{align-items:center}
 #app main .curve-months span::after{content:none}
+
+/* Report navigation and monthly hierarchy */
+#app main .report-view-toolbar{position:sticky;z-index:8;background:var(--paper)!important}
+#app main .report-view-toolbar.report-hidden:not(:focus-within){transform:translateY(-110%);opacity:0;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+ #app main .report-view-toolbar{transition:transform .16s ease-out,opacity .14s}
+}
+#app main .report-differences{order:0;padding:14px 16px;border-radius:16px;background:var(--paper);color:var(--ink);font-size:13px;line-height:1.75;border:1px solid var(--cost)}
+.report-differences summary{font-weight:700;cursor:pointer}
+.report-differences div{padding-top:10px;font-variant-numeric:tabular-nums}
+#app main .momo-report-page .report-operations-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))!important;grid-template-areas:"revenue profit expense" "orders visitors ticket"}
+.report-operations-grid [data-metric=revenue]{grid-area:revenue}
+.report-operations-grid [data-metric=expense]{grid-area:expense}
+.report-operations-grid [data-metric=profit]{grid-area:profit}
+.report-operations-grid [data-metric=orders]{grid-area:orders}
+.report-operations-grid [data-metric=ticket]{grid-area:ticket}
+.report-operations-grid [data-metric=visitors]{grid-area:visitors}
+#app main .momo-report-page .report-operations-grid .report-operations-metric>.tabular-nums{font-weight:750;font-size:clamp(17px,2vw,22px)!important;line-height:1.35;margin-top:4px;white-space:normal}
+#app main .momo-report-page .report-operations-grid [data-metric=revenue]>.tabular-nums{font-size:clamp(23px,2vw,30px)!important;letter-spacing:-.04em}
+#app main .report-operations-metric>div:first-child{color:var(--sub)!important}
+.heat-quarters{display:flex;gap:4px;padding-block:8px}
+.heat-quarters button,.report-load{min-height:44px;flex:1;border-radius:12px;background:var(--wash);font-size:14px}
+.report-load{width:100%}
+#app main .heat-quarters button[aria-pressed=true]{background:var(--ink)!important;color:var(--paper)!important}
+#app main .heat-grid button[data-level]{min-height:40px}
+#app main .heat-quarters button[aria-pressed=true]{box-shadow:inset 0 -3px var(--sales)!important;font-weight:800}
+#app.studio-dark main .heat-quarters button[aria-pressed=true],#app.studio-dark main .curve-months .current button{background:#e4ece9!important;color:#1d2926!important}
+.curve-axis{display:none}
+#app main .curve-months button{min-height:44px;min-width:clamp(26px,6vw,48px);border-radius:12px}
+#app main .curve-months .current button{background:var(--ink)!important;color:var(--paper)!important}
+@media(max-width:767px){
+ #app main .momo-report-page .report-operations-grid{grid-template-columns:repeat(6,minmax(0,1fr))!important;grid-template-areas:"revenue revenue revenue revenue revenue revenue" "profit profit profit expense expense expense" "orders orders visitors visitors ticket ticket"}
+ #app main .momo-report-page .report-operations-grid .report-operations-metric{padding:10px 8px!important;min-height:68px}
+ #app main .momo-report-page .report-operations-grid .report-operations-metric>.tabular-nums{font-size:clamp(14px,4vw,19px)!important;text-wrap:wrap}
+ #app main .momo-report-page .report-operations-grid [data-metric=revenue]>.tabular-nums{font-size:28px!important}
+ #app main .report-operations-grid [data-metric=revenue]{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline}
+ #app main .report-operations-grid [data-metric=revenue]>div:first-child{grid-column:1/-1}
+ #app main .report-operations-grid [data-metric=revenue] .studio-delta{text-align:right}
+ #app main .report-operations-grid [data-metric=revenue]{padding-inline:14px!important}
+ .curve-axis{display:flex;justify-content:space-between;margin:0 4.167% 0 6.667%;color:var(--sub);font-size:11px}
+ .curve-axis i{width:0;display:flex;justify-content:center;font-style:normal}
+ #app main .curve-months{display:grid;grid-template-columns:repeat(6,1fr);gap:2px;margin:12px 0 4px;border-top:1px solid var(--line);padding-top:6px}
+ #app main .curve-months span,#app main .curve-months button{width:100%}
+ #app main .curve-months button::after{content:'月'}
+}

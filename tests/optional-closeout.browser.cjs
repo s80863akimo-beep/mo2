@@ -226,6 +226,23 @@ const legacyLedger = [
       await chart.press('ArrowRight');
       assert.equal(await chart.getAttribute('aria-valuenow'),'4');
       assert.match(await page.locator('.curve-readout').innerText(),/4 月/);
+      const chartCheck=await page.evaluate(()=>{
+        const a=window.__MOMO_QA_APP__;
+        const {operatingToday,closeoutRecords,curveIndex}=a;
+        try{
+          a.operatingToday='2026-06-12';
+          const snapshot='2026-03-14';
+          a.closeoutRecords={[snapshot]:{date:snapshot,serviceRevenue:500,expenses:100,netProfit:400}};
+          const svg=document.querySelector('.annual-curves');
+          const box=svg.getBoundingClientRect();
+          const target={setPointerCapture(){},getBoundingClientRect:()=>box};
+          for(const [type,x] of [['pointerdown',30],['pointermove',150],['pointerup',30]])
+            a.inspectCurve({type,isPrimary:true,pointerId:1,currentTarget:target,clientX:box.left+x,clientY:box.top+20});
+          const diff=a.reportLockDifferences.find(row=>row.date===snapshot);
+          return [a.reportViewMode,a.reportTrendChart.visible.length,diff?.locked.netProfit,diff?.live.netProfit];
+        }finally{Object.assign(a,{operatingToday,closeoutRecords,curveIndex});}
+      });
+      assert.deepEqual(chartCheck,['annual',6,400,0]);
       assert.deepEqual(await page.locator('.chart-key span').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n,'::before').backgroundColor)),
         await page.locator('.annual-curves polyline').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).stroke)));
       await page.locator('.report-analysis-tab').filter({hasText:'結構'}).click();
@@ -237,7 +254,13 @@ const legacyLedger = [
       await page.emulateMedia({colorScheme:'light'});
       await page.locator('.heat-panel summary').click();
       await page.locator('.heat-grid button').first().waitFor();
-      assert.equal(await page.locator('.heat-grid button').count(),365);
+      if(width<1024){
+        await page.locator('.heat-quarters button').first().click();
+        assert.equal(await page.locator('.heat-grid button').count(),90);
+        await page.locator('.heat-quarters button').last().click();
+        assert.equal(await page.locator('.heat-grid button').count(),92);
+      }else assert.equal(await page.locator('.heat-grid button').count(),365);
+      await page.evaluate(()=>scrollTo({top:0,behavior:'instant'}));
       await page.locator('.report-view-button').nth(1).click();
       await page.locator('.report-view-button').nth(2).click();
       assert.equal(await page.locator('.heat-grid button').count(),0);
@@ -299,6 +322,7 @@ const legacyLedger = [
         assert.equal(await durationPanel.locator('.yield-overview strong').innerText(),average);
       }
       const combo = durationPanel.locator('.report-yield-row').first();
+      assert.equal(await durationPanel.locator('.yield-facts').count(),0);
       assert.equal(await combo.getAttribute('open'),null);
       await combo.locator('summary').click();
       await combo.getByText('平均工時 120 分',{exact:true}).waitFor();
