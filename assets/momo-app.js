@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.31-home-1';
+    const APP_VERSION = '2026.12.31-more-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -25,6 +25,7 @@
     const ROW_DELETE_QUEUE_KEY = 'momo_pending_expense_deletes'; // Keep existing queued expenses readable across updates.
     const EXPENSE_DELETE_WRITE_KEYS = ['momo_expenses', ROW_DELETE_QUEUE_KEY];
     const INVENTORY_DELETE_WRITE_KEYS = ['momo_inventory', ROW_DELETE_QUEUE_KEY];
+    // Older clients may still have an interrupted unlock journal to recover.
     const CLOSEOUT_UNLOCK_WRITE_KEYS = ['momo_closeoutRecords', 'momo_pending_closeout_unlocks', 'momo_cloud_pending_write'];
     const MANUAL_ORDER_CANCELLATION_SOURCE = 'manual_cancelled';
     if (!window.MomoCore) throw new Error('MomoCore not loaded');
@@ -1155,7 +1156,6 @@
             this.todayDate=day;
             if(!this.newOrderDraftDirty && this.newOrder.date===old) this.newOrder.date=day;
             if(!this.newExpenseDraftDirty && this.newExpense.date===old) this.newExpense.date=day;
-            if(!this.showCloseoutSheet && this.closeoutDate===old) this.closeoutDate=day;
             if(this.salaryPeriod===old.slice(0,7) && !this.hasUnsavedAppWork && !this.showMobileAddOrderForm && !this.showExpenseForm)
               [this.selectedYear,this.selectedMonth]=day.split('-');
           },
@@ -1356,10 +1356,10 @@
             { id: 'expenses', label: '支出' }
           ],
           mobileMoreTabs: [
-            { id: 'inventory', label: '庫存管理', description: '補貨與安全庫存' },
-            { id: 'crm', label: '顧客 CRM', description: '顧客紀錄與配方' },
-            { id: 'report', label: '報表', description: '月結與營運分析' },
-            { id: 'safety', label: '資料安全', description: '上傳、備份與還原' }
+            { id: 'crm', label: '顧客 CRM' },
+            { id: 'report', label: '報表' },
+            { id: 'inventory', label: '庫存管理' },
+            { id: 'safety', label: '資料安全' }
           ],
           showMobileMorePages: false,
           orders: [],
@@ -1513,10 +1513,8 @@
           runtimeSessionState: null,
           showOperationLogModal: false,
           closeoutRecords: {},
-          closeoutDate: todayStr,
-          closeoutOpeningCash: 0,
-          closeoutCashCount: null,
-          closeoutNote: '',
+          historyDate: '',
+          historyExpanded: false,
           editSnapshots: {},
           orderEditDrafts: {},
           expenseEditDrafts: {},
@@ -1570,13 +1568,11 @@
           inventorySearchQuery: '',
           inventoryFilterMode: 'all',
           expandedInventoryId: null,
-          showCloseoutSheet: false,
           mobileDashboardSubTab: 'payment',
           formActionBusy: {
             order: false,
             expense: false,
             inventory: false,
-            closeout: false,
             serviceConfig: false
           },
 
@@ -2999,41 +2995,17 @@
             .filter(e => e.date === todayStr)
             .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
         },
-        selectedCloseoutDateLabel() {
-          const date = this.closeoutDate || new Date().toLocaleDateString('sv-SE');
-          const [, month, day] = String(date).split('-');
-          return month && day ? `${Number(month)}/${Number(day)} ${this.getWeekday(date)}` : date;
+        lockHistoryDates() {
+          return Object.keys(this.closeoutRecords || {}).filter(date => this.closeoutRecords[date]).sort().reverse();
         },
-        selectedCloseoutOrders() {
-          const date = this.closeoutDate || new Date().toLocaleDateString('sv-SE');
-          return this.accountingOrders
-            .filter(o => this.isOrderActive(o) && o.date === date && o.customerName && !this.isBlockedSlot(o.customerName))
-            .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+        lockHistoryDate() {
+          return this.lockHistoryDates.includes(this.historyDate) ? this.historyDate : this.lockHistoryDates[0];
         },
-        selectedCloseoutExpenses() {
-          const date = this.closeoutDate || new Date().toLocaleDateString('sv-SE');
-          return this.expenses
-            .filter(e => e.date === date)
-            .reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-        },
-        selectedCloseout() {
-          return this.calculateCloseoutForDate(
-            this.closeoutDate || new Date().toLocaleDateString('sv-SE'),
-            this.closeoutOpeningCash
-          );
+        lockHistoryRecord() {
+          return this.closeoutRecords[this.lockHistoryDate];
         },
         todayCloseout() {
           return this.calculateCloseoutForDate(this.operatingToday,null,this.reportDayIndex);
-        },
-        todayCloseoutDifference() {
-          if (this.closeoutCashCount === null || this.closeoutCashCount === '') return null;
-          return Number(this.closeoutCashCount) - this.selectedCloseout.expectedCash;
-        },
-        todayCloseoutRecord() {
-          return this.closeoutRecords[this.operatingToday] || null;
-        },
-        selectedCloseoutRecord() {
-          return this.closeoutRecords[this.closeoutDate || new Date().toLocaleDateString('sv-SE')] || null;
         },
         operationalAnomalySummary() {
           const all = this.collectOperationalIssues();
@@ -4763,18 +4735,6 @@
             || Number(this.newInventory.minStock) !== 3
           );
         },
-        closeoutDraftDirty() {
-          const record = this.selectedCloseoutRecord;
-          const currentCount = this.closeoutCashCount === null || this.closeoutCashCount === ''
-            ? null
-            : Number(this.closeoutCashCount);
-          const savedCount = record ? Number(record.countedCash) : null;
-          const currentOpeningCash = Math.max(0, Number(this.closeoutOpeningCash) || 0);
-          const savedOpeningCash = record ? Math.max(0, Number(record.openingCash) || 0) : 0;
-          return currentCount !== savedCount
-            || currentOpeningCash !== savedOpeningCash
-            || String(this.closeoutNote || '').trim() !== String(record?.note || '').trim();
-        },
         hasUnsavedAppWork() {
           const dirtyOrderEdit = Object.entries(this.orderEditDrafts || {}).some(([id, draft]) => {
             const order = this.orders.find(row => String(row.id) === String(id));
@@ -4803,7 +4763,6 @@
           return this.newOrderDraftDirty
             || this.newExpenseDraftDirty
             || this.newInventoryDraftDirty
-            || (this.showCloseoutSheet && this.closeoutDraftDirty)
             || (this.showServiceConfigModal && this.serviceConfigHasChanges)
             || dirtyOrderEdit
             || dirtyExpenseEdit
@@ -7187,56 +7146,6 @@
           if (changed.length) this.recordOperation('expense_update', '修改支出', `${expense.date} ${expense.category || ''} NT$ ${this.formatNumber(expense.amount || 0)} · ${changed.join('、')}`, { expenseId: expense.id });
           return true;
         },
-        unlockCloseoutDate(date = new Date().toLocaleDateString('sv-SE')) {
-          if (!this.closeoutRecords?.[date]) return;
-          this.showConfirm(`確定解除 ${date} 的鎖帳嗎？解除後可修改當日業績與支出，完成修正後請重新打烊。`, async () => {
-            if (!this.assertCloudDeleteReady()) return;
-            const record = MomoCore.cloneJsonValue(this.closeoutRecords[date]);
-            if (this.manualCloudMode && this.cloudLastSync) {
-              const owner = this.authUser?.id;
-              const version = this.cloudBaseline.closeouts?.[date]?.version ?? record.version;
-              if (!owner || !Number.isSafeInteger(version) || version < 1) throw new Error('無法核實這筆鎖帳紀錄，原帳保留。');
-              const next = this.pendingCloseoutUnlocks.filter(row => row.owner !== owner || row.date !== date);
-              next.push({ owner, date, version });
-              const local = { ...this.closeoutRecords };
-              delete local[date];
-              if (this.deviceRecoveryBusy || this.manualUpload || this.syncing) throw new Error('正在儲存或同步，請稍後再試。');
-              const marker = { ownerId:owner, reason:'local_change', at:new Date().toISOString() };
-              this.deviceRecoveryBusy = true;
-              let archive;
-              try {
-                archive = await this.prepareTemporaryWriteJournal('closeout_unlock', CLOSEOUT_UNLOCK_WRITE_KEYS, 'closeout_unlock', '解鎖前');
-                if (this.authUser?.id !== owner || JSON.stringify(this.closeoutRecords[date]) !== JSON.stringify(record))
-                  throw new Error('鎖帳或登入狀態已變更，未解除鎖帳。');
-                this.commitDeviceReplacement([['momo_closeoutRecords', JSON.stringify(local)], ['momo_pending_closeout_unlocks', JSON.stringify(next)],
-                  ['momo_cloud_pending_write',JSON.stringify(marker)]], archive);
-                this.closeoutRecords = local;
-                this.pendingCloseoutUnlocks = next;
-                this.cloudPendingWrite = marker;
-              } finally {
-                if (archive) this.releaseTemporaryWriteJournal(archive.id);
-                this.deviceRecoveryBusy = false;
-              }
-              return;
-            }
-            delete this.closeoutRecords[date];
-            try {
-              this.writeLocalStorageAtomically([['momo_closeoutRecords', JSON.stringify(this.closeoutRecords)]]);
-              this.queueCloudSync();
-              if (this.cloudReady && this.authUser) {
-                const deleted = await this.deleteCloudRecord('closeouts', 'closeout_date', date);
-                if (!deleted) throw new Error(this.cloudMessage || '雲端鎖帳紀錄未刪除');
-              }
-            } catch (error) {
-              this.closeoutRecords[date] = record;
-              this.writeLocalStorageAtomically([['momo_closeoutRecords', JSON.stringify(this.closeoutRecords)]]);
-              this.queueCloudSync();
-              throw new Error(`解除鎖帳失敗，原鎖帳已回復：${error.message || error}`);
-            }
-            this.recordOperation('closeout_unlock', '解除鎖帳', date);
-            this.showToast(`已解除 ${date} 鎖帳`);
-          }, { title: '解除每日鎖帳', subtitle: `${date} 將恢復可編輯狀態`, tone: 'warning', confirmLabel: '解除鎖帳', loadingLabel: '解除中…' });
-        },
         pwaReloadGuardKey() {
           return 'momo_pwa_reload_guard';
         },
@@ -7843,12 +7752,6 @@
           }));
           const savedServicesConfig = safeParse(localStorage.getItem('momo_servicesConfig'), clone(defaultServicesConfig));
           this.servicesConfig = Array.isArray(savedServicesConfig) ? savedServicesConfig : clone(defaultServicesConfig);
-          const todayRecord = this.closeoutRecords[new Date().toLocaleDateString('sv-SE')];
-          if (todayRecord) {
-            this.closeoutOpeningCash = Math.max(0, Number(todayRecord.openingCash) || 0);
-            this.closeoutCashCount = todayRecord.countedCash;
-            this.closeoutNote = todayRecord.note || '';
-          }
           // This startup already restored a verified, current order snapshot.
           // Do not reserialize it through the legacy, space-hungry journal again.
           if (readOnly || recovery.blocked || ['manual_order_write_interrupted', 'order_delete_interrupted', 'business_write_interrupted'].includes(this.storageRecoveryNotice?.reason)) return;
@@ -8539,13 +8442,6 @@
             }
           });
 
-          Object.values(this.closeoutRecords || {}).forEach(record => {
-            if (!record?.date) return;
-            if (validDate(record.date) && record.date < startDate) return;
-            if (Number(record.difference || 0) !== 0 && !String(record.note || '').trim()) {
-              push('warning', `closeout_difference_no_note_${record.date}`, `${record.date} 打烊有差額但未填備註`, { tab: 'closeout', date: record.date });
-            }
-          });
 
           return issues;
         },
@@ -8588,8 +8484,8 @@
             return;
           }
           if (issue.tab === 'closeout') {
-            this.openCloseoutSheet(issue.date || new Date().toLocaleDateString('sv-SE'));
-            this.showToast('已開啟對應日期打烊');
+            this.historyDate = issue.date;
+            this.visitTab('safety');
             return;
           }
           this.activeTab = 'dashboard';
@@ -8776,117 +8672,10 @@
           if (template.lastDate && Number(template.lastAmount) > 0) return `上次 ${template.lastDate} · NT$ ${this.formatNumber(template.lastAmount)}`;
           return template.hint || template.notes || '套用後可修改';
         },
-        loadCloseoutFormForDate() {
-          const date = this.closeoutDate || new Date().toLocaleDateString('sv-SE');
-          const record = this.closeoutRecords[date];
-          this.closeoutOpeningCash = record ? Math.max(0, Number(record.openingCash) || 0) : 0;
-          this.closeoutCashCount = record ? record.countedCash : null;
-          this.closeoutNote = record ? (record.note || '') : '';
-        },
-        openCloseoutSheet(date = new Date().toLocaleDateString('sv-SE')) {
-          this.showMobileMorePages = false;
-          this.closeoutDate = date;
-          this.loadCloseoutFormForDate();
-          this.showCloseoutSheet = true;
-        },
         openExpenseFormForToday() {
           this.activeTab = 'expenses';
           if(!this.newExpenseDraftDirty) this.newExpense.date=this.operatingToday;
           this.showExpenseForm = true;
-        },
-        saveSelectedCloseout() {
-          const openingCash = Number(this.closeoutOpeningCash) || 0;
-          if (!Number.isSafeInteger(openingCash) || openingCash < 0) {
-            this.showToast('開店零用金必須是 0 以上的整數', 'error');
-            return false;
-          }
-          if (this.closeoutCashCount === null || this.closeoutCashCount === '') {
-            this.showToast('請先輸入實際盤點現金', 'error');
-            return false;
-          }
-          const countedCash = Number(this.closeoutCashCount);
-          if (!Number.isSafeInteger(countedCash) || countedCash < 0) {
-            this.showToast('實際盤點現金必須是 0 以上的整數', 'error');
-            return false;
-          }
-          const date = this.closeoutDate || new Date().toLocaleDateString('sv-SE');
-          const totals = this.selectedCloseout;
-          const difference = countedCash - totals.expectedCash;
-          const wasUpdate = Boolean(this.closeoutRecords[date]);
-          const previous = wasUpdate ? MomoCore.cloneJsonValue(this.closeoutRecords[date]) : null;
-          this.closeoutRecords[date] = {
-            date,
-            openingCash: totals.openingCash,
-            expectedCash: totals.expectedCash,
-            countedCash,
-            difference,
-            cash: totals.cash,
-            transfer: totals.transfer,
-            prepaidOut: totals.prepaidOut,
-            prepaidIn: totals.prepaidIn,
-            cashPrepaidIn: totals.cashPrepaidIn,
-            transferPrepaidIn: totals.transferPrepaidIn,
-            serviceRevenue: totals.serviceRevenue,
-            actualCashIn: totals.actualCashIn,
-            cashExpenses: totals.cashExpenses,
-            expenses: totals.expenses,
-            netProfit: totals.netProfit,
-            ordersCount: totals.ordersCount,
-            serviceOrdersCount: totals.serviceOrdersCount,
-            topupCount: totals.topupCount,
-            note: this.closeoutNote.trim(),
-            completedAt: new Date().toISOString()
-          };
-          try {
-            this.writeLocalStorageAtomically([['momo_closeoutRecords', JSON.stringify(this.closeoutRecords)]]);
-          } catch (error) {
-            if (previous) this.closeoutRecords[date] = previous;
-            else delete this.closeoutRecords[date];
-            this.showToast(`打烊儲存失敗，原鎖帳狀態已保留：${error.message || error}`, 'error', 9000);
-            return false;
-          }
-          this.queueCloudSync();
-          this.recordOperation('closeout_save', wasUpdate ? '更新打烊' : '完成打烊', `${date} 應有 NT$ ${this.formatNumber(totals.expectedCash)} · 實點 NT$ ${this.formatNumber(this.closeoutCashCount)} · 差額 ${difference > 0 ? '+' : ''}NT$ ${this.formatNumber(difference)}`);
-          this.showToast(difference === 0 ? `${date} 打烊完成，現金帳實相符` : `${date} 打烊已記錄，差額 NT$ ${this.formatNumber(difference)}`,
-            difference === 0 ? 'success' : 'warning', 5000);
-          return true;
-        },
-        saveTodayCloseout() {
-          this.closeoutDate = new Date().toLocaleDateString('sv-SE');
-          this.saveSelectedCloseout();
-        },
-        async completeCloseoutFromSheet() {
-          if (this.formActionBusy.closeout) return;
-          this.formActionBusy.closeout = true;
-          await this.$nextTick();
-          try {
-            const saved = this.saveSelectedCloseout();
-            if (saved) this.showCloseoutSheet = false;
-          } finally {
-            this.formActionBusy.closeout = false;
-          }
-        },
-        buildCloseoutSummary(record = this.todayCloseoutRecord) {
-          if (!record) return '';
-          const diff = Number(record.difference) || 0;
-          const line = [
-            `摸摸頭 momohair 打烊摘要 ${record.date}`,
-            `開店零用金：NT$ ${this.formatNumber(record.openingCash || 0)}`,
-            `服務營收：NT$ ${this.formatNumber(record.serviceRevenue)}`,
-            `現金收入：NT$ ${this.formatNumber(record.cash || 0)}`,
-            `轉帳收入：NT$ ${this.formatNumber(record.transfer || 0)}`,
-            `儲值扣款：NT$ ${this.formatNumber(record.prepaidOut || 0)}`,
-            `儲值進帳：NT$ ${this.formatNumber(record.prepaidIn || 0)}（現金 ${this.formatNumber(record.cashPrepaidIn || 0)}／轉帳 ${this.formatNumber(record.transferPrepaidIn || 0)}）`,
-            `今日支出：NT$ ${this.formatNumber(record.expenses)}`,
-            `抽屜現金支出：NT$ ${this.formatNumber(record.cashExpenses || 0)}`,
-            `工作室淨利：NT$ ${this.formatNumber(record.netProfit ?? ((record.serviceRevenue || 0) - (record.expenses || 0)))}`,
-            `應有現金：NT$ ${this.formatNumber(record.expectedCash)}`,
-            `實點現金：NT$ ${this.formatNumber(record.countedCash)}`,
-            `帳實差額：${diff > 0 ? '+' : ''}NT$ ${this.formatNumber(diff)}`,
-            `服務筆數：${record.serviceOrdersCount ?? record.ordersCount ?? 0} 筆`
-          ];
-          if (record.note) line.push(`備註：${record.note}`);
-          return line.join('\n');
         },
         copyTextToClipboard(text, successMessage = '已複製') {
           if (navigator.clipboard && window.isSecureContext) {
@@ -8900,48 +8689,6 @@
             input.remove();
             this.showToast(successMessage);
           }
-        },
-        copyCloseoutSummary(record = null) {
-          const text = this.buildCloseoutSummary(record || this.selectedCloseoutRecord || this.todayCloseoutRecord);
-          if (!text) {
-            this.showToast('尚未建立此日期打烊摘要', 'warning');
-            return;
-          }
-          this.copyTextToClipboard(text, '打烊摘要已複製');
-        },
-        buildCloseoutDraftRecord() {
-          const totals = this.selectedCloseout;
-          const counted = this.closeoutCashCount === null || this.closeoutCashCount === '' ? null : Number(this.closeoutCashCount);
-          const expected = totals.expectedCash;
-          return {
-            date: this.closeoutDate || new Date().toLocaleDateString('sv-SE'),
-            openingCash: totals.openingCash,
-            expectedCash: expected,
-            countedCash: counted ?? expected,
-            difference: counted === null ? 0 : counted - expected,
-            cash: totals.cash,
-            transfer: totals.transfer,
-            prepaidOut: totals.prepaidOut,
-            prepaidIn: totals.prepaidIn,
-            cashPrepaidIn: totals.cashPrepaidIn,
-            transferPrepaidIn: totals.transferPrepaidIn,
-            serviceRevenue: totals.serviceRevenue,
-            actualCashIn: totals.actualCashIn,
-            cashExpenses: totals.cashExpenses,
-            expenses: totals.expenses,
-            netProfit: totals.netProfit,
-            ordersCount: totals.ordersCount,
-            serviceOrdersCount: totals.serviceOrdersCount,
-            topupCount: totals.topupCount,
-            note: String(this.closeoutNote || '').trim()
-          };
-        },
-        setCloseoutCashToExpected() {
-          this.closeoutCashCount = this.selectedCloseout.expectedCash;
-          this.showToast('已帶入應有現金', 'info');
-        },
-        copyCloseoutDraftSummary() {
-          this.copyTextToClipboard(this.buildCloseoutSummary(this.buildCloseoutDraftRecord()), '目前打烊摘要已複製');
         },
         copyMonthlySettlementSummary() {
           const s = this.monthlySettlementSummary;
@@ -13944,16 +13691,6 @@
             this.resetNewInventoryDraft();
             this.showInventoryForm = false;
           }, { title: '放棄庫存草稿', subtitle: '尚未建立的內容將會清除', tone: 'warning', confirmLabel: '放棄草稿' });
-        },
-        requestCloseCloseoutSheet() {
-          if (!this.closeoutDraftDirty) {
-            this.showCloseoutSheet = false;
-            return;
-          }
-          this.showConfirm('打烊盤點尚未完成。確定要放棄目前輸入內容嗎？', () => {
-            this.loadCloseoutFormForDate();
-            this.showCloseoutSheet = false;
-          }, { title: '放棄打烊草稿', subtitle: '盤點現金與備註將恢復為上次紀錄', tone: 'warning', confirmLabel: '放棄草稿' });
         },
 
         // Dictionary Modal Methods

@@ -11162,3 +11162,33 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
 @media(prefers-reduced-motion:no-preference){
  .home-trend .studio-bars i{transition:opacity .12s,transform .12s}
 }
+#app .momo-more-sheet{overflow-x:hidden;border-color:var(--line)!important}
+#app .momo-more-header{display:grid;grid-template-columns:1fr auto 1fr;padding:6px 14px;background:var(--paper)!important}
+#app .momo-more-header h2{grid-column:2;color:var(--ink)!important}
+#app .momo-more-header .momo-settings-close{grid-column:3;justify-self:end}
+#app .more-back{justify-self:start;min-height:44px;color:var(--ink);font-size:15px}
+#app .momo-more-body{display:grid;gap:12px;min-height:min(414px,54dvh);align-content:start}
+#app .momo-more-list,#app .more-tools .momo-settings-group{border:1px solid var(--line)!important;border-radius:16px!important;overflow:hidden}
+#app .momo-more-sheet .momo-more-row{min-height:54px;padding:8px 14px;border-color:var(--line)!important;background:var(--paper)!important;color:var(--ink)!important}
+#app .momo-more-sheet .momo-more-row:is(:active,.is-current){background:var(--hover)!important}
+#app .momo-more-sheet .momo-more-icon{width:32px;height:32px;flex:0 0 32px;border-radius:10px}
+#app .momo-more-value{color:var(--sub);font-size:13px;font-weight:500}
+#app .more-tools .momo-settings-title{color:var(--ink)!important}
+#app .more-tools .momo-settings-icon{background:var(--hover)!important;color:var(--ink)!important}
+#app .more-tools .momo-settings-description{color:var(--sub)!important}
+@media(max-width:639px){
+ #app .mobile-header-content{display:grid!important;grid-template-columns:1fr auto 1fr!important;align-items:center}
+ #app .mobile-header-controls{display:contents!important}
+ #app .mobile-header-controls .mobile-sync-button{justify-self:end}
+}
+#app .lock-history{padding:0 16px;color:var(--ink);font-size:14px}
+#app .lock-history summary{cursor:pointer;padding:16px 0;font-weight:650}
+#app .lock-history select{width:100%;font-size:16px;min-height:44px;background:var(--paper);color:var(--ink)}
+#app .lock-history dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;padding:14px 0;font-variant-numeric:tabular-nums}
+#app .lock-history :is(dt,p){color:var(--sub);font-size:13px}
+#app .lock-history p{padding:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:no-preference){
+ #app .momo-more-body{animation:more-enter .16s ease-out}
+ #app .more-tools{--enter-x:18px}
+ @keyframes more-enter{from{opacity:.6;transform:translateX(var(--enter-x,-14px))}}
+}
