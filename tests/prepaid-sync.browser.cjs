@@ -151,6 +151,7 @@ async function device(browser, viewport) {
     });
     assert.deepEqual(fault,{quiet:true,repeated:true,cleared:true,pendingProtected:true,historyProtected:true,cloudWrites:[],notices:[]});
     await mobile.page.getByText('暫時無法接收雲端更新',{exact:true}).waitFor();
+    await mobile.page.locator('.stage-history summary').click();
     await mobile.page.getByText('上次讀取行事曆',{exact:true}).waitFor();
     await mobile.page.getByText('上次行事曆存入本機',{exact:true}).waitFor();
     await mobile.page.getByText('上次雲端同步成功',{exact:true}).waitFor();
