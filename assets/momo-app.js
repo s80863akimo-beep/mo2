@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.31-report-2';
+    const APP_VERSION = '2026.12.31-home-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -891,6 +891,25 @@
           const b=this.flowBack;
           if(!b)return;
           this.flowBack=b.parent || null;
+          if(b.home){
+            if(b.tab==='orders'){
+              this.clearOrdersFilters();
+              this.locatedOrder=null;
+            }
+            this.selectedYear=b.year;
+            this.selectedMonth=b.month;
+            this.activeTab='dashboard';
+            this.$nextTick(()=>{
+              if(this.activeTab!=='dashboard')return;
+              this.trendIndex=b.index;
+              this.homeTodayOpen=b.today;
+              this.homeReceiptOpen=b.receipt;
+              requestAnimationFrame(()=>requestAnimationFrame(()=>{
+                if(this.activeTab==='dashboard')window.scrollTo({top:b.y,behavior:'instant'});
+              }));
+            });
+            return;
+          }
           if(b.query){
             if(this.expandedCrmCustomerName)this.toggleCrmCustomer(this.expandedCrmCustomerName);
             this.openStudio('搜尋');
@@ -974,10 +993,17 @@
         },
         computed: {
           studioDark() { return this.themeChoice === 'system' ? this.systemDark : this.themeChoice === 'dark'; },
+          homeTodayIndex(){
+            if(!this.operatingToday.startsWith(this.cloudOrdersPeriod))return -1;
+            return Number(this.selectedMonth==='All'?this.operatingToday.slice(5,7):this.operatingToday.slice(8))-1;
+          },
+          homeLastIndex(){
+            return this.homeTodayIndex>=0?this.homeTodayIndex:this.homeMonthSummary.trend.length-1;
+          },
           trendPoint() {
             if (!this.homeMonthSummary) return null;
             const bars = this.homeMonthSummary.trend;
-            return bars[this.trendIndex] || [...bars].reverse().find(b=>b.amount) || bars[0];
+            return bars[this.trendIndex] || bars.slice(0,this.homeLastIndex+1).reverse().find(b=>b.amount||b.count) || bars[0];
           },
           studioResults() {
             const rows = this.searchMatches;
@@ -1183,11 +1209,16 @@
               const first=bars[0].getBoundingClientRect();
               const last=bars[bars.length-1].getBoundingClientRect();
               this._trendAxis={start:first.left+first.width/2,end:last.left+last.width/2,max:bars.length-1};
-            } else if (!el.hasPointerCapture(event.pointerId)) return;
+            } else if (!el.hasPointerCapture(event.pointerId)) {
+              if(event.pointerType!=='mouse'||event.buttons)return;
+              const box=el.getBoundingClientRect();
+              this.trendIndex=Math.max(0,Math.min(this.homeLastIndex,Math.floor((event.clientX-box.left)/box.width*this.homeMonthSummary.trend.length)));
+              return;
+            }
             if(!this._trendAxis)return;
             const {start,end,max}=this._trendAxis;
             const index=Math.round((event.clientX-start)*max/(end-start||1));
-            this.trendIndex=Math.max(0,Math.min(max,index));
+            this.trendIndex=Math.max(0,Math.min(max,this.homeLastIndex,index));
           },
           openStudio(mode) {
             if (!this.localQaRoute && (this.authLoading || this.showAuthSheet || (this.authConfig.required && !this.authUser))) return;
@@ -1233,6 +1264,7 @@
             this.$refs.periodPicker.close();
           },
           visitTab(tab) {
+            if(tab==='dashboard' && this.flowBack?.home)return this.returnFlow();
             this.tabOffsets[this.activeTab] = window.scrollY;
             if (tab===this.activeTab) return this.scrollToTopForNavigation();
             this._returnTab = tab;
@@ -1308,6 +1340,7 @@
 
         return {
           activeTab: 'dashboard',
+          homeTodayOpen:false,homeReceiptOpen:false,
           navTabs: [
             { id: 'dashboard', label: '總覽' },
             { id: 'orders', label: '業績' },
@@ -2882,16 +2915,46 @@
           const [,month,day]=this.operatingToday.split('-');
           return Number(month)+'/'+Number(day)+' '+this.getWeekday(this.operatingToday);
         },
+        homeDifferences(){
+          return this.selectedMonth==='All' ? this.reportLockDifferences : this.periodDifferences;
+        },
+        homeComparison(){
+          const period=this.cloudOrdersPeriod.slice(0,-1);
+          const now=this.operatingToday;
+          if(this.selectedMonth==='All'||period>now.slice(0,7))return null;
+          const cutoff=period===now.slice(0,7)?Number(now.slice(8)):31;
+          const previous=new Date(Date.UTC(+this.selectedYear,+this.selectedMonth-2,1)).toISOString().slice(0,7);
+          const prior=this.settlementRowsForPeriod(previous,this.ordersForSettlementPeriod(previous),
+            this.expensesForSettlementPeriod(previous))
+            .reduce((n,d)=>n+(Number(d.date.slice(8))<=cutoff?d.serviceRevenue:0),0);
+          if(prior<=0)return null;
+          const current=this.homeMonthSummary.trend.slice(0,cutoff).reduce((n,d)=>n+d.amount,0);
+          const delta=current-prior;
+          const percent=new Intl.NumberFormat('zh-TW',{style:'percent',signDisplay:'exceptZero',maximumFractionDigits:1}).format(delta/prior);
+          return delta===0?'與上月同期持平':`較上月同期 ${percent} · ${delta<0?'−':'+'}NT$ ${this.formatNumber(Math.abs(delta))}`;
+        },
         homeMonthSummary() {
           if (this.activeTab !== 'dashboard') return null;
           const { year, month, prefix } = this.homeCurrentPeriod();
+          if(month==='All'){
+            const rows=this.annualMonthlyData;
+            const peak=Math.max(1,...rows.map(m=>Math.abs(m.revenue)));
+            const annual=this.annualSummary;
+            const service=this.accountingOrders.filter(o=>o.date.startsWith(prefix) && o.customerName &&
+              !this.isBlockedSlot(o.customerName) && !this.isCorrectionSlip(o) && o.paymentMethod!=='儲值進帳');
+            return {year,month,revenue:annual.totalRevenue,expenses:annual.totalExpenses,profit:annual.netProfit,
+              salary:this.salaryProjection.rows.reduce((n,e)=>n+(e.date.startsWith(prefix)&&e.category==='薪資'?Number(e.amount)||0:0),0),
+              count:service.length,attendance:this.summarizeSettlementAttendance(service,[]),
+              trend:rows.map((m,index)=>({index,label:m.month+' 月',amount:m.revenue,count:m.count,
+                height:Math.abs(m.revenue)/peak*100}))};
+          }
           const orders = this.ordersForSettlementPeriod(prefix);
           const costs=this.expensesForSettlementPeriod(prefix);
           const days = this.settlementRowsForPeriod(prefix, orders, costs);
-          const trend = Array(month==='All' ? 12 : new Date(+year,+month,0).getDate()).fill(0);
+          const trend = Array(new Date(+year,+month,0).getDate()).fill(0);
           const counts = trend.slice();
           for (const day of days) {
-            const index = Number(month==='All' ? day.date.slice(5,7) : day.date.slice(8))-1;
+            const index = Number(day.date.slice(8))-1;
             trend[index] += day.serviceRevenue;
             counts[index] += day.serviceOrdersCount || 0;
           }
@@ -2901,7 +2964,7 @@
             salary: costs.filter(e=>e.category==='薪資').reduce((n,e)=>n+Number(e.amount),0),
             profit:days.reduce((sum,day)=>sum+(day.netProfit || 0),0),
             expenses:days.reduce((sum,day)=>sum+(day.expenses || 0),0),
-            trend:trend.map((amount,i)=>({ index:i, count:counts[i], label:(i+1)+(month==='All'?' 月':' 日'), amount, height:Math.abs(amount)/peak*100 })),
+            trend:trend.map((amount,i)=>({ index:i, count:counts[i], label:(i+1)+' 日', amount, height:Math.abs(amount)/peak*100 })),
             revenue: days.reduce((sum, day) => sum + day.serviceRevenue, 0),
             count: days.reduce((sum, day) => sum + day.serviceOrdersCount, 0),
             attendance: this.summarizeSettlementAttendance(
@@ -2910,10 +2973,16 @@
         },
         homeRecentEntries() {
           const withinDay = order => Date.parse(order.calendarStart || order.createdAt || '') || 0;
-          return this.accountingOrders
-            .filter(order => order.date?.startsWith(this.cloudOrdersPeriod) && order.customerName && !this.isBlockedSlot(order.customerName))
-            .sort((a, b) => b.date.localeCompare(a.date) || withinDay(b) - withinDay(a) || String(b.id).localeCompare(String(a.id)))
-            .slice(0, 3);
+          const compare=(a,b)=>b.date.localeCompare(a.date)||withinDay(b)-withinDay(a)||String(b.id).localeCompare(String(a.id));
+          const recent=[];
+          for(const order of this.accountingOrders){
+            if(!order.date?.startsWith(this.cloudOrdersPeriod)||!order.customerName||this.isBlockedSlot(order.customerName))continue;
+            if(recent.length===3 && compare(order,recent[2])>=0)continue;
+            const at=recent.findIndex(other=>compare(order,other)<0);
+            recent.splice(at<0?recent.length:at,0,order);
+            if(recent.length>3)recent.pop();
+          }
+          return recent;
         },
         todayOrders() {
           const todayStr = this.operatingToday;
@@ -2954,14 +3023,14 @@
           );
         },
         todayCloseout() {
-          return this.calculateCloseoutForDate(new Date().toLocaleDateString('sv-SE'));
+          return this.calculateCloseoutForDate(this.operatingToday,null,this.reportDayIndex);
         },
         todayCloseoutDifference() {
           if (this.closeoutCashCount === null || this.closeoutCashCount === '') return null;
           return Number(this.closeoutCashCount) - this.selectedCloseout.expectedCash;
         },
         todayCloseoutRecord() {
-          return this.closeoutRecords[new Date().toLocaleDateString('sv-SE')] || null;
+          return this.closeoutRecords[this.operatingToday] || null;
         },
         selectedCloseoutRecord() {
           return this.closeoutRecords[this.closeoutDate || new Date().toLocaleDateString('sv-SE')] || null;
@@ -4041,25 +4110,28 @@
         // ────────────────────────────────────────────────────
 
         annualMonthlyData() {
-          return Array.from({ length: 12 }, (_, i) => {
-            const mStr = String(i + 1).padStart(2, '0');
-            const monthOrders = this.accountingOrders.filter(o => {
-              const [y, m] = o.date.split('-');
-              return y === this.selectedYear && m === mStr
-                && this.isOrderActive(o)
-                && o.customerName && !this.isBlockedSlot(o.customerName)
-                && o.paymentMethod !== '儲值進帳';
-            });
-            const revenue  = monthOrders.reduce((s, o) => s + (Number(o.amount) || 0), 0);
-            const count    = monthOrders.filter(o => !this.isCorrectionSlip(o)).length;
-            const expenses = this.salaryProjection.rows
-              .filter(e => {
-                const [y, m] = e.date.split('-');
-                return y === this.selectedYear && m === mStr;
-              })
-              .reduce((s, e) => s + (Number(e.amount) || 0), 0);
-            return { month: i + 1, label: `${i + 1}月`, revenue, expenses, net: revenue - expenses, count };
-          });
+          // Shared by overview and reports: one pass per ledger, retaining source order.
+          const rows=Array.from({length:12},(_,i)=>({
+            month:i+1,label:(i+1)+'月',revenue:0,expenses:0,net:0,count:0
+          }));
+          const months=new Map(rows.map(row=>[String(row.month).padStart(2,'0'),row]));
+          const monthOf=date=>{
+            const [year,month]=date.split('-');
+            return year===this.selectedYear && months.get(month);
+          };
+          for(const order of this.accountingOrders){
+            const row=monthOf(order.date);
+            if(!row || !this.isOrderActive(order) || !order.customerName ||
+              this.isBlockedSlot(order.customerName) || order.paymentMethod==='儲值進帳')continue;
+            row.revenue+=Number(order.amount)||0;
+            if(!this.isCorrectionSlip(order))row.count++;
+          }
+          for(const expense of this.salaryProjection.rows){
+            const row=monthOf(expense.date);
+            if(row)row.expenses+=Number(expense.amount)||0;
+          }
+          for(const row of rows)row.net=row.revenue-row.expenses;
+          return rows;
         },
         annualSummary() {
           const data = this.annualMonthlyData;
@@ -5099,7 +5171,27 @@
           const month = this.selectedMonth;
           return { year, month, prefix: month === 'All' ? year + '-' : year + '-' + month };
         },
+        rememberHome(tab){
+          this.flowBack={home:true,tab,label:'返回總覽',year:this.selectedYear,month:this.selectedMonth,
+            y:scrollY,index:this.trendIndex,today:this.homeTodayOpen,receipt:this.homeReceiptOpen};
+        },
+        openHomeOrders(entry=null,point=null){
+          this.rememberHome('orders');
+          if(entry)return this.studioPick({kind:'order',item:entry});
+          this.ordersCustomerHistoryId=null;
+          this.locatedOrder=null;
+          this.clearOrdersFilters();
+          this.collapsedOrderDates={};
+          if(point){
+            const number=String(point.index+1).padStart(2,'0');
+            if(this.selectedMonth==='All')this.selectedMonth=number;
+            else this.ordersSearchQuery=this.cloudOrdersPeriod+number;
+          }
+          this.activeTab='orders';
+          this.scrollToTopForNavigation();
+        },
         openHomeMonthReport() {
+          this.rememberHome('report');
           this.setReportViewMode(this.selectedMonth === 'All' ? 'annual' : 'monthly');
           this.activeTab = 'report';
           this.scrollToTopForNavigation();

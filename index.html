@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.31-report-2">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.31-home-1">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.31-report-2"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.31-home-1"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.31-report-2">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.31-home-1">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -1049,126 +1049,8 @@
           </div>
           </template>
 
-          <!-- Daily-use only home workspace -->
-          <section class="momo-surface momo-page-overview momo-today-overview momo-daily-home bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
-            <div class="momo-section-header momo-page-overview-header momo-today-overview-header px-4 py-4 sm:px-6 sm:py-5 border-b border-slate-100 flex items-center justify-between gap-3">
-              <div class="momo-page-overview-copy min-w-0">
-                <h2 class="momo-page-title text-lg sm:text-xl font-black text-slate-800">工作室近況</h2>
-                <p class="momo-page-subtitle text-[11px] font-bold text-slate-500 mt-0.5">{{ homeMonthSummary.year }} 年 {{ homeMonthSummary.month === 'All' ? '全年' : Number(homeMonthSummary.month) + ' 月' }}</p>
-              </div>
-              <button type="button" @click="openHomeMonthReport" class="momo-home-soft-button min-h-[38px] px-3 rounded-xl text-xs font-black text-slate-700 border border-slate-200 bg-white shrink-0">{{ selectedMonth === 'All' ? '查看年報' : '查看月報' }} ›</button>
-            </div>
-
-            <div class="px-4 py-5 sm:px-6">
-              <div class="text-xs font-bold text-slate-500">{{ selectedMonth === 'All' ? '全年' : '本月' }}服務營業額</div>
-              <div class="momo-revenue-text text-3xl sm:text-4xl font-black tabular-nums mt-1"><span class="currency-unit">NT$</span> {{ formatNumber(homeMonthSummary.revenue) }}</div>
-              <small v-if="studioComparison?.changes.revenue">較上月同期 {{ studioComparison.changes.revenue }} · {{ studioComparison.delta }}</small>
-              <div v-if="homeMonthSummary.trend.some(bar=>bar.amount)" :key="selectedYear+'-'+selectedMonth" class="revenue-spark" aria-hidden="true">
-                <i v-for="bar in homeMonthSummary.trend" :key="bar.label" :class="{'today-bar': selectedYear == operatingToday.slice(0,4) && (selectedMonth==='All' ? bar.index+1 == operatingToday.slice(5,7) : selectedMonth == operatingToday.slice(5,7) && bar.index+1 == operatingToday.slice(8,10)), 'is-loss':bar.amount<0,'is-empty':!bar.amount}" :style="{height:bar.height+'%'}"></i>
-              </div>
-              <div class="mt-2 text-sm font-bold text-slate-700">{{ homeMonthSummary.count }} 筆服務 · {{ homeMonthSummary.attendance.label }}</div>
-              <p v-if="homeMonthSummary.attendance.note" class="mt-1 text-[11px] font-bold text-slate-500">{{ homeMonthSummary.attendance.note }}</p>
-              <div class="studio-totals">
-                <div>薪資<strong>NT$ {{ formatNumber(homeMonthSummary.salary) }}</strong></div>
-                <div>其他支出<strong>NT$ {{ formatNumber(homeMonthSummary.expenses-homeMonthSummary.salary) }}</strong></div>
-                <div>工作室淨利{{ costWarning(selectedMonth==='All'?selectedYear:salaryPeriod)?'（待確認）':'' }}<strong :class="{'is-loss':homeMonthSummary.profit<0}">NT$ {{ formatNumber(homeMonthSummary.profit) }}</strong></div>
-              </div>
-              <small v-if="salaryNote">{{ salaryNote }}</small>
-              <div class="day-stats" aria-label="營業日統計">
-                <span>營業日<b>{{ homeOperating.open }} 天</b></span>
-                <span>休假日<b>{{ homeOperating.rest }} 天</b></span>
-                <span>平均日營收<b>{{ homeOperating.average }}</b></span>
-              </div>
-              <small v-if="homeOperating.adjustments">另有 {{ homeOperating.adjustments }} 天為負額調整</small>
-            </div>
-          </section>
-
-          <section class="studio-recent momo-surface momo-home-card bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
-            <div class="momo-section-header momo-home-card-header px-4 py-4 sm:px-6 border-b border-slate-100">
-              <h2 class="text-base font-black text-slate-800">最近 3 筆入帳</h2>
-              <p class="calendar-receipt">{{ calendarReceipt }}</p>
-              <small>依帳務日期排列</small>
-            </div>
-            <p v-if="!homeRecentEntries.length" class="px-4 py-4 sm:px-6 text-sm text-slate-500">這段期間沒有已入帳紀錄。</p>
-            <ul v-else class="divide-y divide-slate-100">
-              <li v-for="entry in homeRecentEntries" :key="entry.id" ><button type="button" @click="studioPick({kind:'order',item:entry})" class="w-full text-left flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
-                <div class="min-w-0">
-                  <div class="text-sm font-black text-slate-800">{{ entry.customerName }} · {{ entry.serviceName || '未標示服務' }}</div>
-                  <div class="mt-1 text-[11px] font-bold text-slate-500">{{ entry.date }} · {{ entry.paymentMethod }}<span v-if="entry.topupChannel">（{{ entry.topupChannel }}）</span></div>
-                </div>
-                <strong class="text-sm tabular-nums text-slate-800 shrink-0">NT$ {{ formatNumber(entry.amount) }}</strong>
-              </button></li>
-            </ul>
-          </section>
-
-          <div class="momo-primary-actions grid grid-cols-2 gap-2">
-            <button @click="activeTab = 'orders'; showMobileAddOrderForm = true" class="momo-home-soft-button min-h-[44px] rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-black">新增業績</button>
-            <button @click="openExpenseFormForToday" class="momo-home-soft-button min-h-[44px] rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-black">新增支出</button>
-          </div>
-
-          <details v-if="trendPoint && homeMonthSummary.trend.some(bar=>bar.amount)" class="momo-surface home-trend">
-            <summary>營業趨勢 · {{ selectedMonth==='All'?'各月':'每日' }}</summary>
-            <div class="studio-trend">
-              <div class="trend-controls">
-                <button aria-label="上一格" :disabled="!trendPoint.index" @click="trendIndex=trendPoint.index-1">‹</button>
-                <output aria-live="polite">{{ trendPoint.label }} · NT$ {{ formatNumber(trendPoint.amount) }} · {{ trendPoint.count }} 筆</output>
-                <button aria-label="下一格" :disabled="trendPoint.index===homeMonthSummary.trend.length-1" @click="trendIndex=trendPoint.index+1">›</button>
-              </div>
-              <div class="studio-bars" @pointerdown="pickTrend" @pointermove="pickTrend">
-                <i v-for="bar in homeMonthSummary.trend" :key="bar.label" :class="{'today-bar': selectedYear == operatingToday.slice(0,4) && (selectedMonth==='All' ? bar.index+1 == operatingToday.slice(5,7) : selectedMonth == operatingToday.slice(5,7) && bar.index+1 == operatingToday.slice(8,10)), 'is-loss':bar.amount<0,'trend-picked':bar.index===trendPoint.index}" :style="{height:bar.height+'%'}"></i>
-                <input type="range" min="0" :max="homeMonthSummary.trend.length-1" :value="trendPoint.index" @input="trendIndex=Number($event.target.value)" :aria-label="selectedMonth==='All'?'每月營收':'每日營收'" :aria-valuetext="trendPoint.label+'，'+trendPoint.amount+' 元，'+trendPoint.count+' 筆'">
-              </div>
-              <div class="trend-axis"><span>{{ homeMonthSummary.trend[0].label }}</span><span>點選或滑動查看</span><span>{{ homeMonthSummary.trend.at(-1).label }}</span></div>
-            </div>
-          </details>
-
-          <details class="momo-surface momo-daily-home bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
-            <summary class="cursor-pointer px-4 py-4 sm:px-6 text-sm font-black text-slate-700">查看今日收支 · {{ todayDateLabel }}</summary>
-            <div class="p-4 sm:p-6 space-y-4">
-              <div class="momo-metric-grid momo-page-metrics grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div class="momo-metric-cell momo-page-metric today-metric-card rounded-2xl bg-white border border-slate-200 p-3">
-                  <div class="text-[10px] font-black text-slate-400">今日營收</div>
-                  <div class="today-metric-value text-xl sm:text-2xl font-black text-slate-800 mt-1">NT$ {{ formatNumber(todayCloseout.serviceRevenue) }}</div>
-                  <div class="text-[10px] font-bold text-slate-400 mt-1">{{ todayOrders.length }} 筆已記帳</div>
-                </div>
-                <div class="momo-metric-cell momo-page-metric today-metric-card today-metric-card--cash rounded-2xl bg-white border border-slate-200 p-3">
-                  <div class="text-[10px] font-black text-slate-400">應有現金</div>
-                  <div class="today-metric-value text-xl sm:text-2xl font-black text-slate-800 mt-1">NT$ {{ formatNumber(todayCloseout.expectedCash) }}</div>
-                  <div class="text-[10px] font-bold text-slate-400 mt-1">零用金＋現金收入－抽屜支出</div>
-                </div>
-                <div class="momo-metric-cell momo-page-metric today-metric-card today-metric-card--expense rounded-2xl bg-white border border-slate-200 p-3">
-                  <div class="text-[10px] font-black text-slate-400">今日支出</div>
-                  <div class="today-metric-value text-xl sm:text-2xl font-black text-slate-800 mt-1">NT$ {{ formatNumber(todayCloseout.expenses) }}</div>
-                  <div class="text-[10px] font-bold text-slate-400 mt-1">{{ todayCloseout.expenses ? '已扣淨收' : '尚無支出' }}</div>
-                </div>
-                <div class="momo-metric-cell momo-page-metric today-metric-card rounded-2xl border p-3" :class="todayCloseout.netProfit >= 0 ? 'today-metric-card--closed bg-white border-slate-200' : 'today-metric-card--open bg-white border-slate-200'">
-                  <div class="text-[10px] font-black text-slate-400">今日淨收</div>
-                  <div class="today-metric-value text-xl sm:text-2xl font-black mt-1 text-slate-800">NT$ {{ formatNumber(todayCloseout.netProfit) }}</div>
-                  <div class="text-[10px] font-bold text-slate-400 mt-1">營收 - 支出</div>
-                </div>
-              </div>
-
-              <div>
-                <div class="momo-payment-panel daily-cash-panel rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
-                  <div class="flex items-center justify-between gap-3 mb-2">
-                    <div class="text-xs font-black text-slate-700">今日金流拆分</div>
-                    <div class="text-[10px] font-bold text-slate-400">依付款方式分類</div>
-                  </div>
-                  <div class="daily-payment-grid grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <div class="today-payment-chip rounded-xl bg-white border border-slate-200 px-3 py-2"><div class="text-[9px] font-black text-slate-400">現金</div><div class="text-xs font-black text-slate-700">NT$ {{ formatNumber(todayCloseout.cash) }}</div></div>
-                    <div class="today-payment-chip rounded-xl bg-white border border-slate-200 px-3 py-2"><div class="text-[9px] font-black text-slate-400">轉帳</div><div class="text-xs font-black text-slate-700">NT$ {{ formatNumber(todayCloseout.transfer) }}</div></div>
-                    <div class="today-payment-chip rounded-xl bg-white border border-slate-200 px-3 py-2"><div class="text-[9px] font-black text-slate-400">儲值扣款</div><div class="text-xs font-black text-slate-700">NT$ {{ formatNumber(todayCloseout.prepaidOut) }}</div></div>
-                    <div class="today-payment-chip rounded-xl bg-white border border-slate-200 px-3 py-2"><div class="text-[9px] font-black text-slate-400">儲值進帳</div><div class="text-xs font-black text-slate-700">NT$ {{ formatNumber(todayCloseout.prepaidIn) }}</div></div>
-                  </div>
-                </div>
-
-              </div>
-            </div>
-          </details>
-
-
-          <!-- Show only when action is needed -->
-          <section v-if="homeAttentionSummary.total" class="momo-surface momo-home-card bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
+          <details v-if="homeAttentionSummary.total" class="home-notice momo-surface">
+            <summary>{{ homeAttentionRows[0].title }} · {{ homeAttentionSummary.title }}</summary>
             <div class="momo-section-header momo-home-card-header px-4 py-4 sm:px-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
@@ -1211,7 +1093,127 @@
               <span class="text-[10px] font-bold text-slate-400">另有 {{ homeAttentionSummary.remaining }} 項在安全頁與資料檢查結果中。</span>
               <button @click="goToSafetySync('all')" class="min-h-[32px] px-3 rounded-xl bg-white border border-slate-200 text-slate-600 text-[10px] font-black">查看全部</button>
             </div>
+          </details>
+          <!-- Daily-use only home workspace -->
+          <section class="momo-surface momo-page-overview momo-today-overview momo-daily-home bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
+            <div class="momo-section-header momo-page-overview-header momo-today-overview-header px-4 py-4 sm:px-6 sm:py-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div class="momo-page-overview-copy min-w-0">
+                <h2 class="momo-page-title text-lg sm:text-xl font-black text-slate-800">工作室近況</h2>
+                <p class="momo-page-subtitle text-[11px] font-bold text-slate-500 mt-0.5">{{ homeMonthSummary.year }} 年 {{ homeMonthSummary.month === 'All' ? '全年' : Number(homeMonthSummary.month) + ' 月' }}</p>
+              </div>
+              <button type="button" @click="openHomeMonthReport" class="momo-home-soft-button min-h-[38px] px-3 rounded-xl text-xs font-black text-slate-700 border border-slate-200 bg-white shrink-0">{{ selectedMonth === 'All' ? '查看年報' : '查看月報' }} ›</button>
+            </div>
+
+            <div class="px-4 py-5 sm:px-6">
+              <div class="text-xs font-bold text-slate-500">{{ selectedMonth === 'All' ? '全年' : '本月' }}服務營業額</div>
+              <div class="momo-revenue-text text-3xl sm:text-4xl font-black tabular-nums mt-1"><span class="currency-unit">NT$</span> {{ formatNumber(homeMonthSummary.revenue) }}</div>
+              <small v-if="homeComparison">{{ homeComparison }}</small>
+              <div class="home-trend" v-if="trendPoint && homeMonthSummary.trend.some(bar=>bar.amount || bar.count)">
+                <div class="studio-bars revenue-spark" @pointerdown="pickTrend" @pointermove="pickTrend" :key="cloudOrdersPeriod">
+                  <i v-for="bar in homeMonthSummary.trend" :key="bar.index" :class="{'today-bar':bar.index===homeTodayIndex,'is-loss':bar.amount<0,'is-empty':!bar.amount,'trend-picked':bar.index===trendPoint.index,'is-future':bar.index>homeLastIndex}" :style="{height:bar.height+'%'}"></i>
+                  <input type="range" min="0" :max="homeLastIndex" :value="trendPoint.index" @input="trendIndex=Number($event.target.value)" :aria-label="selectedMonth==='All'?'每月營收':'每日營收'" :aria-valuetext="trendPoint.label+'，'+trendPoint.amount+' 元，'+trendPoint.count+' 筆'">
+                </div>
+                <div class="trend-controls">
+                  <button aria-label="上一格" :disabled="!trendPoint.index" @click="trendIndex=trendPoint.index-1">‹</button>
+                  <button class="home-drill" @click="openHomeOrders(null,trendPoint)" :aria-label="'查看'+trendPoint.label+'業績，'+trendPoint.amount+' 元，'+trendPoint.count+' 筆'" title="查看這段期間的業績">
+                    <output aria-live="polite">{{ trendPoint.label }} · NT$ {{ formatNumber(trendPoint.amount) }} · {{ trendPoint.count }} 筆</output> ›
+                  </button>
+                  <button aria-label="下一格" :disabled="trendPoint.index>=homeLastIndex" @click="trendIndex=trendPoint.index+1">›</button>
+                </div>
+              </div>
+              <div class="home-numbers">
+                <div>服務筆數<strong>{{ homeMonthSummary.count }} 筆</strong></div>
+                <div>來店人數<strong>{{ homeMonthSummary.attendance.count }} 位</strong></div>
+                <div>平均客單<strong>{{ homeMonthSummary.count ? '$'+formatNumber(Math.round(homeMonthSummary.revenue/homeMonthSummary.count)) : '—' }}</strong></div>
+              </div>
+              <p v-if="homeMonthSummary.attendance.note" class="mt-1 text-[11px] font-bold text-slate-500">{{ homeMonthSummary.attendance.note }}</p>
+              <div class="studio-totals home-numbers">
+                <template v-if="selectedMonth==='All'||!homeDifferences.length">
+                  <div>薪資<strong>${{ formatNumber(homeMonthSummary.salary) }}</strong></div>
+                  <div>其他支出<strong>${{ formatNumber(homeMonthSummary.expenses-homeMonthSummary.salary) }}</strong></div>
+                </template>
+                <div v-else>總支出<strong>${{ formatNumber(homeMonthSummary.expenses) }}</strong></div>
+                <div>工作室淨利{{ costWarning(selectedMonth==='All'?selectedYear:salaryPeriod)?' · 待確認':salaryNote?' · 暫估':'' }}<strong :class="{'is-loss':homeMonthSummary.profit<0}">${{ formatNumber(homeMonthSummary.profit) }}</strong></div>
+              </div>
+              <button class="home-check" v-if="homeDifferences.length" @click="openHomeMonthReport">鎖帳與明細不同 · {{ homeDifferences.length }} 天，依{{ selectedMonth==='All'?'年報明細':'月結快照' }}顯示 ›</button>
+              <details v-if="salaryNote" class="home-salary"><summary>{{ missingSalaryMonths.length }} 個月未見薪資支出</summary>{{ salaryNote }}</details>
+              <div class="day-stats" aria-label="營業日統計">
+                <span>營業日<b>{{ homeOperating.open }} 天</b></span>
+                <span>休假日<b>{{ homeOperating.rest }} 天</b></span>
+                <span>平均日營收<b>{{ homeOperating.average }}</b></span>
+              </div>
+              <small v-if="homeOperating.adjustments">另有 {{ homeOperating.adjustments }} 天為負額調整</small>
+            </div>
           </section>
+
+          <section class="studio-recent momo-surface momo-home-card bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
+            <div class="home-recent-head">
+              <h2>最近 3 筆入帳</h2>
+              <button @click="openHomeOrders()">查看全部 ›</button>
+            </div>
+            <p v-if="!homeRecentEntries.length" class="px-4 py-4 sm:px-6 text-sm text-slate-500">這段期間沒有已入帳紀錄。</p>
+            <ul v-else class="divide-y divide-slate-100">
+              <li v-for="entry in homeRecentEntries" :key="entry.id">
+                <button type="button" @click="openHomeOrders(entry)" class="home-entry">
+                  <span><b>{{ entry.customerName }} · {{ entry.serviceName || '未標示服務' }}</b>
+                    <small>{{ entry.date.slice(5).replace('-','/') }} <em :data-method="entry.paymentMethod">{{ entry.paymentMethod }}{{ entry.topupChannel?'（'+entry.topupChannel+'）':'' }}</em></small>
+                  </span>
+                  <strong>${{ formatNumber(entry.amount) }}</strong><span aria-hidden="true">›</span>
+                </button>
+              </li>
+            </ul>
+            <details v-if="syncReport?.syncedAt" class="home-calendar" :open="homeReceiptOpen" @toggle="homeReceiptOpen=$event.target.open">
+              <summary>最近同步 · {{ formatDateTime(syncReport.syncedAt) }}</summary>
+              <p v-if="homeReceiptOpen">{{ calendarReceipt }}</p>
+            </details>
+          </section>
+          <div v-if="desktopListLayout" class="momo-primary-actions grid grid-cols-2 gap-2">
+            <button @click="activeTab = 'orders'; showMobileAddOrderForm = true" class="momo-home-soft-button min-h-[44px] rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-black">新增業績</button>
+            <button @click="openExpenseFormForToday" class="momo-home-soft-button min-h-[44px] rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-black">新增支出</button>
+          </div>
+          <details :open="homeTodayOpen" @toggle="homeTodayOpen=$event.target.open" class="momo-surface momo-daily-home bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm">
+            <summary class="cursor-pointer px-4 py-4 sm:px-6 text-sm font-black text-slate-700">查看今日收支 · {{ todayDateLabel }}</summary>
+            <div v-if="homeTodayOpen" class="p-4 sm:p-6 space-y-4">
+              <div class="momo-metric-grid momo-page-metrics grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div class="momo-metric-cell momo-page-metric today-metric-card rounded-2xl bg-white border border-slate-200 p-3">
+                  <div class="text-[10px] font-black text-slate-400">今日營收</div>
+                  <div class="today-metric-value text-xl sm:text-2xl font-black text-slate-800 mt-1">NT$ {{ formatNumber(todayCloseout.serviceRevenue) }}</div>
+                  <div class="text-[10px] font-bold text-slate-400 mt-1">{{ todayOrders.length }} 筆已記帳</div>
+                </div>
+                <div class="momo-metric-cell momo-page-metric today-metric-card today-metric-card--cash rounded-2xl bg-white border border-slate-200 p-3">
+                  <div class="text-[10px] font-black text-slate-400">應有現金</div>
+                  <div class="today-metric-value text-xl sm:text-2xl font-black text-slate-800 mt-1">NT$ {{ formatNumber(todayCloseout.expectedCash) }}</div>
+                  <div class="text-[10px] font-bold text-slate-400 mt-1">零用金＋現金收入－抽屜支出</div>
+                </div>
+                <div class="momo-metric-cell momo-page-metric today-metric-card today-metric-card--expense rounded-2xl bg-white border border-slate-200 p-3">
+                  <div class="text-[10px] font-black text-slate-400">今日支出</div>
+                  <div class="today-metric-value text-xl sm:text-2xl font-black text-slate-800 mt-1">NT$ {{ formatNumber(todayCloseout.expenses) }}</div>
+                  <div class="text-[10px] font-bold text-slate-400 mt-1">{{ todayCloseout.expenses ? '已扣淨收' : '尚無支出' }}</div>
+                </div>
+                <div class="momo-metric-cell momo-page-metric today-metric-card rounded-2xl border p-3" :class="todayCloseout.netProfit >= 0 ? 'today-metric-card--closed bg-white border-slate-200' : 'today-metric-card--open bg-white border-slate-200'">
+                  <div class="text-[10px] font-black text-slate-400">今日淨收</div>
+                  <div class="today-metric-value text-xl sm:text-2xl font-black mt-1 text-slate-800">NT$ {{ formatNumber(todayCloseout.netProfit) }}</div>
+                  <div class="text-[10px] font-bold text-slate-400 mt-1">營收 - 支出</div>
+                </div>
+              </div>
+
+              <div>
+                <div class="momo-payment-panel daily-cash-panel rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+                  <div class="flex items-center justify-between gap-3 mb-2">
+                    <div class="text-xs font-black text-slate-700">今日金流拆分</div>
+                    <div class="text-[10px] font-bold text-slate-400">依付款方式分類</div>
+                  </div>
+                  <div class="daily-payment-grid grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div class="today-payment-chip rounded-xl bg-white border border-slate-200 px-3 py-2"><div class="text-[9px] font-black text-slate-400">現金</div><div class="text-xs font-black text-slate-700">NT$ {{ formatNumber(todayCloseout.cash) }}</div></div>
+                    <div class="today-payment-chip rounded-xl bg-white border border-slate-200 px-3 py-2"><div class="text-[9px] font-black text-slate-400">轉帳</div><div class="text-xs font-black text-slate-700">NT$ {{ formatNumber(todayCloseout.transfer) }}</div></div>
+                    <div class="today-payment-chip rounded-xl bg-white border border-slate-200 px-3 py-2"><div class="text-[9px] font-black text-slate-400">儲值扣款</div><div class="text-xs font-black text-slate-700">NT$ {{ formatNumber(todayCloseout.prepaidOut) }}</div></div>
+                    <div class="today-payment-chip rounded-xl bg-white border border-slate-200 px-3 py-2"><div class="text-[9px] font-black text-slate-400">儲值進帳</div><div class="text-xs font-black text-slate-700">NT$ {{ formatNumber(todayCloseout.prepaidIn) }}</div></div>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+          </details>
 
         </div>
 
@@ -4560,9 +4562,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.31-report-2"></script>
+  <script src="/assets/momo-core.js?v=2026.12.31-home-1"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.31-report-2"></script>
+  <script src="/assets/momo-app.js?v=2026.12.31-home-1"></script>
 </body>
 </html>

@@ -60,8 +60,8 @@ const legacyLedger = [
       await homeDays.getByText('8 天',{exact:true}).waitFor();
       assert.deepEqual(await homeDays.locator('b').allTextContents(),['1 天','8 天','NT$ 600']);
       const trend=page.locator('.home-trend');
-      assert.equal(await trend.getAttribute('open'),null);
-      await trend.locator('summary').click();
+      assert.equal(await trend.count(),1);
+      assert.ok(await trend.isVisible());
       await trend.evaluate(node=>node.scrollIntoView({block:'center',behavior:'instant'}));
       const chartOutput=page.locator('.trend-controls output');
       const points=await page.locator('.studio-bars i').evaluateAll(bars=>bars.map(bar=>bar.getBoundingClientRect().left+bar.offsetWidth/2));
@@ -70,7 +70,9 @@ const legacyLedger = [
       await page.mouse.down();
       await page.mouse.move(points[30],plot.y+plot.height/2,{steps:8});
       await page.mouse.up();
-      assert.equal(await page.locator('.studio-bars input').inputValue(),'30');
+      assert.equal(await page.locator('.studio-bars input').inputValue(),'9');
+      assert.ok(await page.getByRole('button',{name:'下一格'}).isDisabled());
+      await page.evaluate(()=>{window.__MOMO_QA_APP__.operatingToday='2026-07-31'});
       for(const day of [29,30,3,2]) {
         await page.mouse.click(points[day-1],plot.y+plot.height/2);
         assert.equal(await page.locator('.studio-bars input').inputValue(),String(day-1));
@@ -79,6 +81,32 @@ const legacyLedger = [
       await page.getByRole('button',{name:'下一格'}).click();
       assert.match(await chartOutput.innerText(),/3 日 · NT\$ 0 · 0 筆/);
       await page.getByRole('button',{name:'上一格'}).click();
+      await page.locator('.home-drill').click();
+      await page.locator('.momo-orders-page').waitFor();
+      assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.ordersSearchQuery),'2026-07-02');
+      await page.locator('.flow-back').click();
+      await trend.waitFor();
+      await page.evaluate(()=>{window.__MOMO_QA_APP__.toggleAnnualView()});
+      await page.locator('.studio-recent li button').first().click();
+      await page.locator('.flow-back').click();
+      await trend.waitFor();
+      assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.selectedMonth),'All');
+      const overviewCheck=await page.evaluate(()=>{
+        const a=window.__MOMO_QA_APP__,original=a.closeoutRecords;
+        const date='2026-07-02';
+        try{
+          a.closeoutRecords={...original,[date]:{date,serviceRevenue:500,expenses:100,netProfit:400,ordersCount:1}};
+          const annual=a.homeMonthSummary;
+          const yearMatches=annual.revenue===a.annualSummary.totalRevenue &&
+            annual.profit===a.annualSummary.netProfit && annual.expenses===a.annualSummary.totalExpenses;
+          a.selectedMonth='07';
+          const month=a.homeMonthSummary;
+          return [yearMatches,annual.revenue,month.revenue,month.profit,a.homeDifferences.length,
+            month.revenue===a.monthlySettlementSummary.serviceRevenue && month.profit===a.monthlySettlementSummary.netProfit];
+        }finally{a.closeoutRecords=original;}
+      });
+      assert.deepEqual(overviewCheck,[true,600,500,400,1,true]);
+      await page.evaluate(()=>{window.__MOMO_QA_APP__.selectedMonth='07'});
       await page.evaluate(()=>{
         const app=window.__MOMO_QA_APP__;
         window.originalChartOrders=app.orders;
@@ -489,6 +517,8 @@ const legacyLedger = [
       });
       await page.getByRole('heading',{name:'本機與雲端資料不同'}).waitFor();
       const safety = page.locator('.momo-safety-page');
+      // The status check can still be showing 檢查中… after the heading mounts.
+      await safety.getByRole('button',{name:'重新檢查',exact:true}).waitFor();
       assert.equal(await safety.getByRole('button',{name:'重新檢查'}).count(),1);
       assert.equal(await safety.getByRole('button',{name:'從檔案還原',exact:true}).count(),0);
       await safety.getByRole('button',{name:/備份與還原/}).click();
