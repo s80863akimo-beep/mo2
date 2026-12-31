@@ -517,6 +517,8 @@ const legacyLedger = [
       });
       await page.getByRole('heading',{name:'本機與雲端資料不同'}).waitFor();
       const safety = page.locator('.momo-safety-page');
+      // The status check can still be showing 檢查中… after the heading mounts.
+      await safety.getByRole('button',{name:'重新檢查',exact:true}).waitFor();
       assert.equal(await safety.getByRole('button',{name:'重新檢查'}).count(),1);
       assert.equal(await safety.getByRole('button',{name:'從檔案還原',exact:true}).count(),0);
       await safety.getByRole('button',{name:/備份與還原/}).click();
