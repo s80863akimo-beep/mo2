@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.30-report-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.31-report-2">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.30-report-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.31-report-2"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.30-report-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.31-report-2">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -3051,7 +3051,7 @@
 
         <!-- Tab 6: 損益報表 -->
         <div v-else-if="activeTab === 'report'" key="report" class="momo-report-page momo-finance-report">
-          <div class="report-view-toolbar momo-surface momo-page-overview-toolbar momo-page-overview-header">
+          <div class="report-view-toolbar momo-surface momo-page-overview-toolbar momo-page-overview-header" :class="{'report-hidden':reportFolded}" :style="{top:reportHeaderHeight+'px'}">
             <div class="report-view-copy momo-page-overview-copy min-w-0">
               <h2 class="momo-page-title text-lg font-black text-slate-800">報表</h2>
               <p class="momo-page-subtitle mt-0.5 text-[10px] font-bold text-slate-400">{{ reportViewMode === 'monthly' ? '當月收支與儲值對帳' : reportViewMode === 'yield' ? yieldPeriod + ' · 服務工時與排行' : selectedYear + ' 年 · 損益與趨勢' }}</p>
@@ -3063,6 +3063,14 @@
             </div>
           </div>
           <!-- Report header -->
+          <details class="report-differences" v-if="reportViewMode!=='yield' && (annualNavigation?reportLockDifferences:periodDifferences).length">
+            <summary>鎖帳與明細不同 · {{ (annualNavigation?reportLockDifferences:periodDifferences).length }} 天</summary>
+            <p>月結採鎖帳快照，年報採帳務明細。以下依序為營業額／支出／淨利（元）。</p>
+            <div v-for="row in (annualNavigation?reportLockDifferences:periodDifferences)" :key="row.date">
+              <b>{{ row.date }}</b>
+              <p v-for="key in ['locked','live']" :key="key">{{ key==='locked'?'鎖帳':'明細' }}　{{ formatNumber(row[key].serviceRevenue) }} ／ {{ formatNumber(row[key].expenses) }} ／ {{ formatNumber(row[key].netProfit) }}</p>
+            </div>
+          </details>
           <section v-if="reportViewMode === 'annual'" class="report-panel report-overview-panel report-annual-panel momo-surface momo-page-overview bg-white border border-orange-100/70 rounded-2xl overflow-hidden shadow-sm">
             <p class="fixed-alert" v-if="annualCostStatus">{{ annualCostStatus }}</p>
             <details v-if="salaryNote" class="fixed-alert report-caution">
@@ -3100,14 +3108,17 @@
                 <div class="text-[9px] font-bold mt-1 text-slate-400">{{ annualSummary.totalRevenue > 0 && annualSummary.totalExpenses === 0 ? '尚無支出資料' : '淨利 ÷ 營業額' }}</div>
               </div>
             </div>
-            <details class="heat-panel" @toggle="heatOpen=$event.target.isConnected && $event.target.open">
+            <details :key="selectedYear" class="heat-panel" @toggle="$event.target.isConnected && (heatOpen=$event.target.open)">
               <summary>年度營業日熱力圖</summary>
               <template v-if="heatOpen">
                 <p>依每日服務營收分四階，顏色越深代表營收越高。空框為休假，淡色日期尚未計入。</p>
                 <small>點選日期查看營收</small>
                 <span class="heat-key">低 <i v-for="n in 4" :key="n" :data-level="n"></i> 高</span>
+                <div class="heat-quarters" v-if="!desktopListLayout" role="group" aria-label="選擇季度">
+                  <button v-for="q in 4" :key="q" :aria-pressed="heatQuarter===q" @click="heatQuarter=q">第{{ '一二三四'[q-1] }}季</button>
+                </div>
                 <div class="heat-year">
-                  <section v-for="m in revenueCalendar" :key="m.number">
+                  <section v-for="m in heatMonths" :key="m.number">
                     <h4>{{ m.number }} 月 <output aria-live="polite">{{ m.cells.find(day=>day.date===heatDate)?.text || '' }}</output></h4>
                     <div class="heat-grid">
                       <span v-for="w in '一二三四五六日'" :key="w">{{ w }}</span>
@@ -3147,9 +3158,15 @@
               <div v-for="card in monthlyOperationsSummary.cards" :key="'operations-' + card.key" class="report-operations-metric p-4" :data-metric="card.key">
                 <div class="text-[10px] font-black text-slate-400">{{ card.label }}{{ card.key==='profit' && salaryNote ? ' · 暫估' : '' }}</div>
                 <div class="mt-1 text-lg sm:text-xl font-black text-slate-800 tabular-nums" :class="{ 'momo-revenue-text': card.tone === 'brand', 'is-loss': card.tone === 'loss' }">{{ card.value }}</div>
-                <div v-if="card.attendance" class="mt-1 text-xs font-bold text-slate-700">{{ card.attendance.label }}<span class="block text-[10px] text-slate-500">{{ card.attendance.note || '同一人本月只算一次' }}</span></div>
-                <div class="studio-delta" v-if="card.key==='profit'">{{ card.detail }}</div>
-                <div class="studio-delta" v-else-if="studioComparison?.changes[card.key]">{{ card.key==='orders'?'來店人數較上月':'較上月' }} {{ studioComparison.changes[card.key]==='0%'?'持平':studioComparison.changes[card.key] }}</div>
+                <div class="studio-delta" v-if="card.key!=='orders' && studioComparison?.changes[card.key]">較上月 {{ studioComparison.changes[card.key]==='0%'?'持平':studioComparison.changes[card.key] }}</div>
+              </div>
+              <div class="report-operations-metric p-4" data-metric="expense">
+                <div>總支出</div><div class="tabular-nums">NT$ {{ formatNumber(monthlySettlementSummary.expenses) }}</div>
+              </div>
+              <div class="report-operations-metric p-4" data-metric="visitors">
+                <div>來店人數</div><div class="tabular-nums">{{ settlementAttendance.count }} 位</div>
+                <div class="studio-delta" v-if="settlementAttendance.note">{{ settlementAttendance.note }}</div>
+                <div class="studio-delta" v-if="studioComparison?.changes.orders">較上月 {{ studioComparison.changes.orders==='0%'?'持平':studioComparison.changes.orders }}</div>
               </div>
             </div>
               <div class="studio-month-foot report-ratios">
@@ -3314,13 +3331,13 @@
               <p>門檻只篩選排行，不影響整期平均。按完整服務名稱分組，筆數和營收含同組未填工時的紀錄。時薪優先採用實際工時，沒填則用價目表標準工時，組合服務會合計各項時間。</p>
             </div>
             <p v-if="['duration_desc','coverage_desc'].includes(reportYieldSort)" class="yield-sort-note">依{{ yieldMetric.label }}由高到低</p>
-             <details v-if="reportAnnualYieldSummary.missingStandardRows.length" class="report-missing-standard border-t border-slate-100 px-4 sm:px-6">
+             <details v-if="reportAnnualYieldSummary.missingStandardRows.length" :open="showMissingTimes" @toggle="showMissingTimes=$event.target.open" class="report-missing-standard border-t border-slate-100 px-4 sm:px-6">
                <summary class="min-h-[44px] flex cursor-pointer items-center justify-between gap-2 text-xs font-black text-slate-700">
                  <span>{{ reportAnnualYieldSummary.missingStandardRows.length }} 種服務缺標準工時 · 有實際工時仍計入</span>
                  <span class="shrink-0 text-slate-500">查看清單</span>
                </summary>
                <p class="mb-3 text-xs text-slate-600">這是服務名稱的數量，不是時數。依未納入筆數排序；常做的服務在價目表設定一次即可。組合服務可先補缺少的單項，不用逐筆補業績。</p>
-               <ul class="divide-y divide-slate-100 border-y border-slate-100">
+               <ul v-if="showMissingTimes" class="divide-y divide-slate-100 border-y border-slate-100">
                  <li v-for="row in reportAnnualYieldSummary.missingStandardRows" :key="row.name" class="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 py-2.5 text-xs">
                    <div class="min-w-0 flex-1">
                      <p class="font-bold text-slate-800 break-words">{{ row.name }}</p>
@@ -3343,7 +3360,7 @@
                 <button type="button" class="underline min-h-[44px]" @click="reportYieldMinCount=1">顯示全部可計算服務</button>
               </div>
               <div v-else class="yield-list" :key="yieldPeriod">
-                <details v-for="(item, idx) in reportServiceYieldRows" :key="item.serviceName" :data-service="item.serviceName" :open="yieldReturn?.period===yieldPeriod && yieldReturn.names.has(item.serviceName)" class="report-yield-row">
+                <details v-for="(item, idx) in reportServiceYieldRows.slice(0,yieldLimit)" :key="item.serviceName" :data-service="item.serviceName" :open="openServices.has(item.serviceName)" @toggle="$event.target.isConnected && markService(item.serviceName,$event.target.open)" class="report-yield-row">
                   <summary>
                     <span class="yield-index" :class="{'leading-rank':idx<3}">{{ String(idx+1).padStart(2,'0') }}</span>
                     <span class="yield-name">{{ item.serviceName }}</span>
@@ -3356,7 +3373,7 @@
                       <span v-if="yieldMetric.field!=='yieldPerHour'">NT$ {{ formatNumber(item.yieldPerHour) }} / 時</span>
                     </span>
                   </summary>
-                  <div class="yield-facts">
+                  <div v-if="openServices.has(item.serviceName)" class="yield-facts">
                     <span>平均工時 {{ item.averageMinutes }} 分</span>
                     <span>平均客單 NT$ {{ formatNumber(item.averageAmount) }}</span>
                     <span>實際每筆 {{ item.actualMatchedCount ? item.actualMinutesPerService+' 分' : '未記錄' }}</span>
@@ -3367,6 +3384,7 @@
                     <span>{{ item.timeBasisLabel }} · {{ item.level }}</span>
                   </div>
                 </details>
+                <button v-if="yieldLimit<reportServiceYieldRows.length" class="report-load" @click="yieldLimit+=25">顯示更多服務 · 尚有 {{ reportServiceYieldRows.length-yieldLimit }} 種</button>
               </div>
             </div>
           </section>
@@ -3378,27 +3396,29 @@
             <div class="report-trend-scroll p-4 sm:p-6 overflow-x-auto">
               <div class="chart-scale"><span>高 NT$ {{ formatNumber(reportTrendChart.max) }}</span><span>低 NT$ {{ formatNumber(reportTrendChart.min) }}</span></div>
               <button class="curve-readout" v-for="p in [reportTrendChart.points[curveIndex]]" :key="p.month" @click="viewCurveMonth">
-                <b>{{ +p.month }} 月 ›</b><span>營業額<strong>{{ formatNumber(p.revenue) }}</strong></span>
+                <b>{{ +p.month }} 月{{ p.future?' · 尚未到':p.current?' · 本月':'' }} ›</b><span>營業額<strong>{{ formatNumber(p.revenue) }}</strong></span>
                 <span>支出<strong>{{ formatNumber(p.expenses) }}</strong></span>
-                <span>淨利{{ salaryNote?' · 暫估':'' }}<strong>{{ formatNumber(p.net) }}</strong></span>
+                <span>淨利{{ isEstimatedMonth(p.month)?' · 暫估':'' }}<strong>{{ formatNumber(p.net) }}</strong></span>
               </button>
               <svg viewBox="0 0 600 150" class="annual-curves" preserveAspectRatio="none" role="slider" tabindex="0" aria-label="年度趨勢，左右切換月份，Enter 查看月報"
                 aria-valuemin="1" aria-valuemax="12" :aria-valuenow="curveIndex+1"
                 :aria-valuetext="(curveIndex+1)+'月，營業額 '+annualMonthlyData[curveIndex].revenue+'，支出 '+annualMonthlyData[curveIndex].expenses+'，淨利 '+annualMonthlyData[curveIndex].net"
                 @keydown.left.prevent="curveIndex=Math.max(0,curveIndex-1)" @keydown.right.prevent="curveIndex=Math.min(11,curveIndex+1)" @keydown.enter="viewCurveMonth"
-                @pointerdown="inspectCurve" @pointermove="inspectCurve" @pointerup="inspectCurve">
+                @pointerdown="inspectCurve" @pointermove="inspectCurve" @pointerup="inspectCurve" @pointercancel="inspectCurve">
                 <line :x1="reportTrendChart.points[curveIndex].x" :x2="reportTrendChart.points[curveIndex].x" y1="0" y2="150" stroke="var(--sub)" stroke-dasharray="4 3"/>
                 <line v-for="y in [20,55,90,125]" :key="y" x1="30" :y1="y" x2="585" :y2="y" stroke="var(--line)" stroke-dasharray="3,3" stroke-width="0.8"></line>
                 <line x1="30" :y1="reportTrendChart.zeroY" x2="585" :y2="reportTrendChart.zeroY" stroke="var(--sub)" stroke-width="1"></line>
                 <polyline :points="reportTrendChart.revenuePoints" fill="none" stroke="var(--sales)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></polyline>
                 <polyline :points="reportTrendChart.expensePoints" fill="none" stroke="var(--cost)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
                 <polyline :points="reportTrendChart.netPoints" fill="none" stroke="var(--profit)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
-                <g v-for="point in reportTrendChart.points" :key="point.month">
+                <g v-for="(point,i) in reportTrendChart.visible" :key="point.month" :opacity="point.current?0.64:1">
+                  <circle v-if="i===curveIndex" v-for="y in [point.revenueY,point.expenseY,point.netY]" :cx="point.x" :cy="y" r="9" fill="var(--paper)" stroke="var(--ink)" stroke-width="2" vector-effect="non-scaling-stroke"/>
                   <circle :cx="point.x" :cy="point.revenueY" :r="point.revenue===reportTrendChart.max?6:3" fill="var(--sales)"></circle>
                   <circle :cx="point.x" :cy="point.expenseY" r="2.5" fill="var(--cost)"></circle>
                   <circle :cx="point.x" :cy="point.netY" r="2.5" fill="var(--profit)"></circle>
                 </g>
               </svg>
+              <div class="curve-axis" aria-hidden="true"><i v-for="n in 12" :key="n">{{ n }}</i></div>
               <div class="curve-months"><span v-for="(point,i) in reportTrendChart.points" :class="{current:i===curveIndex}" :key="point.month"><button :aria-label="'查看 '+(+point.month)+' 月報表'" @click="curveIndex=i;viewCurveMonth()">{{ Number(point.month) }}</button></span></div>
               <small class="curve-help">左右滑動查看金額（元） · 點選圖上月份查看月報</small>
             </div>
@@ -3429,7 +3449,7 @@
                 <thead class="bg-slate-50 text-[10px] font-black text-slate-400"><tr><th class="px-4 py-3">月份</th><th class="px-4 py-3 text-right">營業額</th><th class="px-4 py-3 text-right">支出</th><th class="px-4 py-3 text-right">淨利</th><th class="px-4 py-3 text-right">淨利率</th><th class="w-10"></th></tr></thead>
                 <tbody class="divide-y divide-slate-100">
                   <tr v-for="month in reportMonthlyRows" :key="month.month" @click="openReportMonth(month.month)" :data-month="+month.month" tabindex="0" @keydown.enter="openReportMonth(month.month)" class="cursor-pointer hover:bg-orange-50/40">
-                    <td class="px-4 py-3 text-sm font-black text-slate-700">{{ month.label }}</td>
+                    <td class="px-4 py-3 text-sm font-black text-slate-700">{{ month.label }}<small v-if="isEstimatedMonth(month.month)"> · 暫估</small></td>
                     <td class="momo-revenue-text px-4 py-3 text-right text-sm font-black text-macaron-peach-500" data-title="營收">NT$ {{ formatNumber(month.revenue) }}</td>
                     <td class="px-4 py-3 text-right text-sm font-bold text-sky-600" data-title="支出">NT$ {{ formatNumber(month.expenses) }}</td>
                     <td class="px-4 py-3 text-right text-sm font-black" data-title="淨利" :class="month.net >= 0 ? 'text-emerald-600' : 'text-rose-600'">{{ month.net >= 0 ? '+' : '' }}NT$ {{ formatNumber(month.net) }}</td>
@@ -4540,9 +4560,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.30-report-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.31-report-2"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.30-report-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.31-report-2"></script>
 </body>
 </html>
