@@ -201,6 +201,9 @@ const legacyLedger = [
         await page.locator('.mobile-primary-nav button').last().click();
         assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflowY),'hidden');
         assert.ok(await page.locator('.momo-more-title').first().evaluate(el=>parseInt(getComputedStyle(el).color.match(/\d+/)[0])>180));
+        await page.getByRole('button',{name:'系統設定'}).click();
+        assert.ok(await page.locator('.more-tools .momo-settings-title').first().evaluate(el=>parseInt(getComputedStyle(el).color.match(/\d+/)[0])>180));
+        await page.getByRole('button',{name:'返回更多'}).click();
         const header=page.locator('.momo-more-header');
         await header.scrollIntoViewIfNeeded();
         const b=await header.boundingBox();
@@ -494,15 +497,23 @@ const legacyLedger = [
         window.__originalOrdersForLayoutTest = null;
       });
       await nav.getByRole('button', { name: /更多/ }).click();
-      await page.getByRole('button', { name: /打烊對帳/ }).click();
-      const sheet = page.getByRole('dialog', {name: '每日打烊對帳'});
-      const closeoutDate = sheet.locator('input[type=date]');
-      await closeoutDate.fill(date);
-      // WebKit may commit the native date input's change only when focus leaves it.
-      await closeoutDate.blur();
-      await sheet.getByText(/已鎖帳；/).waitFor();
-      assert.equal(await sheet.locator('input[type=text]').inputValue(), record.note);
-      await sheet.getByRole('button', {name:'關閉每日打烊'}).click();
+      const sheet = page.locator('.momo-more-sheet');
+      await sheet.waitFor();
+      assert.equal(await sheet.getByText(/打烊/).count(),0);
+      assert.equal(await page.locator('.mobile-tools-button').count(),0);
+      if(width>=640) assert.ok(await page.getByLabel('開啟設定').isVisible());
+      await sheet.getByRole('button',{name:'系統設定'}).click();
+      await sheet.locator('summary').filter({hasText:'資料匯出'}).click();
+      assert.ok(await sheet.getByRole('button',{name:'業績',exact:true}).isVisible());
+      await sheet.getByRole('button',{name:'返回更多'}).click();
+      await sheet.getByRole('button',{name:/資料安全/}).click();
+      const history = page.locator('.lock-history');
+      await history.locator('summary').click();
+      await history.getByText('備註：'+record.note).waitFor();
+      assert.equal(await history.locator('select').inputValue(),date);
+      assert.equal(await history.locator('input,button,textarea').count(),0);
+      assert.deepEqual(await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), accountingKeys), originalOrderStorage);
+      await history.locator('summary').click();
       assert.equal(await page.evaluate(d => window.__MOMO_QA_APP__.isDateLocked(d), date), true);
       assert.deepEqual(await page.evaluate(d => JSON.parse(localStorage.getItem('momo_closeoutRecords'))[d], date), record);
       await page.evaluate(() => {
