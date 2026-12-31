@@ -10254,7 +10254,7 @@ body:has(.studio-dark) { background:#171717!important }
 
 #app .studio-bars { touch-action:pan-y; cursor:crosshair; user-select:none }
 #app .studio-bars input { pointer-events:none }
-#app .restock-link,.heat-panel summary { display:flex; align-items:center; min-height:44px; font-size:14px; cursor:pointer; color:var(--ink)!important }
+.heat-panel summary { display:flex; align-items:center; min-height:44px; font-size:14px; cursor:pointer; color:var(--ink)!important }
 .heat-panel { padding:4px 16px; border-block:1px solid var(--line) }
 .heat-panel summary::after { content:'＋'; margin-left:auto }
 .heat-panel[open] summary::after { content:'−' }
@@ -10605,7 +10605,6 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
 #app .inventory-table .inventory-stock-controls button {height:auto;white-space:normal}
 @media(min-width:1024px){
   #app main .inventory-ledger-toolbar {display:flex!important;flex-wrap:wrap;gap:10px;align-items:center}
-  #app main .inventory-ledger-toolbar .restock-link {width:auto!important;min-width:0;justify-self:start}
 }
 @media(max-width:767px){
   #app main .crm-customer-service {flex-basis:100%}
@@ -11057,13 +11056,11 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
  #app main .report-ratios{grid-template-columns:1fr 1fr;padding:10px 12px}
  #app main .report-view-toolbar .report-view-copy{display:none!important}
  #app main .report-view-toolbar{padding:5px!important}
- #app main .report-ratios .report-days{display:block;grid-column:1/-1}
  .report-ratios span:has(small){order:1;grid-column:1/-1}
- .report-ratios span:has(small) strong,.report-days strong{display:inline}
+ .report-ratios span:has(small) strong{display:inline}
  .curve-readout b{width:100%}
  #app main .curve-readout strong{font-size:13px}
 }
-.report-ratios .report-days{display:none}
 .curve-months button{min-height:40px;min-width:clamp(18px,6vw,42px);font:inherit}
 #app main .curve-months span{align-items:center}
 #app main .curve-months span::after{content:none}
@@ -11192,3 +11189,27 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
  #app .more-tools{--enter-x:18px}
  @keyframes more-enter{from{opacity:.6;transform:translateX(var(--enter-x,-14px))}}
 }
+@media(min-width:960px){
+ #app .desktop-header-brand{display:none!important}
+ #app .desktop-header-content{justify-content:flex-end!important}
+}
+#app .mobile-header-controls .mobile-sync-button{grid-column:3;min-height:44px!important}
+#app main :is(.page-csv,.list-filter,[aria-controls="expense-tools-filter"],[aria-controls="orders-advanced-filters"],.report-view-button){
+ min-height:44px!important;border-radius:12px!important;font-size:13px!important;font-weight:600!important
+}
+#app main :is(.page-csv,.list-filter){padding:0 10px;color:var(--accent)!important;border:1px solid var(--line);background:var(--paper)!important}
+#app main .page-csv:disabled{opacity:.48}
+#app main :is(.orders-search-input,.inventory-search-input,.crm-search-input){min-height:44px!important;border-radius:12px!important;color:var(--ink)!important;background:var(--hover)!important}
+#app main :is(.inventory-overview-grid button,.stage-history summary){text-align:left;color:var(--ink);cursor:pointer}
+#app main .inventory-overview-grid button .inventory-overview-label:after{content:'›';color:var(--sub)}
+#app main :is(.inventory-overview-grid button[aria-pressed=true],.list-filter[aria-expanded=true]){background:var(--tint)!important}
+#app main .stage-history summary{min-height:44px;padding:12px 0;font-size:13px}
+#app main .salary-caption{font-size:12px;color:var(--sub);margin-bottom:6px}
+#app main :is(.client-money,.auto-costs,.inventory-overview-grid,.crm-ledger-row){font-variant-numeric:tabular-nums}
+#app .momo-crm-page .crm-view-switch{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+#app main .stage-history dl{padding-bottom:10px}
+#app main :is(.page-csv,.list-filter,.inventory-overview-grid button):active{opacity:.68}
+#app main .crm-directory-controls .crm-search-shell{min-width:0}
+#app main .inventory-overview-grid button{border-radius:0!important;box-shadow:none!important;display:flex;flex-direction:column;align-items:flex-start}
+#app main .inventory-filter-row:has(.studio-restock-reset) .studio-restock-reset{grid-column:1/-1}
+#app main .expense-ledger-toolbar .orders-search-shell>svg{position:absolute!important;top:50%!important;transform:translateY(-50%)!important;color:var(--sub)}

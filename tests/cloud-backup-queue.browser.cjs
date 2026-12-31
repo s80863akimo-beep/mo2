@@ -107,6 +107,9 @@ async function wireFixture(page) {
     assert.equal(job.kind,'auto');
     const overview=page.locator('.safety-overview-panel');
     await overview.getByText('雲端已同步',{exact:true}).waitFor();
+    assert.equal(await overview.locator('dl').isVisible(), false);
+    await overview.locator('.stage-history summary').click();
+    await overview.locator('dl').waitFor();
     const syncedAt=await page.evaluate(()=>{const a=window.__MOMO_QA_APP__;return a.formatDateTime(a.cloudLastSync)});
     assert.equal(await overview.locator('dl > div').filter({hasText:'上次雲端同步成功'}).locator('dd').innerText(),syncedAt);
     await page.clock.fastForward(3000);

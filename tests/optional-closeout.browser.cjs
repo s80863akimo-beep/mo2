@@ -377,8 +377,10 @@ const legacyLedger = [
       await directory.waitFor();
       assert.ok((await directory.boundingBox()).y<500);
       assert.equal(await page.locator('.customer-operation-kpi-panel').count(),0);
+      assert.equal(await page.locator('.mobile-month-selector,.desktop-month-selector').count(),0);
       await page.getByRole('button',{name:'經營分析',exact:true}).click();
       await page.locator('.customer-operation-kpi-panel').waitFor();
+      assert.equal(await directory.count(),0);
       const kpiGrid = page.locator('.customer-operation-kpi-grid');
       assert.deepEqual(await kpiGrid.locator('article > div:first-child span:first-child').allTextContents(),
         ['再次來店人數','跨期回流率','舊客貢獻營收','固定客比例','沉睡率']);
@@ -496,17 +498,22 @@ const legacyLedger = [
         window.__MOMO_QA_APP__.orders = window.__originalOrdersForLayoutTest;
         window.__originalOrdersForLayoutTest = null;
       });
-      await nav.getByRole('button', { name: /更多/ }).click();
-      const sheet = page.locator('.momo-more-sheet');
-      await sheet.waitFor();
-      assert.equal(await sheet.getByText(/打烊/).count(),0);
-      assert.equal(await page.locator('.mobile-tools-button').count(),0);
-      if(width>=640) assert.ok(await page.getByLabel('開啟設定').isVisible());
-      await sheet.getByRole('button',{name:'系統設定'}).click();
-      await sheet.locator('summary').filter({hasText:'資料匯出'}).click();
-      assert.ok(await sheet.getByRole('button',{name:'業績',exact:true}).isVisible());
-      await sheet.getByRole('button',{name:'返回更多'}).click();
-      await sheet.getByRole('button',{name:/資料安全/}).click();
+      if(width<640){
+        await nav.getByRole('button', { name: /更多/ }).click();
+        const sheet = page.locator('.momo-more-sheet');
+        await sheet.waitFor();
+        assert.equal(await sheet.getByText(/打烊/).count(),0);
+        assert.equal(await page.locator('.mobile-tools-button').count(),0);
+        await sheet.getByRole('button',{name:'系統設定'}).click();
+        await sheet.locator('summary').filter({hasText:'資料匯出'}).click();
+        assert.ok(await sheet.getByRole('button',{name:'業績',exact:true}).isVisible());
+        await sheet.getByRole('button',{name:'返回更多'}).click();
+        await sheet.getByRole('button',{name:/資料安全/}).click();
+      }else{
+        assert.equal(await nav.getByRole('button',{name:'更多'}).count(),0);
+        assert.ok(await page.getByLabel('開啟設定').isVisible());
+        await nav.getByRole('button',{name:'安全',exact:true}).click();
+      }
       const history = page.locator('.lock-history');
       await history.locator('summary').click();
       await history.getByText('備註：'+record.note).waitFor();

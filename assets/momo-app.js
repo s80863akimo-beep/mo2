@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.31-more-1';
+    const APP_VERSION = '2026.12.31-flow-1';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -1567,6 +1567,7 @@
           showInventoryForm: false,
           inventorySearchQuery: '',
           inventoryFilterMode: 'all',
+          stockFilters: false,
           expandedInventoryId: null,
           mobileDashboardSubTab: 'payment',
           formActionBusy: {
@@ -1641,7 +1642,6 @@
           crmFilterMode: 'all',
           crmSortMode: 'lastDate',
           crmViewMode: 'customers',
-          crmShowInsights: false,
           crmShowMoreFilters: false,
           crmVisibleLimit: 40,
           expandedCrmCustomerName: null,
@@ -4813,7 +4813,7 @@
           this.showMobileMorePages = false;
           if (newVal !== 'crm') {
             this.expandedCrmCustomerName = null;
-            this.crmShowInsights = false;
+            if (this.crmViewMode === 'insights') this.crmViewMode = 'customers';
             this.crmShowMoreFilters = false;
           }
           if (newVal !== 'orders') this.ordersShowFilters = false;
@@ -4858,7 +4858,6 @@
           this.crmLedgerLimit=30;
           if (newVal !== 'customers') {
             this.expandedCrmCustomerName = null;
-            this.crmShowInsights = false;
             this.crmShowMoreFilters = false;
           }
         },
@@ -5007,8 +5006,7 @@
             this.dataCorrectionFilter = 'all';
           } else if (crmObservationCheck || customerKpiCheck) {
             this.activeTab = 'crm';
-            this.crmViewMode = 'customers';
-            this.crmShowInsights = crmObservationCheck;
+            this.crmViewMode = 'insights';
             this.crmSortMode = crmObservationCheck ? 'observation' : 'lastDate';
           } else {
             this.activeTab = 'safety';
@@ -15611,6 +15609,16 @@
           this.downloadCSV(`MOMO業績明細_${filtered && this.ordersCustomerHistoryId?'完整客史':dateStr}${filtered?'_篩選':''}.csv`, headers, rows);
           this.showToast(`已匯出業績 ${rows.length} 筆`);
           this.showDataTools = false;
+        },
+        exportLedgerCSV() {
+          const entries = this.filteredPrepaidLedger;
+          if (!entries.length) return;
+          const headers = ['日期','顧客','異動類型','服務','增加(NT$)','減少(NT$)','異動後餘額(NT$)','備註','異動ID'];
+          const rows = entries.map(e => [e.date, e.customerName, this.ledgerKindLabel(e.kind), e.serviceName || '',
+            e.type === 'in' ? e.amount : 0, e.type === 'out' ? e.amount : 0, e.balanceAfter, e.note || '', e.id]);
+          const scope = this.prepaidLedgerSearchQuery.trim() || this.prepaidLedgerFilter !== 'all' ? '_篩選' : '';
+          this.downloadCSV('MOMO儲值帳本_' + this.operatingToday + scope + '.csv', headers, rows);
+          this.showToast('已匯出儲值異動 ' + rows.length + ' 筆');
         },
         exportCrmCSV() {
           const headers = ['顧客ID', '顧客姓名', '性別', '來訪次數', '累計消費', '平均客單', '最後來訪', '距今天數', '偏好服務', '儲值餘額', '回流狀態', '觀察層級', '觀察分數', '系統觀察原因', '近期客單趨勢', '到店間隔趨勢', '各服務週期', '價值分群', '建議週期(天)', '預估回流日', '染髮配方', '燙髮藥水', '髮況', '喜好', '注意事項','服務筆數'];

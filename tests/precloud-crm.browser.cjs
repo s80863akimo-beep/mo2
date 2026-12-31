@@ -177,6 +177,33 @@ const raw=keys.map((_,i)=>JSON.stringify({schemaVersion:4,createdAt:`2026-10-0${
     assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.prepaidLedgerSummary.balance),1900);
     await page.getByLabel('搜尋儲值顧客或服務').fill('顧客測試2');
     assert.equal(await page.locator('.crm-ledger-row').count(),1);
+    await page.evaluate(()=>{
+      const a=window.__MOMO_QA_APP__;
+      a.prepaidLedger.push({id:'qa-out',date:'2026-12-15',customerId:'cust-3',signedAmount:-100,kind:'debit',bucket:'debit',serviceName:'QA扣款',note:'=1+1'});
+      window.originalLedger=JSON.stringify(a.prepaidLedger);
+      window.exportFiles=[];
+      const save=URL.createObjectURL.bind(URL);
+      URL.createObjectURL=blob=>{window.exportFiles.push(blob);return save(blob)};
+      HTMLAnchorElement.prototype.click=function(){window.exportName=this.download};
+    });
+    const exportRows=async()=>{
+      await page.getByRole('button',{name:'匯出異動 CSV'}).click();
+      const csv=await page.evaluate(()=>window.exportFiles.pop().text());
+      assert.doesNotMatch(csv,/配方|喜好|回流狀態/);
+      return csv.trim().split(/\r?\n/);
+    };
+    assert.equal((await exportRows()).length,2);
+    const search=page.getByLabel('搜尋儲值顧客或服務');
+    await search.fill('');
+    const full=await exportRows();
+    assert.equal(full.length,await page.evaluate(()=>JSON.parse(window.originalLedger).length+1));
+    await search.fill('QA扣款');
+    const filtered=await exportRows();
+    assert.equal(filtered.length,2);
+    assert.ok(full.includes(filtered[1]));
+    assert.match(filtered[1],/"0","100","600","'=1\+1","qa-out"/);
+    assert.match(await page.evaluate(()=>window.exportName),/儲值帳本.*篩選/);
+    assert.ok(await page.evaluate(()=>JSON.stringify(window.__MOMO_QA_APP__.prepaidLedger)===window.originalLedger));
     assert.deepEqual(await page.evaluate(()=>window.__MOMO_QA_APP__.buildBusinessStorageEntries().map(([key])=>localStorage.getItem(key))),await page.evaluate(()=>window.beforeCrm));
     assert.deepEqual(writes,[]);
     console.log('Verified legacy pre-cloud archive migration and per-customer lazy CRM details in '+browserName);
