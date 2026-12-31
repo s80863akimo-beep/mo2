@@ -763,7 +763,12 @@ async function verifyTopup(page) {
   });
   await page.getByRole('button',{name:'快速新增',exact:true}).click();
   await page.locator('.quick-sheet').getByText('顧客儲值',{exact:true}).click();
-  await page.locator('.studio-list').getByText('測試儲值',{exact:true}).click();
+  const lookup=page.locator('.studio-dialog[open] input');
+  await lookup.fill('測試');
+  await lookup.press('Enter');
+  await page.locator('.studio-list').getByText('測試儲值',{exact:true}).waitFor({timeout:3000});
+  await lookup.fill('測試儲值');
+  await lookup.press('Enter');
   const form=page.locator('.daily-form-dialog');
   await form.getByText('NT$ 1,500',{exact:true}).first().waitFor();
   assert.equal(await form.getByPlaceholder('如: 洗+剪').count(),0);

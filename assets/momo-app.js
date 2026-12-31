@@ -1,5 +1,5 @@
     const { createApp, markRaw } = Vue;
-    const APP_VERSION = '2026.12.31-flow-1';
+    const APP_VERSION = '2026.12.31-flow-2';
     // Match Tailwind's lg breakpoint for the mutually exclusive list layouts.
     const desktopListMedia = window.matchMedia('(min-width: 1024px)');
     const LEGACY_LOCAL_SNAPSHOTS_KEY = 'momo_backup_snapshots';
@@ -658,10 +658,10 @@
               this._blurScroll={y:e.clientY,id:e.pointerId};
             }
             if(!target.closest('.swipe-actions')&&target.closest('[data-swipe]')?.dataset.swipe!==this.swipeKey)this.swipeKey='';
-            const bar=target.closest('.ios-sheet-handle,.momo-dialog-header,.momo-settings-header,.momo-more-header,.quick-sheet .studio-line');
+            const bar=target.closest('.ios-sheet-handle,.momo-dialog-header,.momo-settings-header,.momo-more-header,.studio-dialog:not(.flow-menu) .studio-line');
             if(!bar)return this.beginSlide(e);
             if(target.closest('button,input,select,textarea,a'))return;
-            const panel=bar.closest('.ios-sheet,.quick-sheet');
+            const panel=bar.closest('.ios-sheet,.studio-dialog:not(.flow-menu)');
             if(!panel||panel.closest('.momo-confirm-overlay')||panel.matches('.momo-dialog--auth')||panel.querySelector('.cloud-conflict-header,.cloud-restore-header'))return;
             const close=panel.querySelector('.momo-dialog-close,.momo-settings-close,.studio-line button,.service-config-header button[aria-label]');
             if(!close)return;
@@ -790,7 +790,8 @@
             if(Math.abs(dx)<14||Math.abs(dx)<Math.abs(dy)*1.6)return p.label.removeAttribute('data-preview');
             const step=dx<0?1:-1,year=Number(this.selectedYear);
             const date=new Date(year,Number(this.selectedMonth)-1+step,1);
-            const preview=this.annualNavigation||this.selectedMonth==='All'?(year+step)+'年':date.getFullYear()+' / '+(date.getMonth()+1);
+            const preview=this.inCustomerHistory ? this.nextCustomerPeriod(step).replace('-','/') :
+              this.navigatingYear ? (year+step)+'年' : date.getFullYear()+' / '+(date.getMonth()+1);
             if(p.label.dataset.preview!==preview)p.label.dataset.preview=preview;
           }
         },
@@ -958,7 +959,9 @@
           if(e.isComposing || e.keyCode===229 || e.target?.composing)return;
           e.preventDefault();
           if(this.searchWaiting)this.applySearch();
-          this.studioPick(this.studioResults[this.studioIndex]);
+          const row=this.studioResults[this.studioIndex];
+          if (this.studioMode==='儲值' && (!row || !this.uniqueTopupMatch || row!==this.uniqueTopupMatch)) return;
+          this.studioPick(row);
         }
       }
     };
@@ -1015,9 +1018,20 @@
               return counts.get(r.kind)<=10;
             });
           },
+          uniqueTopupMatch(){
+            if(this.studioMode!=='儲值')return null;
+            const q=this.searchTerm.trim().toLowerCase();
+            const first=this.searchMatches[0];
+            return q && first?.label.trim().toLowerCase()===q && this.searchMatches[1]?.label.trim().toLowerCase()!==q ? first : null;
+          },
           searchMatches(){
             const q=this.searchTerm.trim().toLowerCase();
-            return this.searchIndex.filter(row=>q?row.key.includes(q):this.studioMode!=='搜尋'||row.kind==='page');
+            const matches=this.searchIndex.filter(row=>q?row.key.includes(q):this.studioMode!=='搜尋'||row.kind==='page');
+            if(q && this.studioMode==='儲值'){
+              const exact=row=>row.label.trim().toLowerCase()===q;
+              return matches.filter(exact).concat(matches.filter(row=>!exact(row)));
+            }
+            return matches;
           },
           hasSearchTerm(){return !!this.searchTerm.trim();},
           searchIndex() {
@@ -1247,13 +1261,18 @@
             if(draft===this.newExpense) this.touchExpenseField('date');
           },
           openPeriodPicker(){
-            this.pickerYear=Number(this.selectedYear);
+            this.pickerYear=Number(this.inCustomerHistory && this.customerPeriod ? this.customerPeriod.slice(0,4) : this.selectedYear);
             this.$nextTick(()=>this.$refs.periodPicker?.showModal());
           },
           choosePeriod(month){
             if(month==='today'){
               this.pickerYear=Number(this.operatingToday.slice(0,4));
               month=this.operatingToday.slice(5,7);
+            }
+            if(this.inCustomerHistory){
+              this.setCustomerPeriod(month==='history'?'':this.pickerYear+(month==='All'?'':'-'+month));
+              this.$refs.periodPicker.close();
+              return;
             }
             if(month==='All' && this.selectedMonth!=='All') this.lastMonthlySelection=this.selectedMonth;
             if(this.selectedYear!==String(this.pickerYear)||this.selectedMonth!==month)this.startPeriodList();
@@ -1567,7 +1586,6 @@
           showInventoryForm: false,
           inventorySearchQuery: '',
           inventoryFilterMode: 'all',
-          stockFilters: false,
           expandedInventoryId: null,
           mobileDashboardSubTab: 'payment',
           formActionBusy: {
@@ -1652,6 +1670,8 @@
           prepaidLedgerFilter: 'all',
           ordersSearchQuery: '',
           ordersCustomerHistoryId: null,
+          customerPeriod:'',
+          segmentOrigin:null,
           ordersShowFilters: false,
           ordersVisibleDayCount: ORDERS_PAGE_DAY_BATCH,
           ordersFilterCategory: 'All',  // D: 類別篩選
@@ -2527,8 +2547,16 @@
         mobileMoreActive() {
           return this.showMobileMorePages || this.mobileMoreTabs.some(tab => tab.id === this.activeTab);
         },
-        mobileMoreHasAttention() {
-          return this.lowStockItems.length > 0 || this.healthIssueSummary.total > 0;
+        attentionTone(){
+          if(this.healthIssueSummary.errorCount || this.calendarSyncProblem || this.cloudStatus==='error')return 'danger';
+          return this.inventorySummary.out ? 'stock' : '';
+        },
+        calendarIndicator(){
+          if(this.syncing)return ['busy','同步中'];
+          if(this.calendarSyncRetryTimer)return ['warn','等待重試'];
+          if(this.calendarSyncProblem)return ['risk','同步失敗'];
+          if(this.syncIssueSummary.total || this.priceMatchWorkbenchRows.length)return ['warn','需確認'];
+          return this.syncReport?.syncedAt ? ['ok','已同步'] : ['idle','尚無紀錄'];
         },
         dataSafetyCards() {
           return [
@@ -2697,9 +2725,17 @@
         ledgerKpis(){
           return MomoCore.calculatePeriodKpis(this.ledgerOrders,this.periodExpenses);
         },
+        inCustomerHistory(){return this.activeTab==='orders' && !!this.ordersCustomerHistoryId;},
+        periodCaption(){
+          if(this.inCustomerHistory)return this.customerPeriod.replace('-','/') || '全部年份';
+          return this.selectedYear+(this.annualNavigation || this.selectedMonth==='All'?' 全年':'/'+this.selectedMonth);
+        },
+        navigatingYear(){
+          return this.inCustomerHistory?this.customerPeriod.length===4:this.annualNavigation || this.selectedMonth==='All';
+        },
         periodOrders(){
           if(!this.ordersCustomerHistoryId) return this.ledgerOrders;
-          return this.accountingOrders.filter(o=>o.customerName?.trim() && !this.isBlockedSlot(o.customerName)
+          return this.accountingOrders.filter(o=>o.date?.startsWith(this.customerPeriod) && o.customerName?.trim() && !this.isBlockedSlot(o.customerName)
             && this.customerDisplayGroup(o.customerId,o.customerName)?.id===this.ordersCustomerHistoryId)
             .sort((a,b)=>b.date.localeCompare(a.date));
         },
@@ -2722,7 +2758,7 @@
           return Number(this.ordersFilterCategory !== 'All') + Number(this.ordersFilterPayment !== 'All');
         },
         ordersLedgerScope() {
-          return JSON.stringify([this.selectedYear, this.selectedMonth, this.ordersCustomerHistoryId,
+          return JSON.stringify([this.selectedYear, this.selectedMonth, this.ordersCustomerHistoryId,this.customerPeriod,
             this.ordersSearchQuery, this.ordersFilterCategory, this.ordersFilterPayment]);
         },
         filteredOrdersTotal() {
@@ -4039,6 +4075,33 @@
           return groups;
         },
 
+        ledgerScope(){
+          const q=this.prepaidLedgerSearchQuery.trim().toLowerCase();
+          if(!q)return null;
+          let account=null,name='';
+          for(const row of this.prepaidLedgerEntries){
+            if(!row.customerName.toLowerCase().includes(q)){
+              if(String(row.serviceName||'').toLowerCase().includes(q))return null;
+              continue;
+            }
+            const id=this.resolveMergedCustomerId(row.customerId);
+            if(!id || (account && id!==account))return null;
+            account=id;
+            name=row.customerName;
+          }
+          if(!account)return null;
+          let totalIn=0,totalOut=0,balance=0;
+          for(const row of this.prepaidLedgerEntries){
+            if(this.resolveMergedCustomerId(row.customerId)!==account)continue;
+            const amount=Number(row.signedAmount)||0;
+            balance+=amount;
+            if(row.bucket==='topup')totalIn+=amount;
+            if(row.bucket==='debit')totalOut-=amount;
+          }
+          return {name,totalIn:Math.max(0,totalIn),totalOut:Math.max(0,totalOut),balance};
+        },
+        ledgerDisplay(){return this.ledgerScope || this.prepaidLedgerSummary;},
+        ledgerSubtotal(){return this.filteredPrepaidLedger.reduce((sum,e)=>sum+(Number(e.signedAmount)||0),0);},
         prepaidLedgerSummary() {
           const entries = this.prepaidLedgerEntries;
           const totalIn = Math.max(0, entries.filter(e => e.bucket === 'topup').reduce((sum, e) => sum + (Number(e.signedAmount) || 0), 0));
@@ -4811,7 +4874,9 @@
           if(this.flowBack?.tab!==newVal)this.flowBack=null;
           if(newVal==='report' && this.selectedMonth==='All' && this.reportViewMode==='monthly') this.setReportViewMode('annual');
           this.showMobileMorePages = false;
+          if(newVal!=='orders' && this.ordersCustomerHistoryId)this.closeCustomerHistory();
           if (newVal !== 'crm') {
+            this.segmentOrigin=null;
             this.expandedCrmCustomerName = null;
             if (this.crmViewMode === 'insights') this.crmViewMode = 'customers';
             this.crmShowMoreFilters = false;
@@ -12425,7 +12490,19 @@
           if(innerWidth>=768||!['orders','expenses'].includes(this.activeTab))return;
           this.$nextTick(()=>window.scrollTo({top:0,behavior:'instant'}));
         },
+        setCustomerPeriod(period){
+          this.startPeriodList();
+          this.customerPeriod=period;
+          this.scrollToTopForNavigation();
+        },
+        nextCustomerPeriod(direction){
+          const base=this.customerPeriod || (this.selectedMonth==='All'?this.operatingToday.slice(0,7):this.salaryPeriod);
+          if(base.length===4)return String(Number(base)+direction);
+          const [year,month]=base.split('-').map(Number);
+          return new Date(Date.UTC(year,month-1+direction,1)).toISOString().slice(0,7);
+        },
         shiftMonth(direction) {
+          if(this.inCustomerHistory)return this.setCustomerPeriod(this.nextCustomerPeriod(direction));
           this.startPeriodList();
           if(innerWidth<768){
             this.$nextTick(()=>{
@@ -12435,7 +12512,6 @@
               }
             });
           }
-          this.ordersCustomerHistoryId = null;
           const step = direction < 0 ? -1 : 1;
           if (this.annualNavigation || this.selectedMonth === 'All') {
             this.selectedYear = String(Number(this.selectedYear) + step);
@@ -12499,6 +12575,14 @@
           if (report.localDeferred) counts.push(`未存本機 ${report.localDeferred} 筆`);
           counts.push(`待確認 ${pending.size + grouped} 筆`);
           return `${year} 年 ${Number(month)} 月行事曆${status}\n${counts.join(' · ')}`;
+        },
+        requestCalendarImport(){
+          if(this.inCustomerHistory || ['crm','inventory','safety'].includes(this.activeTab)){
+            this.calendarPickerYear=this.operatingToday.slice(0,4);
+            this.$nextTick(()=>this.$refs.calendarPicker?.showModal());
+            return;
+          }
+          return this.syncFromApi();
         },
         pickCalendarMonth(month) {
           const period = this.calendarPickerYear + '-' + month;
@@ -13512,6 +13596,25 @@
           };
         },
 
+        openCrmSegment(filter,sort='lastDate'){
+          this.segmentOrigin={y:window.scrollY,query:this.crmSearchQuery,filter:this.crmFilterMode,sort:this.crmSortMode};
+          this.crmSearchQuery='';
+          this.crmSortMode=sort;
+          this.crmFilterMode=filter;
+          this.crmViewMode='customers';
+          this.$nextTick(()=>window.scrollTo({top:0,behavior:'instant'}));
+        },
+        switchDirectory(view){
+          const origin=this.segmentOrigin;
+          this.segmentOrigin=null;
+          this.crmViewMode=view;
+          if(view==='insights' && origin){
+            this.crmSearchQuery=origin.query;
+            this.crmSortMode=origin.sort;
+            this.crmFilterMode=origin.filter;
+            this.$nextTick(()=>window.scrollTo({top:origin.y,behavior:'instant'}));
+          }
+        },
         // Navigate from dashboard customer rank to CRM profile
         goToCustomerCRM(customerRef) {
           const group = this.customerDisplayGroup(customerRef, customerRef);
@@ -13613,6 +13716,7 @@
         openCustomerOrders(customerRef) {
           if(this.activeTab==='crm')this.flowBack={tab:'orders',label:'返回顧客檔案',parent:this.flowBack?.query?this.flowBack:null,customer:customerRef,pane:this.crmPane,y:scrollY,inside:document.getElementById('crm-card-'+customerRef)?.scrollTop||0};
           const group = this.customerDisplayGroup(customerRef, customerRef);
+          this.customerPeriod='';
           this.ordersCustomerHistoryId = group?.id || null;
           this.ordersSearchQuery = group ? '' : String(customerRef || '');
           this.ordersFilterCategory = 'All';
@@ -13621,6 +13725,7 @@
           this.scrollToTopForNavigation();
         },
         closeCustomerHistory() {
+          this.customerPeriod='';
           this.ordersCustomerHistoryId = null;
           this.locatedOrder=null;
           this.ordersSearchQuery = '';
@@ -15606,7 +15711,7 @@
           const dateStr = this.selectedMonth === 'All'
             ? `${this.selectedYear}-全年度`
             : `${this.selectedYear}-${this.selectedMonth}`;
-          this.downloadCSV(`MOMO業績明細_${filtered && this.ordersCustomerHistoryId?'完整客史':dateStr}${filtered?'_篩選':''}.csv`, headers, rows);
+          this.downloadCSV(`MOMO業績明細_${filtered && this.ordersCustomerHistoryId?'客史_'+(this.customerPeriod||'全部年份'):dateStr}${filtered?'_篩選':''}.csv`, headers, rows);
           this.showToast(`已匯出業績 ${rows.length} 筆`);
           this.showDataTools = false;
         },

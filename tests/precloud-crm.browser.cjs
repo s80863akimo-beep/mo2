@@ -177,6 +177,7 @@ const raw=keys.map((_,i)=>JSON.stringify({schemaVersion:4,createdAt:`2026-10-0${
     assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.prepaidLedgerSummary.balance),1900);
     await page.getByLabel('搜尋儲值顧客或服務').fill('顧客測試2');
     assert.equal(await page.locator('.crm-ledger-row').count(),1);
+    assert.equal(await page.evaluate(()=>window.__MOMO_QA_APP__.ledgerDisplay.balance),900);
     await page.evaluate(()=>{
       const a=window.__MOMO_QA_APP__;
       a.prepaidLedger.push({id:'qa-out',date:'2026-12-15',customerId:'cust-3',signedAmount:-100,kind:'debit',bucket:'debit',serviceName:'QA扣款',note:'=1+1'});
@@ -199,12 +200,43 @@ const raw=keys.map((_,i)=>JSON.stringify({schemaVersion:4,createdAt:`2026-10-0${
     assert.equal(full.length,await page.evaluate(()=>JSON.parse(window.originalLedger).length+1));
     await search.fill('QA扣款');
     const filtered=await exportRows();
+    assert.deepEqual(await page.evaluate(()=>{
+      const a=window.__MOMO_QA_APP__;
+      return [a.ledgerScope,a.ledgerDisplay.balance,a.ledgerSubtotal];
+    }),[null,1800,-100]);
     assert.equal(filtered.length,2);
     assert.ok(full.includes(filtered[1]));
     assert.match(filtered[1],/"0","100","600","'=1\+1","qa-out"/);
     assert.match(await page.evaluate(()=>window.exportName),/儲值帳本.*篩選/);
     assert.ok(await page.evaluate(()=>JSON.stringify(window.__MOMO_QA_APP__.prepaidLedger)===window.originalLedger));
     assert.deepEqual(await page.evaluate(()=>window.__MOMO_QA_APP__.buildBusinessStorageEntries().map(([key])=>localStorage.getItem(key))),await page.evaluate(()=>window.beforeCrm));
+    assert.deepEqual(await page.evaluate(async()=>{
+      const a=window.__MOMO_QA_APP__;
+      a.crmSearchQuery='顧客測試2';
+      a.openCrmSegment('all');
+      const cleared=a.crmSearchQuery;
+      a.switchDirectory('insights');
+      const restored=a.crmSearchQuery;
+      a.selectedYear='2026';
+      a.selectedMonth='11';
+      a.openCustomerOrders('cust-2');
+      await a.$nextTick();
+      const all=a.periodCaption;
+      a.shiftMonth(-1);
+      const month=a.customerPeriod;
+      const found=a.periodOrders.some(o=>o.id==='other-day');
+      a.openPeriodPicker();
+      await a.$nextTick();
+      a.choosePeriod('09');
+      const calls=[];
+      a.syncFromApi=options=>calls.push(options.period);
+      a.requestCalendarImport();
+      await a.$nextTick();
+      if(!a.$refs.calendarPicker.open || calls.length)throw Error('Expected a month prompt');
+      a.calendarPickerYear='2025';
+      a.pickCalendarMonth('03');
+      return [cleared,restored,all,month,found,a.customerPeriod,a.selectedMonth,calls];
+    }),['','顧客測試2','全部年份','2026-10',true,'2026-09','11',['2025-03']]);
     assert.deepEqual(writes,[]);
     console.log('Verified legacy pre-cloud archive migration and per-customer lazy CRM details in '+browserName);
   } finally {await browser.close();}

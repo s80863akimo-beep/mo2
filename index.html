@@ -26,13 +26,13 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700;800;900&family=Nunito:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
   <!-- Tailwind CSS production build -->
-  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.31-flow-1">
+  <link rel="stylesheet" href="/assets/tailwind.css?v=2026.12.31-flow-2">
 
   <!-- Vue 3 Global Build (local copy for reliable PWA startup) -->
-  <script src="/assets/vue.global.prod.js?v=2026.12.31-flow-1"></script>
+  <script src="/assets/vue.global.prod.js?v=2026.12.31-flow-2"></script>
 
   <!-- App visual system -->
-  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.31-flow-1">
+  <link rel="stylesheet" href="/assets/momo-ui.css?v=2026.12.31-flow-2">
 </head>
 <body class="momo-polish text-slate-800 antialiased selection:bg-macaron-peach-200 overflow-x-hidden" ontouchstart="">
   <div id="app" class="pb-28 flex flex-col min-height-screen" v-cloak>
@@ -54,12 +54,18 @@
           </template>
         </div>
         <div class="studio-list" :aria-busy="searchWaiting" :inert="searchWaiting">
-          <button v-for="(r,i) in studioResults" :key="i" :data-selected="i===studioIndex" @click="studioPick(r)">
+          <button v-for="(r,i) in studioResults" :key="i" :data-selected="i===studioIndex && (studioMode!=='儲值'||r===uniqueTopupMatch)" @click="studioPick(r)">
             <template v-if="r.kind==='add'">
               <i aria-hidden="true">{{ {業績:'＋',支出:'−',儲值:'◇',庫存:'□'}[r.label] }}</i>
               <span>{{ {業績:'記業績',支出:'記支出',儲值:'顧客儲值',庫存:'新增庫存'}[r.label] }}</span>
             </template>
-            <template v-else><small>{{ r.group }}</small><span>{{ r.label }}<small v-if="r.financial" class="match-date">{{ r.detail }}</small></span></template>
+            <template v-else>
+              <small>{{ r.group }}</small>
+              <span><span>{{ r.label }}</span>
+                <small v-if="r.kind==='topup'" class="match-date">最近 {{ r.item.lastDate || '尚未來店' }} · {{ r.item.profileIds.length>1?'請選帳戶':'餘額 NT$ '+formatNumber(r.item.prepaidBalance) }}</small>
+                <small v-if="r.financial" class="match-date">{{ r.detail }}</small>
+              </span>
+            </template>
             <b v-if="r.financial">NT$ {{ formatNumber(r.item.amount) }}</b><small v-else>{{ r.detail }}</small>
           </button>
           <p v-if="!studioResults.length">找不到符合的項目</p>
@@ -76,17 +82,20 @@
         <button @click="$refs.periodPicker.close()">取消</button>
       </div>
       <div class="calendar-month-grid">
-        <button v-for="m in monthOptions" :key="m" :aria-pressed="!annualNavigation && pickerYear===Number(selectedYear) && m===selectedMonth" @click="choosePeriod(m)">{{ Number(m) }} 月</button>
+        <button v-for="m in monthOptions" :key="m" :aria-pressed="inCustomerHistory ? customerPeriod===pickerYear+'-'+m : !annualNavigation && pickerYear===Number(selectedYear) && m===selectedMonth" @click="choosePeriod(m)">{{ Number(m) }} 月</button>
       </div>
       <div class="flex justify-between mt-3">
         <button @click="choosePeriod('today')">回到本月</button>
         <button @click="choosePeriod('All')">查看全年</button>
+        <button v-if="inCustomerHistory" @click="choosePeriod('history')">全部年份</button>
       </div>
     </dialog>
     <dialog v-if="calendarPickerYear" ref="calendarPicker" class="fixed-dialog" aria-labelledby="calendar-picker-title"
             @close="calendarPickerYear=''" @click.self="$refs.calendarPicker.close()">
       <div class="flex items-center justify-between gap-2">
+        <button aria-label="前一年" @click="calendarPickerYear--">‹</button>
         <h3 id="calendar-picker-title">{{ calendarPickerYear }} 年 · 選擇抓取月份</h3>
+        <button aria-label="後一年" @click="calendarPickerYear++">›</button>
         <button type="button" @click="$refs.calendarPicker.close()">取消</button>
       </div>
       <div class="calendar-month-grid">
@@ -130,13 +139,13 @@
         </div>
         <div class="mobile-header-controls">
           <div v-if="['dashboard','orders','expenses','report'].includes(activeTab)" @click.capture="blockFlowClick" @pointerdown="startFlow($event,'month')" @pointermove="moveFlow" @pointerup="endFlow" @pointercancel="endFlow" class="momo-header-pill mobile-month-selector flex items-center px-0.5">
-            <button type="button" @click="shiftMonth(-1)" class="mobile-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '上一年' : '上一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
+            <button type="button" @click="shiftMonth(-1)" class="mobile-month-nav-button" :aria-label="navigatingYear ? '上一年' : '上一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
             <button type="button" @click="openPeriodPicker" class="mobile-month-label flex-1 text-xs font-black whitespace-nowrap" title="選擇年月">
-              {{ annualNavigation || selectedMonth === 'All' ? selectedYear + ' 全年' : selectedYear + '/' + selectedMonth }}
+              {{ periodCaption }}
             </button>
-            <button type="button" @click="shiftMonth(1)" class="mobile-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '下一年' : '下一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
+            <button type="button" @click="shiftMonth(1)" class="mobile-month-nav-button" :aria-label="navigatingYear ? '下一年' : '下一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
           </div>
-          <button @click="syncFromApi()" :disabled="syncing || !!manualUpload || !online"
+          <button @click="requestCalendarImport()" :disabled="syncing || !!manualUpload || !online"
                   :class="'is-' + headerSyncState"
                   :aria-busy="syncing ? 'true' : 'false'"
                   :title="headerSyncTitle"
@@ -165,11 +174,11 @@
 
           <!-- Month/Year Selector -->
           <div v-if="['dashboard','orders','expenses','report'].includes(activeTab)" class="momo-header-pill desktop-month-selector flex items-center p-1">
-            <button type="button" @click="shiftMonth(-1)" class="desktop-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '上一年' : '上一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
+            <button type="button" @click="shiftMonth(-1)" class="desktop-month-nav-button" :aria-label="navigatingYear ? '上一年' : '上一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></button>
             <button type="button" @click="openPeriodPicker" class="desktop-month-label min-w-[126px] px-3 py-1.5 text-sm font-black" title="選擇年月">
-              {{ selectedYear }} 年 {{ annualNavigation || selectedMonth === 'All' ? '全年' : selectedMonth + ' 月' }}
+              {{ periodCaption }}
             </button>
-            <button type="button" @click="shiftMonth(1)" class="desktop-month-nav-button" :aria-label="annualNavigation || selectedMonth==='All' ? '下一年' : '下一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
+            <button type="button" @click="shiftMonth(1)" class="desktop-month-nav-button" :aria-label="navigatingYear ? '下一年' : '下一個月'"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg></button>
           </div>
 
           <!-- Actions -->
@@ -177,7 +186,7 @@
             <!-- Sync Calendar Button & Last Sync Time -->
             <div class="relative flex items-center">
               <button
-                @click="syncFromApi()"
+                @click="requestCalendarImport()"
                 :disabled="syncing || !!manualUpload || !online"
                 :class="'is-' + headerSyncState"
                 :aria-busy="syncing ? 'true' : 'false'"
@@ -768,7 +777,7 @@
                 <div class="min-w-0">
                   <h2 class="momo-page-title text-lg font-black text-slate-800">業績</h2>
                   <p class="mt-0.5 text-xs font-bold text-slate-500">
-                    {{ ordersCustomerHistoryId ? '顧客完整客史 · 全部年份' : selectedYear + ' 年 ' + (selectedMonth === 'All' ? '全年' : Number(selectedMonth) + ' 月') }}
+                    {{ ordersCustomerHistoryId ? (customerDisplayGroup(ordersCustomerHistoryId)?.name || '顧客')+' · '+periodCaption : selectedYear + ' 年 ' + (selectedMonth === 'All' ? '全年' : Number(selectedMonth) + ' 月') }}
                   </p>
                 </div>
                 <button type="button" @click="openOrdersAddForm" class="orders-add-button momo-command-primary min-h-[44px] shrink-0 px-4 rounded-xl bg-slate-900 text-white text-xs font-black">＋記業績</button>
@@ -949,7 +958,7 @@
                <div class="orders-ledger-toolbar space-y-2.5">
                  <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                    <h3 class="font-black text-slate-800 text-base">業績明細</h3>
-                  <button class="page-csv" @click="exportCSV(!!(ordersFilterActive || ordersCustomerHistoryId))">{{ ordersFilterActive || ordersCustomerHistoryId ? '匯出結果' : '匯出' }} CSV</button>
+                  <button v-if="filteredOrders.length" class="page-csv" @click="exportCSV(!!(ordersFilterActive || ordersCustomerHistoryId))">{{ ordersFilterActive || ordersCustomerHistoryId ? '匯出結果' : '匯出' }} CSV</button>
                    <span v-if="cloudReady && cloudStatus === 'synced' && !manualChangesPending && !manualUpload" class="text-xs text-slate-500"><svg aria-hidden="true" class="inline-block" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M7 19a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8Z"/></svg> 雲端已同步</span>
                    <button v-if="ordersCustomerHistoryId" type="button" @click="closeCustomerHistory" class="min-h-[38px] text-xs font-bold text-emerald-700">離開完整客史</button>
                 </div>
@@ -1361,7 +1370,7 @@
                 <div class="flex items-center justify-between flex-wrap gap-2">
                   <h3 class="font-black text-slate-800 text-base">支出明細</h3>
                   <div class="flex gap-2">
-                    <button class="page-csv" @click="exportExpensesCSV(!!expenseFilterActive)">{{ expenseFilterActive?'匯出結果':'匯出' }} CSV</button>
+                    <button v-if="filteredExpenses.length" class="page-csv" @click="exportExpensesCSV(!!expenseFilterActive)">{{ expenseFilterActive?'匯出結果':'匯出' }} CSV</button>
                     <button type="button" @click="expenseToolsPanel = expenseToolsPanel === 'more' ? '' : 'more'"
                             :aria-expanded="expenseToolsPanel === 'more'" aria-controls="expense-tools-more"
                             class="min-h-[38px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-black text-slate-600">更多</button>
@@ -1467,7 +1476,6 @@
                 </span>
                 <div class="momo-empty-title">{{ expenseFilterActive ? '找不到符合條件的支出' : '本期沒有支出明細' }}</div>
                 <p class="momo-empty-description">{{ expenseFilterActive ? '請清除搜尋或調整支出分類' : '新增支出後，這裡會依日期整理明細' }}</p>
-                <button v-if="expenseFilterActive" @click="expenseSearchQuery = ''; expenseFilterCategory = 'All'" class="momo-empty-action momo-empty-action--secondary">清除搜尋與篩選</button>
                 </div>
               </div>
 
@@ -1635,15 +1643,15 @@
               </div>
             </div>
             <div class="inventory-overview-grid momo-page-metrics grid grid-cols-3 divide-x divide-orange-50">
-              <button type="button" @click="inventoryFilterMode='all';inventorySearchQuery=''" aria-label="顯示全部商品" class="inventory-overview-metric momo-page-metric px-3 sm:px-5 py-4">
+              <div class="inventory-overview-metric momo-page-metric px-3 sm:px-5 py-4">
                 <div class="inventory-overview-label text-[10px] font-black text-slate-400"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-item-package"></use></svg><span>商品品項</span></div>
                 <div class="mt-1 text-base sm:text-xl font-black text-slate-800">{{ inventorySummary.items }} <span class="text-xs text-slate-400">項</span></div>
-              </button>
+              </div>
               <div class="inventory-overview-metric momo-page-metric px-3 sm:px-5 py-4">
                 <div class="inventory-overview-label text-[10px] font-black text-slate-400"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-summary-units"></use></svg><span>庫存總量</span></div>
                 <div class="mt-1 text-base sm:text-xl font-black text-sky-700">{{ inventorySummary.units }} <span class="text-xs text-slate-400">件</span></div>
               </div>
-              <button type="button" aria-label="查看待補貨" :aria-pressed="inventoryFilterMode==='restock'" @click="inventoryFilterMode=inventoryFilterMode==='restock'?'all':'restock';inventorySearchQuery='';stockFilters=false" class="inventory-overview-metric momo-page-metric px-3 sm:px-5 py-4" :class="inventorySummary.low + inventorySummary.out ? 'has-alert' : 'is-clear'">
+              <button type="button" aria-label="查看待補貨" :aria-pressed="inventoryFilterMode==='restock'" @click="inventoryFilterMode=inventoryFilterMode==='restock'?'all':'restock';inventorySearchQuery=''" class="inventory-overview-metric momo-page-metric px-3 sm:px-5 py-4" :class="inventorySummary.low + inventorySummary.out ? 'has-alert' : 'is-clear'">
                 <div class="inventory-overview-label text-[10px] font-black text-slate-400"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use :href="inventorySummary.low + inventorySummary.out ? '#inventory-status-low' : '#inventory-status-ok'"></use></svg><span>需要補貨</span></div>
                 <div class="mt-1 text-base sm:text-xl font-black" :class="inventorySummary.low + inventorySummary.out ? 'text-rose-600' : 'text-emerald-600'">{{ inventorySummary.low + inventorySummary.out }} <span class="text-xs text-slate-400">項</span></div>
                 <div v-if="inventorySummary.out" class="text-[9px] font-bold text-rose-400">其中 {{ inventorySummary.out }} 項缺貨</div>
@@ -1735,10 +1743,8 @@
                       <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-300" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path stroke-linecap="round" d="M20 20l-3.5-3.5"/></svg>
                       <button v-if="inventorySearchQuery" @click="inventorySearchQuery = ''" class="absolute right-2.5 top-1/2 -translate-y-1/2 min-h-7 w-7 rounded-full text-xs text-slate-400 font-black">✕</button>
                     </div>
-                  <button class="list-filter" @click="stockFilters=!stockFilters" :aria-expanded="stockFilters">{{ inventoryFilterMode==='all'?'篩選':{restock:'待補貨',low:'低庫存',out:'缺貨'}[inventoryFilterMode] }}</button>
                 </div>
-                <div v-show="stockFilters" class="inventory-filter-row grid grid-cols-3 gap-1.5">
-                  <button v-if="inventoryFilterMode === 'restock'" class="studio-restock-reset" @click="inventoryFilterMode = 'all'">待補貨 · {{ inventoryReplenishmentItems.length }}　清除 ×</button>
+                <div class="inventory-filter-row grid grid-cols-3 gap-1.5">
                   <button ref="stockDirectory" @click="inventoryFilterMode = 'all'" :class="['is-all', { 'is-active': inventoryFilterMode === 'all' }]" class="inventory-filter-button momo-command-filter-button inventory-status-tone min-h-[34px] rounded-xl border text-[10px] font-black"><svg class="inventory-status-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-item-package"></use></svg><span>全部</span><span class="inventory-filter-count">{{ inventory.length }}</span></button>
                   <button @click="inventoryFilterMode = 'low'" :class="['is-low', { 'is-active': inventoryFilterMode === 'low' }]" class="inventory-filter-button momo-command-filter-button inventory-status-tone min-h-[34px] rounded-xl border text-[10px] font-black"><svg class="inventory-status-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-status-low"></use></svg><span>低庫存</span><span class="inventory-filter-count">{{ inventorySummary.low }}</span></button>
                   <button @click="inventoryFilterMode = 'out'" :class="['is-out', { 'is-active': inventoryFilterMode === 'out' }]" class="inventory-filter-button momo-command-filter-button inventory-status-tone min-h-[34px] rounded-xl border text-[10px] font-black"><svg class="inventory-status-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-status-out"></use></svg><span>缺貨</span><span class="inventory-filter-count">{{ inventorySummary.out }}</span></button>
@@ -1856,7 +1862,7 @@
                         <span class="inventory-product-icon inventory-status-tone shrink-0" :class="'is-' + getInventoryStatus(item).key"><svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#inventory-item-package"></use></svg></span>
                         <div class="min-w-0">
                           <div class="text-sm font-black text-slate-800 stock-full-name">{{ item.name }}</div>
-                          <div class="mt-0.5 text-[11px] font-semibold text-slate-400 truncate">{{ item.notes || '未填備註' }}</div>
+                          <div v-if="item.notes" class="mt-0.5 text-[11px] font-semibold text-slate-400 truncate">{{ item.notes }}</div>
                         </div>
                       </div>
                       <div class="shrink-0 text-right">
@@ -1921,7 +1927,7 @@
             </div>
             <div class="crm-view-switch-wrap p-2">
               <div class="crm-view-switch grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1">
-                <button v-for="(label,view) in {customers:'顧客檔案',ledger:'儲值帳本',insights:'經營分析'}" :key="view" type="button" @click="crmViewMode=view" class="crm-view-tab" :aria-pressed="crmViewMode===view">{{ label }}</button>
+                <button v-for="(label,view) in {customers:'顧客檔案',ledger:'儲值帳本',insights:'經營分析'}" :key="view" type="button" @click="switchDirectory(view)" class="crm-view-tab" :aria-pressed="crmViewMode===view">{{ label }}</button>
               </div>
             </div>
           </section>
@@ -1993,6 +1999,7 @@
                 </div>
               </transition>
               <div class="crm-match-line" role="status">
+                <button v-if="segmentOrigin" @click="switchDirectory('insights')">‹ 返回經營分析</button>
                 <span>{{ crmSecondaryFilterLabel || (crmFilterMode==='all' && !crmSearchQuery && crmSortMode==='lastDate' ? '最近來店' : '符合條件') }} · {{ filteredCrmList.length }} 位</span>
                 <button v-if="crmSearchQuery || crmFilterMode!=='all' || crmSortMode!=='lastDate'" @click="crmFilterMode='all';crmSortMode='lastDate';crmSearchQuery='';crmShowMoreFilters=false">重設條件</button>
               </div>
@@ -2043,28 +2050,27 @@
                   <p class="text-[10px] font-bold text-slate-400 mt-0.5">依各服務週期、近期客單、到店間隔與儲值狀態自動整理，只供店內判讀</p>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
-                  <button @click="crmFilterMode = 'all'; crmSearchQuery = ''" class="min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-black">全部顧客</button>
-                  <button @click="crmViewMode='customers'" aria-label="關閉回流分析" class="crm-icon-button min-h-[38px] w-10 rounded-xl bg-slate-50 border border-slate-200 text-slate-500 text-lg font-semibold"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+                  <button @click="openCrmSegment('all')" class="min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-black">全部顧客</button>
                 </div>
               </div>
 
               <div class="grid grid-cols-2 lg:grid-cols-4 border-b border-slate-100">
-                <button @click="crmFilterMode = 'observationHigh'; crmViewMode='customers'; crmSortMode = 'observation'" class="p-4 text-left border-r border-b lg:border-b-0 border-slate-100 bg-rose-50/35 hover:bg-rose-50 transition-colors">
+                <button @click="openCrmSegment('observationHigh','observation')" class="p-4 text-left border-r border-b lg:border-b-0 border-slate-100 bg-rose-50/35 hover:bg-rose-50 transition-colors">
                   <div class="text-[10px] font-black text-rose-500">優先觀察</div>
                   <div class="mt-1 text-2xl font-black text-rose-700">{{ crmObservationStats.high }}</div>
                   <div class="mt-1 text-[9px] font-bold text-slate-400">多項訊號同時出現</div>
                 </button>
-                <button @click="crmFilterMode = 'observationAttention'; crmViewMode='customers'; crmSortMode = 'observation'" class="p-4 text-left lg:border-r border-b lg:border-b-0 border-slate-100 bg-amber-50/35 hover:bg-amber-50 transition-colors">
+                <button @click="openCrmSegment('observationAttention','observation')" class="p-4 text-left lg:border-r border-b lg:border-b-0 border-slate-100 bg-amber-50/35 hover:bg-amber-50 transition-colors">
                   <div class="text-[10px] font-black text-amber-600">需要留意</div>
                   <div class="mt-1 text-2xl font-black text-amber-700">{{ crmObservationStats.attention }}</div>
                   <div class="mt-1 text-[9px] font-bold text-slate-400">回流或帳務有變化</div>
                 </button>
-                <button @click="crmFilterMode = 'spendDown'; crmViewMode='customers'; crmSortMode = 'observation'" class="p-4 text-left border-r border-slate-100 bg-violet-50/35 hover:bg-violet-50 transition-colors">
+                <button @click="openCrmSegment('spendDown','observation')" class="p-4 text-left border-r border-slate-100 bg-violet-50/35 hover:bg-violet-50 transition-colors">
                   <div class="text-[10px] font-black text-violet-600">近期客單下降</div>
                   <div class="mt-1 text-2xl font-black text-violet-700">{{ crmObservationStats.spendDown }}</div>
                   <div class="mt-1 text-[9px] font-bold text-slate-400">近 2–3 次對照前期</div>
                 </button>
-                <button @click="crmFilterMode = 'paceSlower'; crmViewMode='customers'; crmSortMode = 'observation'" class="p-4 text-left bg-sky-50/35 hover:bg-sky-50 transition-colors">
+                <button @click="openCrmSegment('paceSlower','observation')" class="p-4 text-left bg-sky-50/35 hover:bg-sky-50 transition-colors">
                   <div class="text-[10px] font-black text-sky-600">到店間隔變慢</div>
                   <div class="mt-1 text-2xl font-black text-sky-700">{{ crmObservationStats.paceSlower }}</div>
                   <div class="mt-1 text-[9px] font-bold text-slate-400">最近間隔對照過往</div>
@@ -2073,7 +2079,7 @@
 
               <div class="grid grid-cols-2 lg:grid-cols-6 divide-x divide-y lg:divide-y-0 divide-slate-100">
                 <button v-for="segment in crmReturnSegments" :key="'return-segment-' + segment.key"
-                        @click="crmFilterMode = segment.filter; crmViewMode='customers'"
+                        @click="openCrmSegment(segment.filter)"
                         class="p-4 text-left transition-colors"
                         :class="crmFilterMode === segment.filter ? 'bg-slate-900 text-white' : 'bg-white hover:bg-slate-50'">
                   <div class="text-[10px] font-black" :class="crmFilterMode === segment.filter ? 'text-white/70' : 'text-slate-400'">{{ segment.label }}</div>
@@ -2092,7 +2098,7 @@
                   </div>
                   <div class="grid grid-cols-2 gap-2">
                     <button v-for="cell in crmReturnMatrix" :key="'return-matrix-' + cell.key"
-                            @click="crmFilterMode = cell.filter; crmViewMode='customers'"
+                            @click="openCrmSegment(cell.filter)"
                             class="rounded-2xl border px-3 py-3 text-left transition-colors"
                             :class="crmFilterMode === cell.filter ? 'bg-slate-900 text-white border-slate-900' : cell.tone === 'ok' ? 'bg-emerald-50 border-emerald-100' : cell.tone === 'risk' ? 'bg-rose-50 border-rose-100' : cell.tone === 'info' ? 'bg-sky-50 border-sky-100' : 'bg-slate-50 border-slate-100'">
                       <div class="flex items-center justify-between gap-2">
@@ -2186,7 +2192,7 @@
                           <span class="momo-status-badge momo-status-tone px-2 py-0.5 rounded-full text-[9px] font-black" :class="crmCustomerStatusTone(cust)">{{ cust.statusLabel }}</span>
                         </div>
                         <p v-if="crmCurrentDirty" class="client-draft" role="status">尚未儲存</p>
-                        <div v-else class="mt-1 text-[10px] font-bold text-slate-400">來店 {{ cust.visitCount }} 次 · {{ cust.count }} 筆服務 · 餘額 NT$ {{ formatNumber(cust.prepaidBalance) }}</div>
+                        <div v-else class="mt-1 text-[10px] font-bold text-slate-400">來店 {{ cust.visitCount }} 次 · {{ cust.count }} 筆服務</div>
                       </div>
                       <div class="crm-profile-actions flex items-center gap-2 shrink-0">
                         <button v-if="crmCurrentDirty" @click.stop="cancelCrmDraft(cust)" class="crm-profile-restore min-h-[36px] px-3 rounded-xl bg-white border border-slate-200 text-slate-500 text-[11px] font-black">還原</button>
@@ -2211,7 +2217,6 @@
                   <div class="profile-shortcuts">
                     <button @click="startOrderForCustomer(cust)" class="min-h-[42px] rounded-xl bg-slate-800 text-white text-[11px] font-black">新增業績</button>
                     <button @click="startPrepaidForCustomer(cust)" class="min-h-[42px] rounded-xl bg-emerald-600 text-white text-[11px] font-black">新增儲值</button>
-                    <button @click="openCustomerOrders(cust.id)" class="min-h-[42px] rounded-xl bg-white border border-orange-100 text-slate-600 text-[11px] font-black">完整客史</button>
                   </div>
                     <div class="client-overview">
                       <div><small>累計消費</small><strong>NT$ {{ formatNumber(cust.totalSpent) }}</strong></div>
@@ -2224,10 +2229,6 @@
                       <strong>{{ cust.formulaSummary || '尚未建立配方' }}</strong>
                       <small v-if="cust.tags.length">{{ cust.tags.join(' · ') }}</small>
                     </button>
-                    <div class="client-copy">
-                        <button @click="copyCalendarCustomerId(cust)" class="min-h-[32px] px-3 rounded-xl bg-sky-50 text-sky-700 text-[10px] font-black">複製 Calendar ID</button>
-                        <button @click="copyCustomerBrief(cust)" class="min-h-[32px] px-3 rounded-xl bg-orange-50 text-macaron-peach-500 text-[10px] font-black">複製摘要</button>
-                    </div>
                   </template>
 
                   <details v-if="crmPane==='history' && expandedCrmDetails" open class="rounded-2xl border border-slate-200 bg-white overflow-hidden">
@@ -2397,7 +2398,7 @@
                   </details>
 
                   <div v-if="crmPane==='overview' && cust.prepaidIn > 0" class="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-3">
-                    <div class="flex justify-between text-[10px] font-black text-slate-500"><span>儲值使用 {{ cust.prepaidUsedPercent }}%</span><span>餘額 NT$ {{ formatNumber(cust.prepaidBalance) }}</span></div>
+                    <div class="flex justify-between text-[10px] font-black text-slate-500"><span>儲值使用 {{ cust.prepaidUsedPercent }}%</span></div>
                     <div class="h-1.5 rounded-full bg-white overflow-hidden mt-2"><div class="h-full rounded-full bg-emerald-400" :style="{ width: cust.prepaidUsedPercent + '%' }"></div></div>
                     <div class="flex justify-between mt-2 text-[9px] font-bold text-slate-400"><span>已扣 {{ formatNumber(cust.prepaidOut) }}</span><span>總儲值 {{ formatNumber(cust.prepaidIn) }}</span></div>
                   </div>
@@ -2416,7 +2417,13 @@
                     </div>
                   </details>
 
-                  <details @toggle="crmMergeOpen=$event.target.open" v-if="crmPane==='overview' && cust.profileIds.length === 1" class="rounded-2xl border border-amber-100 bg-white overflow-hidden">
+                  <details class="profile-tools" v-if="crmPane==='overview'">
+                      <summary>進階工具</summary>
+                    <div class="client-copy">
+                        <button @click="copyCalendarCustomerId(cust)" class="min-h-[32px] px-3 rounded-xl bg-sky-50 text-sky-700 text-[10px] font-black">複製 Calendar ID</button>
+                        <button @click="copyCustomerBrief(cust)" class="min-h-[32px] px-3 rounded-xl bg-orange-50 text-macaron-peach-500 text-[10px] font-black">複製摘要</button>
+                    </div>
+                    <details @toggle="crmMergeOpen=$event.target.open" v-if="crmPane==='overview' && cust.profileIds.length === 1" class="rounded-2xl border border-amber-100 bg-white overflow-hidden">
                     <summary class="min-h-[42px] cursor-pointer px-3 flex items-center justify-between text-xs font-black text-amber-700">
                       <span>合併重複顧客</span><span class="text-[10px]">進階</span>
                     </summary>
@@ -2429,7 +2436,7 @@
                       <button @click="mergeCustomerInto(cust.id, mergeTargetByCustomer[cust.id])" class="w-full min-h-[40px] rounded-xl bg-amber-50 border border-amber-100 text-amber-700 text-xs font-black">確認合併</button>
                     </div>
                   </details>
-                  <button class="client-return" @click.stop="toggleCrmCustomer(cust.id)">返回顧客名單</button>
+                  </details>
                 </div>
               </article>
               <div v-if="crmHasMoreCustomers" :inert="!!crmCurrentCustomer" v-grow-list="showMoreCrmCustomers" class="crm-load-more px-4 py-4 text-center">
@@ -2442,9 +2449,10 @@
 
           <template v-else>
             <section class="crm-ledger-summary momo-surface grid grid-cols-3 gap-2">
-              <div class="crm-ledger-metric rounded-2xl bg-emerald-50 border border-emerald-100 p-3"><div class="text-[9px] font-black text-emerald-600">累計儲值</div><div class="mt-1 text-sm sm:text-lg font-black text-emerald-800">NT$ {{ formatNumber(prepaidLedgerSummary.totalIn) }}</div></div>
-              <div class="crm-ledger-metric rounded-2xl bg-sky-50 border border-sky-100 p-3"><div class="text-[9px] font-black text-sky-600">累計扣款</div><div class="mt-1 text-sm sm:text-lg font-black text-sky-800">NT$ {{ formatNumber(prepaidLedgerSummary.totalOut) }}</div></div>
-              <div class="crm-ledger-metric rounded-2xl bg-white border border-orange-100 p-3"><div class="text-[9px] font-black text-slate-400">帳面餘額</div><div class="mt-1 text-sm sm:text-lg font-black" :class="prepaidLedgerSummary.balance >= 0 ? 'text-slate-800' : 'text-rose-600'">NT$ {{ formatNumber(prepaidLedgerSummary.balance) }}</div></div>
+              <strong class="ledger-scope">{{ ledgerScope ? ledgerScope.name+' · 完整帳戶' : '全店 · 全部期間' }}</strong>
+              <div class="crm-ledger-metric rounded-2xl bg-emerald-50 border border-emerald-100 p-3"><div class="text-[9px] font-black text-emerald-600">累計儲值</div><div class="mt-1 text-sm sm:text-lg font-black text-emerald-800">NT$ {{ formatNumber(ledgerDisplay.totalIn) }}</div></div>
+              <div class="crm-ledger-metric rounded-2xl bg-sky-50 border border-sky-100 p-3"><div class="text-[9px] font-black text-sky-600">累計扣款</div><div class="mt-1 text-sm sm:text-lg font-black text-sky-800">NT$ {{ formatNumber(ledgerDisplay.totalOut) }}</div></div>
+              <div class="crm-ledger-metric rounded-2xl bg-white border border-orange-100 p-3"><div class="text-[9px] font-black text-slate-400">帳面餘額</div><div class="mt-1 text-sm sm:text-lg font-black" :class="ledgerDisplay.balance >= 0 ? 'text-slate-800' : 'text-rose-600'">NT$ {{ formatNumber(ledgerDisplay.balance) }}</div></div>
             </section>
 
             <section class="crm-ledger-controls momo-surface bg-white rounded-3xl border border-orange-50 macaron-shadow p-3 sm:p-4 space-y-3">
@@ -2458,7 +2466,10 @@
                 <button @click="prepaidLedgerFilter = 'in'" class="crm-ledger-filter min-h-[38px] rounded-xl text-[11px] font-black border" :class="prepaidLedgerFilter === 'in' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-700 border-emerald-100'">進帳</button>
                 <button @click="prepaidLedgerFilter = 'out'" class="crm-ledger-filter min-h-[38px] rounded-xl text-[11px] font-black border" :class="prepaidLedgerFilter === 'out' ? 'bg-sky-600 text-white border-sky-600' : 'bg-sky-50 text-sky-700 border-sky-100'">扣款</button>
               </div>
-              <div role="status" class="text-xs text-slate-500">{{ filteredPrepaidLedger.length }} 筆異動 · 全部 {{ prepaidLedgerSummary.customers }} 位儲值顧客</div>
+              <div role="status" class="text-xs text-slate-500">{{ filteredPrepaidLedger.length }} 筆異動
+                <span v-if="prepaidLedgerFilter!=='all' || prepaidLedgerSearchQuery.trim()"> · 篩選淨額 NT$ {{ formatNumber(ledgerSubtotal) }}</span>
+                <span v-else> · 全部 {{ prepaidLedgerSummary.customers }} 位儲值顧客</span>
+              </div>
             </section>
 
             <div v-if="!prepaidLedgerGroups.length" class="crm-empty-state momo-empty-state momo-surface bg-white py-14 rounded-3xl text-center border border-orange-50 macaron-shadow">
@@ -2643,7 +2654,7 @@
             <details class="report-settlement-details">
               <summary class="report-settlement-details-summary">
                 <span class="report-settlement-details-copy">
-                  <span class="report-settlement-details-title">金流對帳與月結匯出</span>
+                  <span class="report-settlement-details-title">金流與月結</span>
                   <span class="report-settlement-details-subtitle">現金與轉帳已含儲值收款，不要再加一次儲值進帳。</span>
                 </span>
                 <span class="report-settlement-details-state">
@@ -2666,8 +2677,8 @@
                   <div class="px-4 py-3"><div class="text-[9px] font-black text-slate-400">儲值扣款</div><div class="text-sm font-black text-sky-700">NT$ {{ formatNumber(monthlySettlementSummary.prepaidOut) }}</div></div>
                   <div class="px-4 py-3"><div class="text-[9px] font-black text-slate-400">儲值進帳</div><div class="text-sm font-black text-emerald-700">NT$ {{ formatNumber(monthlySettlementSummary.prepaidIn) }}</div></div>
                 </div>
-                <div class="report-completeness-grid grid grid-cols-2 lg:grid-cols-3">
-                  <div v-for="item in monthlyReportCompleteness.items" :key="'completeness-' + item.key" class="report-completeness-item px-4 py-3">
+                <div class="report-completeness-grid grid grid-cols-2 ">
+                  <div v-for="item in monthlyReportCompleteness.items.filter(row=>row.key!=='prepaid')" :key="'completeness-' + item.key" class="report-completeness-item px-4 py-3">
                     <div class="flex items-center gap-2">
                       <span class="report-status-dot momo-status-dot momo-status-tone" :class="statusToneClasses(item.tone, 'dot')"></span>
                       <div class="text-[9px] font-black text-slate-400">{{ item.label }}</div>
@@ -2687,8 +2698,8 @@
           </section>
 
           <!-- Prepaid period reconciliation -->
-          <details v-if="reportViewMode === 'monthly'" class="report-panel report-prepaid-panel momo-surface bg-white border border-emerald-100/80 rounded-2xl overflow-hidden shadow-sm">
-            <summary class="p-4 font-bold">儲值對帳 · {{ monthlyPrepaidReconciliation.balanced?"相符":"待核對" }}</summary>
+          <details :open="!monthlyPrepaidReconciliation.balanced" v-if="reportViewMode === 'monthly'" class="report-panel report-prepaid-panel momo-surface bg-white border border-emerald-100/80 rounded-2xl overflow-hidden shadow-sm">
+            <summary class="p-4 font-bold">儲值對帳 · {{ monthlyPrepaidReconciliation.balanced?"相符":monthlyPrepaidReconciliation.mismatchCount+' 筆待核對' }}</summary>
             <div class="report-panel-header momo-section-header px-4 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100">
               <div>
                 <h2 class="text-base sm:text-lg font-black text-slate-800">儲值期間對帳 · {{ monthlySettlementSummary.label }}</h2>
@@ -3319,12 +3330,11 @@
                 <div class="safety-maintenance-heading-row">
                   <span class="block text-base font-black text-slate-800">同步與價目</span>
                   <span class="safety-summary-state">
-                    <span class="momo-status-dot" :class="statusToneClasses(calendarSyncProblem || syncIssueSummary.errors ? 'error' : syncIssueSummary.total || priceMatchWorkbenchRows.length ? 'warn' : 'ok', 'dot')"></span>
-                    <span>{{ calendarSyncProblem ? '同步失敗' : syncIssueSummary.total || priceMatchWorkbenchRows.length ? '需確認' : syncing || calendarSyncRetryTimer ? '同步處理中' : '同步正常' }}</span>
+                  <span class="calendar-state" :data-state="calendarIndicator[0]">{{ calendarIndicator[1] }}</span>
                   </span>
                 </div>
                 <span class="block text-[10px] font-bold text-slate-400 mt-0.5">
-                  {{ syncReport?.period || '尚未同步' }} · 異常 {{ syncIssueSummary.total }} 筆 · 價目未匹配 {{ priceMatchWorkbenchRows.length }} 項
+                  {{ syncReport?.period || '選擇月份抓取行事曆' }}<template v-if="syncIssueSummary.total || priceMatchWorkbenchRows.length"> · 異常 {{ syncIssueSummary.total }} 筆 · 未匹配 {{ priceMatchWorkbenchRows.length }} 項</template>
                   <span v-if="syncReport?.syncedAt"> · 最後同步 {{ formatDateTime(syncReport.syncedAt) }}</span>
                 </span>
               </div>
@@ -3333,17 +3343,17 @@
 
             <div v-if="safetyMaintenanceSection === 'sync'" id="safety-maintenance-sync" class="safety-maintenance-body border-t border-slate-100">
               <div class="safety-maintenance-actions px-4 py-3 sm:px-6 grid grid-cols-2 gap-2 border-b border-slate-100">
-                <button @click="openSyncIssueModal(priceMatchWorkbenchRows.length ? 'pricing' : 'all')"
+                <button v-if="syncIssueSummary.total || priceMatchWorkbenchRows.length" @click="openSyncIssueModal(priceMatchWorkbenchRows.length ? 'pricing' : 'all')"
                          class="min-h-[38px] rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-black">
                   查看異常
                 </button>
-                <button @click="retryCalendarSync" :disabled="syncing" :aria-busy="syncing ? 'true' : 'false'"
+                <button @click="syncError?.period ? retryCalendarSync() : requestCalendarImport()" :disabled="syncing" :aria-busy="syncing ? 'true' : 'false'"
                         class="momo-state-button min-h-[38px] rounded-xl bg-slate-900 text-white text-[11px] font-black disabled:opacity-50">
-                  {{ syncing ? '同步中…' : '重新同步' }}
+                  {{ syncing ? '同步中…' : syncError?.period ? '重試 '+syncError.period : '選月抓帳' }}
                 </button>
               </div>
 
-            <div class="safety-sync-metrics grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
+            <div v-if="syncReport || syncIssueSummary.total" class="safety-sync-metrics grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
               <div class="safety-sync-metric p-4">
                 <div class="text-[10px] font-black text-slate-400">同步結果</div>
                 <div class="mt-1 text-lg font-black text-slate-800">{{ syncReport ? (syncReport.received || 0) + ' 筆' : '未同步' }}</div>
@@ -3402,15 +3412,6 @@
                   </div>
                   <button @click="addUnmatchedServiceToConfig(row)" class="min-h-[36px] px-3 rounded-xl bg-slate-900 text-white text-[11px] font-black shrink-0">加入價目表</button>
                 </div>
-              </div>
-            </div>
-            <div v-else-if="!syncIssueSummary.total && !syncError" class="momo-empty-state momo-empty-state--compact is-success border-t border-slate-100">
-              <div class="momo-empty-content">
-                <span class="momo-empty-icon">
-                  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-5V2"></path><path d="M20 7a9 9 0 1 0 1 7"></path><path d="m8 12 2.5 2.5L16 9"></path></svg>
-                </span>
-                <div class="momo-empty-title">目前沒有同步或價目表問題</div>
-                <p class="momo-empty-description">服務名稱、金額付款與鎖帳衝突目前正常。</p>
               </div>
             </div>
             </div>
@@ -3513,8 +3514,8 @@
               aria-haspopup="dialog" :aria-expanded="showMobileMorePages ? 'true' : 'false'">
         <svg class="momo-mobile-nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"></rect><rect x="15" y="3" width="6" height="6" rx="1"></rect><rect x="3" y="15" width="6" height="6" rx="1"></rect><rect x="15" y="15" width="6" height="6" rx="1"></rect></svg>
         <span class="momo-mobile-nav-label">更多</span>
-        <span v-if="mobileMoreHasAttention" class="momo-mobile-more-dot" aria-hidden="true"></span>
-        <span v-if="mobileMoreHasAttention" class="sr-only">更多頁面有提醒</span>
+        <span v-if="attentionTone" :data-tone="attentionTone" class="momo-mobile-more-dot" aria-hidden="true"></span>
+        <span v-if="attentionTone" class="sr-only">更多頁面有提醒</span>
       </button>
     </nav>
 
@@ -3547,7 +3548,7 @@
                 </span>
                 <span class="momo-more-copy"><span class="momo-more-title">{{ tab.label }}</span></span>
                 <span class="momo-more-meta">
-                  <span v-if="tab.id === 'inventory' && lowStockItems.length" class="momo-more-badge momo-more-badge--danger">{{ lowStockItems.length }} 待補</span>
+                  <span v-if="tab.id === 'inventory' && lowStockItems.length" class="momo-more-badge stock-count" :class="{'is-empty':inventorySummary.out}">{{ lowStockItems.length }} 待補</span>
                   <span v-if="tab.id === 'safety' && healthIssueSummary.total" class="momo-more-badge momo-more-badge--warning">{{ healthIssueSummary.total > 9 ? '9+' : healthIssueSummary.total }}</span>
                   <svg v-if="activeTab === tab.id" class="momo-more-current-icon" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24" aria-label="目前頁面"><path stroke-linecap="round" stroke-linejoin="round" d="M20 6 9 17l-5-5"></path></svg>
                   <span v-else class="momo-more-chevron" aria-hidden="true"><svg class="momo-ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"></path></svg></span>
@@ -3638,7 +3639,7 @@
         <span class="tab-active-indicator hidden absolute left-1/2 -translate-x-1/2 bottom-0.5 w-3 h-0.5 rounded-full bg-slate-900"
               :class="activeTab === tab.id ? 'opacity-100' : 'opacity-0'"></span>
         <span v-if="tab.id === 'inventory' && lowStockItems.length > 0"
-              class="absolute -top-1 -right-1 min-w-4 h-4 px-1 bg-rose-500 text-white text-[9px] font-black rounded-full flex items-center justify-center">
+              :class="{'is-empty':inventorySummary.out}" class="absolute -top-1 -right-1 min-w-4 h-4 px-1 stock-count text-white text-[9px] font-black rounded-full flex items-center justify-center">
           {{ lowStockItems.length }}
         </span>
         <span v-if="tab.id === 'safety' && healthIssueSummary.total > 0"
@@ -4023,9 +4024,9 @@
   </div>
 
   <!-- Core accounting rules -->
-  <script src="/assets/momo-core.js?v=2026.12.31-flow-1"></script>
+  <script src="/assets/momo-core.js?v=2026.12.31-flow-2"></script>
 
   <!-- Vue application -->
-  <script src="/assets/momo-app.js?v=2026.12.31-flow-1"></script>
+  <script src="/assets/momo-app.js?v=2026.12.31-flow-2"></script>
 </body>
 </html>
