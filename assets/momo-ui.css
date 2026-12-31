@@ -11211,5 +11211,48 @@ body.momo-polish:has(.momo-dialog-overlay) .momo-toast.is-success {display:none!
 #app main :is(.page-csv,.list-filter,.inventory-overview-grid button):active{opacity:.68}
 #app main .crm-directory-controls .crm-search-shell{min-width:0}
 #app main .inventory-overview-grid button{border-radius:0!important;box-shadow:none!important;display:flex;flex-direction:column;align-items:flex-start}
-#app main .inventory-filter-row:has(.studio-restock-reset) .studio-restock-reset{grid-column:1/-1}
+#app main .inventory-filter-row{min-width:0}
 #app main .expense-ledger-toolbar .orders-search-shell>svg{position:absolute!important;top:50%!important;transform:translateY(-50%)!important;color:var(--sub)}
+
+/* Keep navigation and status accents distinct from financial warnings. */
+#app .ledger-scope{grid-column:1/-1;padding:12px 8px 0;font-size:13px;overflow-wrap:anywhere;color:var(--sub)}
+#app .momo-crm-page .profile-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}
+#app .profile-tools{border-top:1px solid var(--line);padding-bottom:6px}
+#app .profile-tools summary{cursor:pointer;font-size:14px;line-height:44px;color:var(--sub)}
+#app .profile-tools .client-copy{margin-bottom:10px}
+#app .stock-count{background:var(--hover)!important;color:var(--sub)!important;border-color:var(--line)!important}
+#app .stock-count.is-empty{background:#a54c08!important;color:white!important}
+#app .momo-mobile-more-dot[data-tone=stock]{background:#de812e!important}
+#app .momo-mobile-more-dot[data-tone=danger]{background:#d63946!important}
+#app .calendar-state{font-weight:600;color:var(--sub)}
+#app .calendar-state[data-state=ok]{color:#217452}
+#app .calendar-state[data-state=risk]{color:#bb3030}
+#app .calendar-state[data-state=busy]{color:#2463a3}
+#app .calendar-state[data-state=warn]{color:#9b560b}
+#app.studio-dark .calendar-state[data-state=ok]{color:#88cfaa}
+#app.studio-dark .calendar-state[data-state=risk]{color:#ff9898}
+#app.studio-dark .calendar-state[data-state=busy]{color:#99c8ff}
+#app.studio-dark .calendar-state[data-state=warn]{color:#ffbf78}
+#app .safety-maintenance-actions>button:only-child{grid-column:1/-1}
+#app .report-completeness-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+#app.studio-dark main :is(.inventory-table-row,.inventory-mobile-item,.crm-insights-panel,.customer-operation-kpi-panel) :is(div,article):not([role]):not(.swipe-actions){background-color:transparent}
+#app.studio-dark :is(.studio-dialog input,.orders-search-input,.inventory-search-input,.crm-search-input,.crm-ledger-search):focus{outline:2px solid var(--sub)!important;outline-offset:-2px;box-shadow:none!important}
+#app .studio-list .match-date{overflow-wrap:anywhere}
+@media(min-width:1024px){
+ #app main .momo-dashboard-page{grid-template-rows:auto auto auto 1fr}
+ #app main .momo-dashboard-page>.momo-today-overview{grid-column:1;grid-row:1/span 4}
+ #app main .momo-dashboard-page:has(.home-notice)>.momo-today-overview{grid-row:2/span 4}
+ #app main .momo-dashboard-page>:is(.studio-recent,.momo-primary-actions,details.momo-daily-home){grid-column:2;align-self:start}
+ #app main .momo-dashboard-page>.momo-today-overview>div:nth-child(2){display:flex;flex-direction:column}
+ #app main .momo-today-overview .studio-totals{order:0;border-bottom:1px solid var(--line);padding-bottom:14px}
+ #app main .momo-today-overview :is(.home-trend,.home-numbers:not(.studio-totals),.day-stats,.home-salary,.home-check){order:1}
+}
+@media(max-width:639px){
+ #app dialog.studio-dialog:not(.flow-menu),#app .momo-more-sheet{margin:auto auto 0;width:100%;border-radius:22px 22px 0 0!important;padding-bottom:calc(env(safe-area-inset-bottom,0px) + 10px)}
+ #app dialog.studio-dialog:not(.flow-menu){max-height:calc(92dvh - var(--kb,0px));bottom:var(--kb,0px)}
+ #app .studio-dialog .studio-line{touch-action:none;user-select:none;min-height:56px;border-bottom:1px solid var(--line)}
+ #app .studio-dialog:not(.flow-menu) .studio-line::before{content:'';position:absolute;top:6px;left:calc(50% - 18px);width:36px;height:4px;border-radius:4px;background:var(--line)}
+ #app .studio-dialog .studio-list{overscroll-behavior:contain}
+ #app .crm-ledger-metric{padding-inline:6px!important}
+ #app .crm-ledger-metric div:last-child{font-size:14px!important;font-variant-numeric:tabular-nums}
+}
